@@ -2,7 +2,7 @@
 name: divine
 description: Research-grounded multi-lens code review of a change, PR or MR, severity-ranked. Use to review or audit a changeset; not for remediation (/scrutinize).
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(mkdir -p .workspace/local), Bash(touch .workspace/local/security-scan.active), Agent, AskUserQuestion, mcp__context7__resolve-library-id, mcp__context7__query-docs, Bash(gh pr view *), Bash(gh pr diff *), Bash(gh pr checks *), Bash(gh pr list *), Bash(glab mr view *), Bash(glab mr diff *), Bash(glab mr list *), Bash(glab ci status *), Bash(git merge-base *), Bash(kg check), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Edit(./.workspace/shared/diffs/**), Edit(~/.claude/plugins/data/magician-*/divine-monitor.json)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(mkdir -p .workspace/local), Agent, AskUserQuestion, mcp__context7__resolve-library-id, mcp__context7__query-docs, Bash(gh pr view *), Bash(gh pr diff *), Bash(gh pr checks *), Bash(gh pr list *), Bash(glab mr view *), Bash(glab mr diff *), Bash(glab mr list *), Bash(glab ci status *), Bash(git merge-base *), Bash(kg check), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Edit(./.workspace/shared/diffs/**), Edit(~/.claude/plugins/data/magician-*/divine-monitor.json)
 argument-hint: "[PR/MR URL · branch · \"working tree\" · monitor <repo>]"
 ---
 
@@ -14,7 +14,7 @@ Review a change for bugs, security defects and broken project rules, grounded in
 
 ## Completion Signal
 
-Remove the scan marker (`rm -f .workspace/local/security-scan.active`), then close with:
+Close with:
 > "Divine complete. <N Important, N Nit, N Pre-existing; N fixed, N closed with reason>."
 
 ## When to use
@@ -52,7 +52,7 @@ A depth the request names wins. State the result in one clause: "Standard review
 
 ## Phase 2 — Multi-lens review
 
-First run `mkdir -p .workspace/local && touch .workspace/local/security-scan.active`. A safety fallback can change the model mid-review and nothing holds it; the report names it ([`references/dispatch.md`](references/dispatch.md#model--effort-per-lens)). Remove the marker in the Completion Signal and on any early exit.
+First run `mkdir -p .workspace/local`. A safety fallback can change the model mid-review and nothing holds it; the report names it ([`references/dispatch.md`](references/dispatch.md#model--effort-per-lens)).
 
 Lenses: `magician:reviewer` (correctness), `magician:sentinel` (security, supply chain), `magician:simplifier` (over-engineering), `magician:verifier` (tests, Deep and Exhaustive, always fresh). Pick the path by the measured diff size ([`lore/fold-first.md`](../../lore/fold-first.md)):
 - **Small** (3 files or fewer, 300 changed lines or fewer): run each lens but the verifier in the main loop, with `agents/<lens>.md` as its checklist. Quick depth here makes no `Agent` call. A High-tier change dispatches its lenses fresh at any size.

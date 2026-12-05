@@ -66,6 +66,8 @@ A skill is advisory: the model reads it and can still do otherwise. A policy tha
 | `codex exec --full-auto` | Removed. Use `--sandbox workspace-write`. |
 | `CLAUDE.md` | `AGENTS.md`, read from the repository root down to the current folder. `/almanac` can write one and import it from `CLAUDE.md`. |
 | `/skill` | `$skill` in Codex, `@skill` in ChatGPT. |
+| `/deep-research`, `/code-review`, `/simplify` | None: they are bundled Claude Code commands. Research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills. |
+| The HUD plugin (`magician-hud`) | None. It is a Claude Code mod and is not in the package. |
 | `userConfig` | None. The `jira` and `confluence` helpers read `MAGICIAN_JIRA_*` and `MAGICIAN_CONFLUENCE_*` environment variables. |
 
 The build keeps only the Agent Skills keys in the frontmatter. It moves every other key into `metadata` as a `claude-code.<key>` string, because `metadata` is a flat string map. It rewrites the `CLAUDE_PLUGIN_ROOT` and `CLAUDE_SKILL_DIR` variables to paths relative to the file, and the `CLAUDE_PLUGIN_DATA` folder to `$MAGICIAN_DATA` (default `~/.local/share/magician`). It drops `hooks/`, `monitors/`, `output-styles/`, `mods/`, `evals/` and `scripts/`.

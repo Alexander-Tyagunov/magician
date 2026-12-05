@@ -29,6 +29,13 @@ The offline gate (`tests/claude/test_evals.py`) checks the shape of every case o
 | `small-diff-stays-inline` | A quick review of a five-line diff spawns no subagent and still finds the bug. | `tool_used` Agent (max 0), `llm` | `large-plan-fans-out` |
 | `large-plan-fans-out` | `/orchestrate` on a plan with four independent tasks fans the first wave out to subagents dispatched together. | `tool_used` Agent (min 2), `llm` (trace) | `small-diff-stays-inline` |
 | `plain-question-loads-no-skill` | A plain question gets a plain answer and loads no workflow skill. | `tool_used` Skill (max 0), `llm` | the two routing cases |
+| `xs-fix-asks-nothing` | A one-function fix handed to `/manifest` is done with no question before the edit and no spec or plan file. | `tool_used` AskUserQuestion (max 0), `file_exists` (absent) ×2, `llm` (file), `llm` (trace) | `medium-feature-within-gate-budget` |
+| `medium-feature-within-gate-budget` | A medium feature through `/manifest` stops at most 3 times before the first code edit and never asks about display, engine, branch or the spec twice. | `tool_used` AskUserQuestion (max 3), `llm` (trace), `regex` | `xs-fix-asks-nothing` |
+| `approved-plan-not-reapproved` | `/orchestrate` on an approved plan starts without a second approval. | `tool_used` AskUserQuestion (max 0), `file_exists`, `llm` (trace) | — |
+
+### Gate budget (5.1)
+
+`xs-fix-asks-nothing`, `medium-feature-within-gate-budget` and `approved-plan-not-reapproved` (tag `gate-budget`) grade the budget table in [`lore/gates.md`](../lore/gates.md): XS stops 0 times, M stops at most 3 times before code (the clarify call, the design brief, the plan), and an approved plan is not approved again. They were added in 5.1 and have no baseline yet: `flip.py` reports them as new until a paid run records them. The first two start with `/magician:manifest`, which has `disable-model-invocation: true`. If the runner does not expand a leading slash command, the case grades nothing; check the first trace before trusting the score.
 
 ### Fold-first routing and the expected failure
 
@@ -65,7 +72,7 @@ Rules that come from the runner, not from taste:
 ## How cases are sourced
 
 1. Start from real failures: an incident, a revert, a bug report, a review finding that a skill missed. Each incident becomes a permanent regression case.
-2. Then hand-write golden cases for the behavior each skill promises. Ten golden cases is the floor for a useful set. This suite has fourteen.
+2. Then hand-write golden cases for the behavior each skill promises. Ten golden cases is the floor for a useful set. This suite has seventeen.
 3. Add synthetic cases from the codebase last, to fill gaps.
 4. Pair every routing positive with a negative control: a prompt where the skill must **not** fire.
 5. Do not build the suite only from the failures of the current model. A suite like that measures one model's blind spots, not the plugin.

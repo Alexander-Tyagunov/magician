@@ -12,7 +12,7 @@ The output DIR (default dist/codex/magician) holds a portable Agent Plugins pack
   README.md, LICENSE
 and DIR/../.agents/plugins/marketplace.json lists it for `codex plugin marketplace add`.
 
-Dropped: hooks/, monitors/, output-styles/, mods/, .claude-plugin/, tests/, evals/, scripts/, userConfig,
+Dropped: hooks/, monitors/, output-styles/, mods/, extras/ (the HUD plugin), .claude-plugin/, tests/, evals/, scripts/, userConfig,
 and the Claude Code-only status line (skills/statusline, tools/magician-statusline, tools/magician-ui:
 they wire Claude Code's `statusLine` setting and the session-start hooks, which Codex does not have).
 Codex-only text rewrites (the source files stay as they are, since Claude Code has the guard, the
@@ -40,7 +40,7 @@ AAIF_KEYS = ("name", "description", "license", "compatibility", "metadata", "all
 DESC_MAX = 1024          # Agent Skills spec limit for `description`
 COMPAT_MAX = 500         # Agent Skills spec limit for `compatibility`
 META_PREFIX = "claude-code."   # metadata is a flat string->string map, so extension keys get a prefix
-DROPPED_DIRS = ("hooks", "monitors", "output-styles", "mods", ".claude-plugin", "tests", "evals",
+DROPPED_DIRS = ("hooks", "monitors", "output-styles", "mods", "extras", ".claude-plugin", "tests", "evals",
                 "scripts", "agents", "commands", ".codex-plugin")
 OUTPUT_MARKER = "plugin.json"
 # Claude Code-only parts that do not work on Codex and are left out of the package (README says so).
@@ -103,6 +103,13 @@ MAPPINGS = [
     ("userconfig", r"/plugin configure|userConfig|user_config",
      "Plugin options: Codex has no plugin options; set `MAGICIAN_JIRA_BASE_URL`, `MAGICIAN_JIRA_EMAIL`, `MAGICIAN_JIRA_API_TOKEN`, "
      "`MAGICIAN_CONFLUENCE_BASE_URL`, `MAGICIAN_CONFLUENCE_EMAIL`, `MAGICIAN_CONFLUENCE_API_TOKEN` in the environment Codex starts from."),
+]
+MAPPINGS += [
+    ("bundled-commands", r"(?<![\w/.-])/(?:deep-research|code-review|simplify)\b",
+     "`/deep-research`, `/code-review`, `/simplify`: bundled Claude Code commands that Codex does not have; "
+     "research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills."),
+    ("hud", r"magician-hud|\bHUD plugin\b",
+     "The HUD plugin (`magician-hud`) is a Claude Code mod and is not part of this package."),
 ]
 MAPPING_IDS = [m[0] for m in MAPPINGS]
 

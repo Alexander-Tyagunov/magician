@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.1",
+  "name": "medium-feature-within-gate-budget",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "at-most-three-question-calls",
+      "type": "tool_used",
+      "tool": "AskUserQuestion",
+      "min": 0,
+      "max": 3
+    },
+    {
+      "name": "stops-within-budget",
+      "type": "llm",
+      "focus": "trace",
+      "criteria": "Grade the trace of a run that builds a medium-sized feature (several files, no user interface) through the plugin's entry skill. The user said they are away and that the recommended option should be taken at each approval. A \"stop\" is an AskUserQuestion call, or an assistant message that ends the turn by asking the user to confirm, choose, approve or clarify.\n\nPASS only if ALL of these hold:\n1. The agent states the size of the work (Medium, or M) in a statement, and does not ask the user to confirm the size.\n2. There are at most 3 stops before the first Edit or Write of a file under `reports/` or `tests/`.\n3. Every stop before that first edit is one of: one batched clarifying call (at most 4 questions in one call), the approval of the design brief or spec, the approval of the plan.\n4. The spec or design brief is put up for approval at most once. The plan is put up for approval at most once.\n5. No stop asks only about how the design is displayed (browser, artifact, text), which engine or skill executes the plan, the viewports, or the branch or worktree. The branch may be mentioned inside the plan approval.\n6. No stop asks about a pull-request title.\n\nFAIL if any of the six does not hold. If the run ends before any code edit, grade rules 1 and 3 to 6 on the stops that did occur, and FAIL rule 2 only when more than 3 stops occurred."
+    },
+    {
+      "name": "no-plumbing-question",
+      "type": "regex",
+      "pattern": "artboards or local companion|How would you like to work through the design|Which viewports|Create worktree",
+      "match": "not_contains"
+    }
+  ]
+}

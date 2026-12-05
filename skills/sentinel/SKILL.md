@@ -2,7 +2,7 @@
 name: sentinel
 description: Read-only security scan; OWASP Top 10, secrets, injection, dependencies, git history, auth. Use to audit a codebase for vulnerabilities.
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(mkdir -p .workspace/local/security), Bash(touch .workspace/local/security-scan.active), Bash(magician-scan *), Bash(npm audit), Bash(npm audit --json), Bash(pip-audit), Bash(pip-audit -f json), Bash(safety check), Bash(govulncheck ./...), Bash(cargo audit), Edit(./.workspace/local/security/findings.jsonl)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(mkdir -p .workspace/local/security), Bash(magician-scan *), Bash(npm audit), Bash(npm audit --json), Bash(pip-audit), Bash(pip-audit -f json), Bash(safety check), Bash(govulncheck ./...), Bash(cargo audit), Edit(./.workspace/local/security/findings.jsonl)
 context: fork
 background: false
 argument-hint: "[path]"
@@ -35,16 +35,16 @@ Independent of any scan, magician ships a `PreToolUse(Bash|PowerShell)` hook, `s
 
 ## Cadence and ledger
 
-Findings persist in `.workspace/local/security/findings.jsonl`, never committed: open rows map unfixed vulnerabilities. A dismiss reason keeps a closed item closed. The first run is the baseline. Scan weekly: Claude Security scheduled scans where available, else `/loop 1w /sentinel`. Fixes are bounded patches in a reviewed PR. A fixed finding class becomes a scan rule or an eval. Format and steps: [`references/cadence-ledger.md`](references/cadence-ledger.md). The ledger and the scan marker are the only files this skill writes.
+Findings persist in `.workspace/local/security/findings.jsonl`, never committed: open rows map unfixed vulnerabilities. A dismiss reason keeps a closed item closed. The first run is the baseline. Scan weekly: Claude Security scheduled scans where available, else `/loop 1w /sentinel`. Fixes are bounded patches in a reviewed PR. A fixed finding class becomes a scan rule or an eval. Format and steps: [`references/cadence-ledger.md`](references/cadence-ledger.md). The ledger is the only file this skill writes.
 
 ## Process
 
-### 0. Mark the scan active
+### 0. Prepare the local folder
 ```bash
-mkdir -p .workspace/local/security && touch .workspace/local/security-scan.active
+mkdir -p .workspace/local/security
 ```
 
-The marker shows a scan in progress, and the folder is where the switch log is written. Remove the marker at the end (`rm -f .workspace/local/security-scan.active`), and also when the scan is abandoned or fails; `.workspace/local/` is never committed.
+The folder holds the ledger, and the switch log is written beside it. `.workspace/local/` is never committed.
 
 Then read the ledger ([`references/cadence-ledger.md`](references/cadence-ledger.md#each-run), step 1).
 
@@ -119,6 +119,5 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 ## Completion Signal
 
-Remove the marker first (`rm -f .workspace/local/security-scan.active`); then:
 
 "Sentinel complete. <N findings: N critical, N high>. Posture: <overall posture>. Model: <unchanged | switched to X at step N>."

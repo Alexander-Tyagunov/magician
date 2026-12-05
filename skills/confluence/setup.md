@@ -2,8 +2,10 @@
 
 Runs when `confluence whoami` says Confluence isn't configured or its settings aren't loaded. Confluence
 settings live in magician's **plugin configuration**. Claude Code shows the form, keeps the API token in the
-system's secure credential store (never in `settings.json`), and magician loads the values into each new
-session. **You never see, type, or handle the token.**
+system's secure credential store (never in `settings.json`), and magician loads the base URL and email into
+each new session. At session start magician also writes the token to a file only the user's account can read,
+in its data folder (`conn/confluence.token`); the `confluence` command reads it there. An environment variable,
+when set, wins. **You never see, type, or handle the token.**
 
 <HARD-GATE>
 Never ask for, type, echo, generate, store, or write a token value in chat, files, commands, or settings.

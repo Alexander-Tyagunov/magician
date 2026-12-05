@@ -208,7 +208,8 @@ class ManifestIntegrityTests(unittest.TestCase):
                 self.assertFalse(forbidden_dir & set(parts[:-1]), f"local state tracked: {rel}")
 
     def test_gitignore_keeps_local_scratch_out(self) -> None:
-        """A plain `git add -A` (which /seal runs) must not pick up the local drafts and tool state."""
+        """A plain `git add -A` (which a user may run; /seal stages by path since 5.1) must not pick up
+        the local drafts and tool state."""
         names = ["X-thread.md", "MEDIUM-post.md", "PRESENTATION_v2.md", "TRANSMUTE-notes.md",
                  "gemini_generated.png", ".workspace/shared/specs/a.md", ".claude/launch.json",
                  ".codex/CODEX-TEST.md", "skills/x/.DS_Store", "__MACOSX/a", "desktop.ini",

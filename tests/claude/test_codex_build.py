@@ -23,7 +23,7 @@ from _frontmatter import read_frontmatter  # noqa: E402
 
 BUILD = ROOT / "scripts" / "build-codex.sh"
 AAIF = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
-DROPPED = ("hooks", "monitors", "output-styles", "mods", ".claude-plugin", "tests", "evals", "scripts",
+DROPPED = ("hooks", "monitors", "output-styles", "mods", "extras", ".claude-plugin", "tests", "evals", "scripts",
            "agents", "commands")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 PATH_TARGET = re.compile(r"^(?:[\w.-]*/[\w./<>-]*|[\w-][\w.-]*\.[A-Za-z0-9]+)(?:#[\w.-]*)?$")
@@ -231,6 +231,26 @@ class CodexBuildTests(unittest.TestCase):
                      "--sandbox workspace-write", "`Monitor`", "`AGENTS.md`"):
             with self.subTest(term=term):
                 self.assertIn(term, lore.split("\n## On Codex\n", 1)[1])
+
+    def test_bundled_claude_code_commands_and_the_hud_are_mapped(self) -> None:
+        """5.1: a skill that names /deep-research, /code-review or /simplify, or the HUD plugin, says in
+        its footer that Codex has none of them."""
+        magic = (self.out / "skills" / "magic" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("/deep-research", magic.split("\n## On Codex\n", 1)[0])
+        self.assertIn("bundled Claude Code commands that Codex does not have", magic.split("\n## On Codex\n", 1)[1])
+        divine = (self.out / "skills" / "divine" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`simplifier-lens`", divine.split("\n## On Codex\n", 1)[1])
+        ward = (self.out / "skills" / "ward" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("bundled Claude Code commands", ward)
+        hud = [p for p in sorted((self.out / "skills").glob("*/SKILL.md"))
+               if re.search(r"magician-hud|\bHUD plugin\b", p.read_text(encoding="utf-8").split("\n## On Codex\n", 1)[0])]
+        for path in hud:
+            with self.subTest(skill=path.parent.name):
+                self.assertIn("is a Claude Code mod and is not part of this package",
+                              path.read_text(encoding="utf-8").split("\n## On Codex\n", 1)[1])
+        lore = (ROOT / "lore" / "skill-authoring.md").read_text(encoding="utf-8").split("\n## On Codex\n", 1)[1]
+        self.assertIn("`/deep-research`, `/code-review`, `/simplify`", lore)
+        self.assertIn("`magician-hud`", lore)
 
     def test_relative_layout_keeps_wrappers_working(self) -> None:
         wrapper = self.out / "skills" / "conjure" / "scripts" / "vc-start.sh"

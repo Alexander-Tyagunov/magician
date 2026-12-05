@@ -50,9 +50,8 @@ Gates: the hypothesis question, only on a failed reproduction or a tie. Everythi
 8. If it is refuted, revert the change, mark the hypothesis off and test the next.
 
 ### Phase 4: Fix and verify
-9. **Implement the fix** for the confirmed root cause.
-   - **Re-run the original failing symptom**, the exact command or steps from Phase 1, and confirm it no longer reproduces. Code changed is not the same as bug fixed. See [lore/verification.md](../../lore/verification.md).
-10. **Write a regression test** that would have caught this bug.
+9. **Write the regression test first** and watch it fail for the reason Phase 1 found. A test that was never seen red proves nothing ([lore/verification.md](../../lore/verification.md)). When the confirming change from step 7 is already in place, revert it for this run.
+10. **Implement the fix** for the confirmed root cause. The regression test passes. Then **re-run the original failing symptom**, the exact command or steps from Phase 1, and confirm it no longer reproduces. Code changed is not the same as bug fixed.
 11. **Run the full test suite.** No new failures.
 12. **Commit only when the request asks for it**, with a message that names the root cause: `fix: <root cause>`.
 

@@ -1,6 +1,7 @@
-Review dialect: the shared rules for `/divine`, `/scrutinize` and every lens agent. It follows the pipeline Anthropic describes for Claude Code's own review. `REVIEW.md` at the repository root overrides the defaults here. `/almanac` scaffolds it from `skills/divine/references/review-md-template.md`.
+Review dialect: the shared rules for `/divine`, `/scrutinize` and every lens agent. It follows the pipeline Anthropic describes for Claude Code's own review. `REVIEW.md` overrides the defaults here: the root file on the default branch, plus one in any folder above a changed file. `/almanac` scaffolds it from `skills/divine/references/review-md-template.md`.
 
 Findings:
+- A finding is a bug or a violation of a rule in `CLAUDE.md` or `REVIEW.md`. Cleanup (reuse, simplification, efficiency) is not a finding; it is `/simplify` territory. Count the candidates in one closing line.
 - Every finding carries a tag next to its severity: `Important` (fix or close with a reason), `Nit` (never blocks), `Pre-existing` (not caused by this change, report once, do not count it against the author).
 - Every finding names `file:line` and its impact. No location, no finding.
 - Report at most the nit cap (default 5). Say how many nits you withheld.

@@ -541,7 +541,7 @@ fi
 DOCTRINE_NOTE=""
 case "$SS_SOURCE" in compact|resume)
   DOCTRINE_NOTE="
-Magician conventions, re-stated after ${SS_SOURCE}: completion claims rest on fresh verification evidence (the plugin's verification lore); work follows an approve-the-plan-then-execute flow (the plugin's autonomy lore)." ;;
+Magician conventions, re-stated after ${SS_SOURCE}: completion claims rest on fresh verification evidence (the plugin's verification lore); work is sized first and stops only at the gates for its size (the plugin's gates lore)." ;;
 esac
 
 # ── User-only notices (systemMessage; never part of Claude's context) ──

@@ -238,6 +238,88 @@ class PolicyDocumentTests(unittest.TestCase):
         self.assertRegex(text, r"(?im)^## Supported versions")
 
 
+class CurrencyTests(unittest.TestCase):
+    """5.1 facts the three documents must state, and 5.0 facts they must no longer state as current."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.readme = README.read_text(encoding="utf-8")
+        cls.privacy = PRIVACY.read_text(encoding="utf-8")
+        cls.security = SECURITY.read_text(encoding="utf-8")
+        cls.manifest = json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))
+
+    def test_removed_things_are_not_documented_as_current(self) -> None:
+        gone = ("pre-model-switch.sh", "MAGICIAN_PIN_MODEL", "security-scan.active", "mods/register.js",
+                "jsdelivr", "four approval", "GATE 0", "MAGICIAN_GUARD_ALL_SOFT")
+        for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy), ("SECURITY.md", self.security)):
+            for word in gone:
+                with self.subTest(doc=name, word=word):
+                    self.assertNotIn(word.lower(), text.lower())
+            # The old switch may be named only to say it is no longer read; the old hook only as removed.
+            for line in text.splitlines():
+                if "MAGICIAN_MODS" in line:
+                    self.assertIn("no longer read", line, f"{name}: MAGICIAN_MODS named as a live switch")
+                if "PreModelSwitch" in line:
+                    self.assertIn("removed", line, f"{name}: PreModelSwitch named as a live hook")
+        self.assertFalse((ROOT / "scripts" / "pre-model-switch.sh").exists())
+        self.assertFalse((ROOT / "mods").exists())
+
+    def test_gate_budget_table_matches_the_gates_lore(self) -> None:
+        body = self.readme.split("### How it asks", 1)[1].split("\n### ", 1)[0]
+        shown = {m.group(1): (int(m.group(2)), int(m.group(3)))
+                 for m in re.finditer(r"(?m)^\| (XS|S|M|L) \|[^|]*\| (\d+) / (\d+) \|$", body)}
+        lore = (ROOT / "lore" / "gates.md").read_text(encoding="utf-8")
+        budget = lore.split("## Gate budget", 1)[1].split("\n## ", 1)[0]
+        want = {m.group(1): (int(m.group(2)), int(m.group(3)))
+                for m in re.finditer(r"(?m)^\| (XS|S|M|L) \| (\d+) \| (\d+) \|", budget)}
+        self.assertEqual(set(want), {"XS", "S", "M", "L"})
+        self.assertEqual(shown, want)
+        for link in ("lore/gates.md", "lore/questions.md"):
+            self.assertIn(f"]({link})", body)
+        self.assertRegex(body, r"(?i)don't use plan mode")
+
+    def test_engines_floor_hosts_and_hud_are_stated(self) -> None:
+        floor = self.manifest["engines"]["claude-code"].lstrip(">=")
+        self.assertIn(f"Claude Code {floor} or later", self.readme)
+        for host in self.manifest["network"]["hosts"]:
+            for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy)):
+                with self.subTest(doc=name, host=host):
+                    self.assertIn(f"`{host}`", text)
+        self.assertIn("/plugin install magician-hud@magician", self.readme)
+        self.assertIn("](extras/magician-hud/README.md)", self.readme)
+        self.assertIn("`magician-hud`", self.privacy)
+        self.assertIn("`magician-hud`", self.security)
+        self.assertNotIn("modules", json.loads(HOOKS_JSON.read_text(encoding="utf-8")))
+
+    def test_seal_row_says_push_merge_and_staging_prompt(self) -> None:
+        table = section(self.readme, "How it works").split("### What skills run without asking", 1)[1]
+        row = next(l for l in table.splitlines() if l.startswith("| `/seal` |"))
+        self.assertIn("not pre-approved", row)
+        for command in ("git add -A", "git push -u origin HEAD", "gh pr merge"):
+            self.assertNotIn(command, row)
+
+    def test_token_storage_is_disclosed(self) -> None:
+        for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy), ("SECURITY.md", self.security)):
+            with self.subTest(doc=name):
+                self.assertIn("conn/jira.token", text)
+                self.assertIn("plain text", text)
+                self.assertNotRegex(text, r"(?i)tokens included, into the session environment")
+        for text in (self.privacy, self.security):
+            self.assertIn("0600", text)
+        self.assertIn("any program running as you can", self.privacy.lower())
+
+    def test_guard_verdicts_and_known_limits_are_stated(self) -> None:
+        guard = section(self.readme, "Safety guard")
+        self.assertIn("**Asks you first**", guard)
+        self.assertIn("**Refuses**", guard)
+        self.assertIn("an ask is a refusal", guard)
+        self.assertRegex(self.security, r"`ask`[^.]*`deny`")
+        self.assertIn("untrusted reference data", self.security)
+        for text in (self.readme, self.security):
+            self.assertIn("CLAUDE_CODE_REMOTE=true", text)
+        self.assertIn("/deep-research", self.readme)
+
+
 class NoImagePathsInCodeTests(unittest.TestCase):
     def test_docs_keep_image_and_font_paths_out_of_code(self) -> None:
         pattern = image_or_font_pattern()

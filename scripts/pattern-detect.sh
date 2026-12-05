@@ -269,7 +269,7 @@ case $LEAD in /*) ;;                                           # the prompt is a
   elif [ "$SHORT" = 0 ] && t_audit; then
     SKILL=transmute;  MSG="Magician: the /magician:transmute command has an AUDIT mode that walks a flow as a user, read-only, and ranks recommendations. It runs when the user types it."
   elif t_debug && ! transmute_hit; then
-    SKILL=unravel;    MSG="Magician: the magician:unravel skill covers systematic debugging (hypotheses first, evidence before any change)."
+    SKILL=unravel;    MSG="Magician: the magician:unravel skill covers systematic debugging (evidence first, then a stated hypothesis, no change before evidence)."
   elif t_weave; then
     SKILL=weave;      MSG="Magician: the magician:weave skill covers delivering many similar items (tickets, files, features) as one guarded workflow."
   elif t_security && ! transmute_hit; then

@@ -53,27 +53,30 @@ A skill has only the gates in its rows. A skill with no row has no gate. Classes
 | conjure | Spec | the spec, which opens with the approaches and the architecture | L |
 | conjure | Mockup | the UI mockup | M, L (UI) |
 | blueprint | Plan | the plan, with the branch line | M, L |
-| seal | Ship summary | push, PR and merge | S, M, L |
+| seal | Ship summary | push, PR and merge; options ship, PR only or cancel | S, M, L |
 | scrutinize | Close without a fix | one Important finding | any |
 | divine | Post comments | the comments for a PR or MR | any |
+| divine | Push | requested fix commits | any |
 | unravel | Hypothesis | only on a tie or a failed repro | any |
 | magic | One question | what only the user knows | any |
 | almanac | Setup choices | one batched call | any |
 | jira | Write | each create, comment or transition | any |
 | confluence | Write | each create, update or comment | any |
-| knowledge-graph | Build or reset | the index | any |
+| knowledge-graph | Reset | the index or cache, only when the request did not name it | any |
 | orchestrate | Pick a plan | only when several plans match | any |
 | orchestrate | Worker questions | one batched call per wave | any |
 | weave | Go | a plan that is not yet approved | any |
 | weave | Worker questions | one batched call per phase | any |
 | deploy | Requirements | one batched call | any |
 | deploy | Write | the pipeline files | any |
+| autopsy | Facts | only when the request names no incident or time window | any |
 | autopsy | Commit | the post-mortem | any |
-| chronicle | Save | a global-store entry | any |
+| chronicle | Save | a global-store entry the user did not ask for | any |
 | chronicle | Delete | global-store entries or old records | any |
 | chronicle | Lessons note | the consolidated note | any |
 | statusline | Components | which parts to show | any |
-| transmute | Route | port, integrate or audit | any |
-| transmute | Parity contract | the contract, before code | any |
+| transmute | Route | port, integrate or audit, only when the request fits two modes | any |
+| transmute | Parity contract | the contract, before code; the only approval before the delivery spine | any |
+| transmute | Keystroke | typing into a live page field | any |
 
 Under `/manifest` the longest path is: Scope (L), Design brief (M) or Spec (L), Mockup (UI), Plan, Ship summary. `tests/claude/test_gate_budget.py` sums it per class against the budget.
