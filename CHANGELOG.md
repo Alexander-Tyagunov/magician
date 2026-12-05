@@ -5,6 +5,134 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [5.1.0] — 2026-12-05
+
+A flow, design, currency and distribution release. It was planned from four independent critiques
+(interaction flow, visual design, platform currency, distribution) and the plugin directory's refusal
+of 5.0.0. Upgrade notes are in the README ("Upgrading to 5.1").
+
+**Evidence at release.** Offline gate: 948 tests, `claude plugin validate --strict` (Claude Code
+2.1.337) on the plugin, the HUD plugin and the directory edition. A/B, simulated (one blind run per
+arm, 5.0.0 skill text against 5.1.0, same repository and scripted user; not a behavioral eval): stops
+that need the user before the first code edit / in total went from 10/14 to 0/0 for a small fix through
+`/manifest`, from 16/21 to 3/4 for a medium UI feature, from 1/2 to 0/0 for a bug report and from
+21/25 to 5/6 for a six-story epic. A blind judge preferred the 5.1.0 flow in all four pairs and named
+what it lost; those items are fixed below (assumptions list, explicit merge wait). The paid behavioral
+suite (`scripts/gate.sh --evals`) was not run for this entry: run it before merging and record the
+result here.
+
+### Flow: gates sized to the work
+
+**Added**
+- `lore/gates.md`: measured triage into XS, S, M and L, the smallest sufficient path per class, a gate
+  budget (before code / total: XS 0/0, S 0/1, M 2/3, L 3/4, plus one for a UI mockup) and the table of
+  gates each skill may have. `tests/claude/test_gate_budget.py` parses the tables and fails when a
+  skill has more gate sites than its rows.
+- `lore/questions.md`: the question standard. A question is asked only when the user alone knows the
+  answer, after the read-only pass, with 2 to 4 options, a header of at most 12 characters and the
+  recommended option first. Options that only defer ("Revise", "Request changes", "Discuss first",
+  "Change something") are banned. `tests/claude/test_questions.py` lints every question in the skills.
+- An **Assumptions** list in the design brief and the spec: each product default the session chose
+  without asking, shown at the approval so the user can overturn it there.
+- Three eval cases: `xs-fix-asks-nothing`, `medium-feature-within-gate-budget`,
+  `approved-plan-not-reapproved`.
+
+**Changed**
+- `/manifest` sizes the work first and says so in one line. It asks what to build only when it got no
+  arguments. The scope gate is for L only. The second spec approval, the PR-title gate and the separate
+  worktree gate are gone: `/conjure`'s approval is the spec gate, `/seal`'s ship summary is the only
+  outward gate, and the plan approval carries the branch line (**Approve** or **Approve, stay on this
+  branch**). The plan-mode advice is removed, because those phases write files.
+- `/conjure` has no design-mode menu and no questions about the surface, the chat panel or viewports.
+  It infers them and states the choice. Clarifying questions go in one batched call after the code is
+  read. Approaches and architecture are one decision. `--design-only` and `--text` replace the menu.
+  The spec of an M feature is no longer committed mid-flow.
+- `/blueprint` serves the plan page for L work, for plans over 8 tasks, or on request; otherwise the
+  gate is `plan.md` and one question. The file map is made inline.
+- `/portal` commits the feature's spec, plan and design folders on the feature branch before it creates
+  the worktree, so they exist there. Creating the branch and each `git add` prompt.
+- `/unravel` reads the trace, the code and a reproduction before it states a hypothesis, and does not
+  ask the user to confirm a guess. The regression test is written first and seen to fail.
+- `/magic` asks at most one question (it had a rule that sent every decision through a question) and
+  sends a broad web question to the bundled `/deep-research` when the session has it.
+- `/divine` derives its depth from the diff and says it. `/scrutinize` fixes Important findings when
+  the plan or the request already said to. Both use the `/code-review` dialect (Important,
+  Pre-existing, Nit; cleanup is `/simplify` work) and read `REVIEW.md` at the root and in the folders
+  above a change.
+- `/almanac` asks its setup choices in one call. `/weave` and `/orchestrate` do not ask again for a
+  plan that is approved.
+- Every skill: one short Autonomy line ("Gates: … Everything else runs without asking."), a Completion
+  Signal that states the result and never "Run /…", and `Agent` in place of `Task`.
+- `/seal` no longer pre-approves `git push`, `gh pr merge` or `git add -A`; they prompt. It stages by
+  path. The wait for the human approvals a risk tier needs is an explicit step before the merge.
+
+### Views: a review tool, not a landing page
+
+**Changed**
+- One token set (light and dark, system fonts, six sizes, two weights, radii of 6 px or less, no
+  gradients, glow, pills or decorative glyphs) shared by the companion frame and the plan page. Both
+  follow the system colour scheme, honour reduced motion, print cleanly and are keyboard reachable.
+- The approaches screen is a comparison table with a radio per option and a one-sentence
+  recommendation, with the recommended option's architecture as an inline SVG below it. The frame no
+  longer loads Mermaid from a CDN.
+- The plan page keeps its layout, ids, protocol and key bindings. It lost the cream canvas, pill
+  chips, lane fills and the floating helper button, and gained a print stylesheet and "Expand all
+  steps".
+- Mockup guidance: ground in the app or the brief, write a three-line aesthetic direction, build,
+  review. The random archetype seed and the "never a system font" rule are gone. The review checklist
+  is 13 hygiene and 5 intent items.
+
+**Added**
+- `tests/claude/test_view_style.py`: 22 anti-slop rules over the templates (no gradients, no coloured
+  shadows, no tracked uppercase labels, contrast of every token pair, accent budget, first-viewport
+  content).
+
+**Fixed**
+- The "NEW" badge disappeared on an active node of the plan graph. The companion's 404 page echoed the
+  request path unescaped. A `$&` in a screen corrupted the framed page.
+
+### Platform currency and safety
+
+**Changed**
+- The destructive-command guard answers with `hookSpecificOutput.permissionDecision` (`ask` for
+  blast-radius commands, `deny` otherwise) and never prints an approval. It no longer blocks a search
+  whose quoted pattern only names a protected word. Credential-file rules cover `head`, `tail`, `sed`,
+  `awk`, `cp`, `base64` and other readers, not only `cat`. It handles a leading `cd '…' &&`.
+- Jira and Confluence API tokens are no longer exported into the session environment, where every
+  child process could read them. They are written to files only the user can read, under the plugin
+  data folder; the CLIs read the environment first, then the file.
+- The experimental mod is no longer loaded by the plugin. It is a separate optional plugin,
+  `magician-hud`, in the same marketplace. Its guard preview was removed and `MAGICIAN_MODS` is gone.
+- `plugin.json` declares `engines` (Claude Code 2.1.330 or later) and `network.hosts`.
+- The `PreModelSwitch` hook is removed: it cannot see an automatic fallback. `PostModelSwitch` records
+  one.
+- Text taken from git history or the session-state file is labelled as untrusted, length-capped and
+  stripped of hidden characters before it is put in context.
+- Lore: Fable 5.2 and the current aliases, MCP (Tasks, elicitation, the Skills extension as beta),
+  `/code-review` and `REVIEW.md`, unattended runs (`Skill(magician:<name>)` allow rule, 30-day loops),
+  and a new Code Mode note.
+
+**Added**
+- `tests/claude/test_no_secret_shapes.py`: no tracked file may hold a provider key shape. The two
+  fixture literals that the directory read as secrets are built at test time.
+
+### Distribution: a directory edition
+
+**Added**
+- `scripts/build-directory.sh` builds a skills-only edition into `dist/directory/magician/` for the
+  Claude plugin directory, which accepts hooks, monitors, mods, scripts and pre-approved tools beyond
+  Read, Grep, Glob and LS only from Verified organizations. The edition has no hooks, tools or
+  scripts; skills that need a bundled CLI are dropped or carry instructions for the built-in tools.
+- Gate tier 3b builds the edition and runs one offline test per known directory rule
+  (`tests/claude/test_directory_edition.py`), then the strict validator. The 512-file limit now
+  applies to the edition; the repository keeps a 256 KiB per-file limit and a 600-file sanity cap.
+- The eval tier pins its models with full model ids.
+
+**Deferred** (recorded so they are not lost)
+- Renaming the skills and merging `/divine` with `/scrutinize`; one verification run per commit;
+  the plan page layout; plugin `workflows/`; lens agents without `Bash`; a Jira and Confluence MCP
+  server; skills served over MCP.
+
 ## [5.0.0] — 2026-11-02
 
 Assembled on `release/v5.0.0` in seven reviewed batches. Upgrade notes are in the README

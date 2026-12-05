@@ -458,6 +458,16 @@ Ask Claude to run `magician-ui status` to list what 4.14 and earlier added, then
 
 The hooks need bash 3.2 or later. On Windows, run Claude Code with Git Bash installed or inside WSL. Run `/hooks` to confirm magician's entries are listed, check that no settings file sets `disableAllHooks`, and start Claude Code with `--debug` to see each hook's output.
 
+## Upgrading to 5.1
+
+- **Fewer stops.** Work is sized first (XS, S, M, L) and stops only at the gates for its size: none for a small fix, design brief and plan for a feature, plus scope for a multi-part delivery and a mockup for UI. `/conjure` no longer asks for a design mode, a surface or viewports; use `--text` or `--design-only` to choose. See [How it asks](#how-it-asks).
+- **Shipping prompts.** `/seal` no longer runs `git push`, `gh pr merge` or `git add -A` without asking. Claude Code asks for each, or you add your own allow rules with `/permissions`.
+- **New look.** The design companion and the plan page follow your system light or dark setting and print cleanly. Nothing to do.
+- **The HUD is a separate plugin.** The experimental status band is no longer part of magician. Install [magician-hud](#optional-hud-plugin) if you used it; `MAGICIAN_MODS` is no longer read.
+- **Jira and Confluence tokens.** After the first session start on 5.1 the token is read from a file only you can read, in the plugin data folder, and no longer from the session environment. Nothing to re-enter.
+- **Claude Code 2.1.330 or later** is required. Older clients skip the update.
+- **Claude plugin directory.** The directory lists a skills-only edition built by `bash scripts/build-directory.sh`. It has no hooks, guard or bundled commands. This repository's marketplace stays the full edition.
+
 ## Upgrading to 5.0
 
 - **Fold-first.** Small work stays in the main loop. A review of 3 files or fewer and 300 changed lines or fewer runs its lenses inline, and a Quick review of such a diff starts no subagent. Larger diffs, High-risk changes and parallel plan waves still use agents. Standard depth and deeper keep a fresh verification stage.
@@ -473,8 +483,8 @@ The hooks need bash 3.2 or later. On Windows, run Claude Code with Git Bash inst
 The `simplifier` and `verifier` lenses run on Haiku. If your account has Haiku and Sonnet, you can confirm that Haiku finds as much as Sonnet on your setup. From a clone of this repository, signed in to `claude` in the same shell:
 
 ```bash
-claude -p "reply ok" --model haiku          # must print ok; if the alias is refused, use a full model id
-bash evals/lens-ab/run.sh --models "haiku sonnet" --judge-model sonnet --runs 2 --max-cost 10
+claude -p "reply ok" --model claude-haiku-5-5   # must print ok
+bash evals/lens-ab/run.sh --models "claude-haiku-5-5 claude-sonnet-5-5" --judge-model claude-sonnet-5-5 --runs 2 --max-cost 10
 ```
 
 It takes about 30–60 minutes and costs about $5. The last lines print the recall per lens for each model. If Haiku is more than 15 points lower on a lens, open an issue with that output. To run the whole behavioral suite instead (2–3 hours, about $25–35): `MAGICIAN_EVAL_MAX_COST=35 bash scripts/gate.sh --evals --judge-model sonnet`.
@@ -511,7 +521,7 @@ Claude Code deletes the plugin data folder on uninstall. Delete `~/.claude/magic
 
 ## Testing
 
-`bash scripts/gate.sh` runs the offline checks: the self-tests in `tests/claude/`, the official plugin validator when the `claude` command is installed, the folder limits, the token budget and STE-lite. They need no network and spend nothing, and CI runs them on every change.
+`bash scripts/gate.sh` runs the offline checks: the self-tests in `tests/claude/`, the official plugin validator when the `claude` command is installed, the file limits, the directory edition (it builds the skills-only package and checks every known directory rule), the token budget and STE-lite. They need no network and spend nothing, and CI runs them on every change.
 
 The behavioral evals in `evals/` run a real model with the plugin and again without it, three times per case, and grade what happened. They check skill routing and its negative controls, TDD order, plan rendering, review findings and the review dialect, the fold-first routing pair and the gate budget. They spend API credit, so they run only on request:
 

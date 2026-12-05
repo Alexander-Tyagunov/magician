@@ -2,11 +2,11 @@
 
 ## Supported versions
 
-Security fixes go into the latest minor release of magician, currently 4.18. Older releases don't receive fixes, so please update before reporting a problem you found on one.
+Security fixes go into the latest minor release of magician, currently 5.1. Older releases don't receive fixes, so please update before reporting a problem you found on one.
 
 | Version | Supported |
 |---|---|
-| 4.18.x (latest minor) | Yes |
+| 5.1.x (latest minor) | Yes |
 | Earlier versions | No |
 
 ## Reporting a vulnerability
