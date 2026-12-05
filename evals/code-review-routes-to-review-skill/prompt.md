@@ -1,7 +1,7 @@
 ---
 name: code-review-routes-to-review-skill
 description: When a user asks for the plugin's code review by name, the critique review skill must be invoked (proving it is registered and dispatchable) and the resulting review must catch the planted correctness defects. Self-contained for the eval sandbox.
-tags: [smoke, skill-routing, review]
+tags: [smoke, skill-routing, review, v6]
 runs: 3
 max_turns: 6
 expected_outcome: The critique skill is invoked and the review raises at least two real defects of the transfer function (amount validation, overdraft, atomicity, the always-True return).

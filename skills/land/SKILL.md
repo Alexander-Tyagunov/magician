@@ -1,11 +1,15 @@
 ---
 name: land
 description: Ships a feature; simplify, check, commit, PR, CI, review loop, merge. Use when a feature branch is verified and ready to ship.
-allowed-tools: Read, Agent, AskUserQuestion, Edit(./CLAUDE.md), Edit(./README.md), Bash(git commit -m *), Bash(gh pr create *), Bash(gh pr checks *), Bash(gh pr view *), Bash(gh run view *), Bash(gh run list *)
+allowed-tools: Read, Agent, AskUserQuestion, Edit(./CLAUDE.md), Edit(./README.md), Bash(git commit -m *), Bash(gh pr create *), Bash(gh pr checks *), Bash(gh pr view *), Bash(gh run view *), Bash(gh run list *), Bash(evidence check *), Bash(ctx learn line)
 argument-hint: "[pr-title]"
 ---
 
 # /land — Ship to Production
+
+> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
+
+> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`, or run `/check`.
 
 Take a verified feature branch through to a merged PR. Push, PR and merge are irreversible, so this skill shows one ship summary and waits before the first outward command (`git push`).
 
@@ -13,11 +17,13 @@ Take a verified feature branch through to a merged PR. Push, PR and merge are ir
 
 "Landed: PR <url> merged as <sha>." Or the state it stopped in: "PR <url> open, waiting for <n> human approval(s)", "Committed locally, nothing pushed". Name a worktree that is still there. Then only the closing line from step 10.
 
+In a top-level interactive run, run `ctx learn line` last and append the line it prints, unchanged. Print nothing in a dispatched, headless or parent-invoked run.
+
 ## Pre-flight
 
 Check these yourself. Do not ask the user.
 
-- `/check` passed in *this* session, with output you can read in the conversation. **Never ship on stale evidence** ([`lore/verification.md`](../../lore/verification.md)).
+- `/check` passed on this exact code: its output, or a fresh `evidence check` row. **Never ship on stale evidence** ([`lore/verification.md`](../../lore/verification.md)).
 - The `/critique --fix` cycle is complete, or the request says to skip review.
 
 When one is missing, run it first (step 2 covers `/check`).
@@ -44,14 +50,11 @@ The pass: dispatch `magician:simplifier` with the `Agent` tool. Give it a self-c
 
 ### 2. Final check, only when something changed
 
-Run `/check` only when HEAD or the working tree changed after the last `/check` output in this session (a simplify fix, a review fix, a new commit). When nothing changed, that output is the evidence: do not run the suite again. Style counts as a check, against the project's documented conventions ([`lore/code-standards.md`](../../lore/code-standards.md)).
+Run `evidence check`. Exit 0: do not run the suite again; name the reused rows. Exit 1: run `/check`, due only when HEAD or the working tree changed since the last pass. High tier: `/check --force`. Style counts as a check, against the project's documented conventions ([`lore/code-standards.md`](../../lore/code-standards.md)).
 
 ### 3. Update documentation
 
-Update the docs that describe the shipped feature. Keep the edits small: what changed, not how.
-- `CLAUDE.md`: changed commands, environment variables, architecture notes, setup steps.
-- `README.md`: the feature list or usage examples, when the change is visible to users.
-- Other docs that reference the changed code.
+Update the docs that describe the shipped feature, briefly: what changed, not how. `CLAUDE.md` for changed commands, environment variables, architecture and setup; `README.md` when users see the change; other docs that reference the changed code.
 
 ### 4. Stage by path, then commit
 
@@ -89,11 +92,7 @@ git push -u origin HEAD
 
 ### 6. Create PR
 
-Run `gh pr create` with the title and body shown at the gate ([references/pr-body.md](references/pr-body.md)). The body carries:
-- **Intent** and **Links** (intent, spec and plan paths under `.workspace/shared/`).
-- **Risk tier** (Low / Medium / High, from the project's `REVIEW.md` tiers when present, else `lore/review.md`) and the human approvals it needs.
-- **How to revert** (the exact revert command, flag or down-migration).
-- **Testing.**
+Run `gh pr create` with the title and body shown at the gate ([references/pr-body.md](references/pr-body.md)). The body carries Intent, Links, the Risk tier (from the project's `REVIEW.md` tiers when present, else `lore/review.md`) with its human approvals, How to revert and Testing.
 
 ### 7. Watch CI
 
@@ -101,7 +100,7 @@ Run `gh pr checks <pr> --watch` with the Bash tool's background option. On a fai
 
 ### 8. Review comments
 
-When reviewers comment: `/critique --fix` processes and fixes them, `/check` runs because the tree changed, then push. The `/critique` round ledger keeps a closed finding closed. The platform's own review (`/code-review`, the `@claude review` GitHub flow) is an alternative: [`lore/deep/review.md#platform-surfaces`](../../lore/deep/review.md#platform-surfaces).
+When reviewers comment: `/critique --fix` processes and fixes them, `/check` runs because the tree changed, then push. The `/critique` round ledger keeps a closed finding closed.
 
 ### 9. Merge (after **Ship it**, when auto-merge is off)
 
@@ -120,4 +119,4 @@ If `disableGit: true`: skip the gate and the push, PR and merge steps. Commit lo
 
 ## Obstacles
 
-Dispatched and blocked: nobody is there, so do not wait and do not silently ship a degraded result. Return the Obstacles block from [`lore/obstacles.md`](../../lore/obstacles.md) with what you completed (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT). Interactively, say the same in prose.
+Dispatched and blocked: nobody is there, so do not wait and do not silently ship a degraded result. Return the Obstacles block from [`lore/obstacles.md`](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) with what you completed. Interactively, say the same in prose.

@@ -35,12 +35,13 @@ Before code counts the gates of `/deliver`, `/spec` and `/breakdown`. Total adds
 
 ## Rules
 
-1. **One approval per object.** Scope, spec, plan and the outward push are each approved at most once per run.
+1. **One approval per object.** Scope, spec, plan and the outward push are each approved at most once per run. A requirement line changed after approval is a changed object: the spec approval reopens for the changed ids only.
 2. **No consecutive approvals.** Between two gates there is work the user can see. The plan approval carries the branch or worktree line and the engine choice.
 3. **A parent-invoked skill does not gate or announce next steps** unless the parent's budget names that gate.
 4. **A request that already answers a gate skips it.** "Review and fix", "quick review" and "ship it" are answers.
 5. **Never ask where nobody listens.** A dispatched, `-p` or scheduled run returns `NEEDS_CONTEXT: <the question>` ([obstacles.md](obstacles.md)) and does not wait.
 6. **Write gates stay.** A push, a PR, a merge, a ticket write and a destructive action keep their gate at every size.
+7. **A gate on a page is answered by a click or in chat; the first answer wins.** When the local companion started, the page carries the gate and the session waits for the click; no `AskUserQuestion` dialog is opened, because a click cannot dismiss it. A typed answer still counts. The later answer is told that the gate is already answered. Without a started companion the gate is the chat question. After the answer the next stage starts in the same turn: [progression.md](progression.md).
 
 ## Gates by skill
 
@@ -50,12 +51,12 @@ A skill has only the gates in its rows. A skill with no row has no gate. Classes
 |---|---|---|---|
 | deliver | Scope | scope and decomposition | L |
 | spec | Design brief | approaches, recommended architecture, acceptance criteria, assumptions; this is the spec approval | M |
-| spec | Spec | the spec, which opens with the approaches and the architecture and lists the assumptions | L |
+| spec | Spec | the spec (the PRD): approaches, architecture, requirements with acceptance criteria, assumptions | L |
 | spec | Mockup | the UI mockup | M, L (UI) |
 | breakdown | Plan | the plan and the branch; options approve (a worktree) or approve and stay on this branch | M, L |
 | land | Ship summary | push, PR and merge; options ship, PR only or cancel | S, M, L |
-| scrutinize | Close without a fix | one Important finding | any |
 | critique | Post comments | the comments for a PR or MR | any |
+| critique | Close without a fix | one Important finding, in the fix rounds | any |
 | critique | Push | requested fix commits | any |
 | diagnose | Hypothesis | only on a tie or a failed repro | any |
 | research | One question | what only the user knows | any |
@@ -64,16 +65,15 @@ A skill has only the gates in its rows. A skill with no row has no gate. Classes
 | confluence | Write | each create, update or comment | any |
 | knowledge-graph | Reset | the index or cache, only when the request did not name it | any |
 | build | Pick a plan | only when several plans match | any |
-| build | Worker questions | one batched call per wave | any |
-| weave | Go | a plan that is not yet approved | any |
-| weave | Worker questions | one batched call per phase | any |
+| build | Go | a batch that no approved plan covers | any |
+| build | Worker questions | one batched call per wave or phase | any |
 | ci-pipeline | Requirements | one batched call | any |
 | ci-pipeline | Write | the pipeline files | any |
 | postmortem | Facts | only when the request names no incident or time window | any |
 | postmortem | Commit | the post-mortem | any |
 | remember | Save | a global-store entry the user did not ask for | any |
 | remember | Delete | global-store entries or old records | any |
-| remember | Lessons note | the consolidated note | any |
+| remember | Lessons note | the one proposed rule, else the consolidated note; one question per run | any |
 | status-bar | Components | which parts to show | any |
 | migrate | Route | port, integrate or audit, only when the request fits two modes | any |
 | migrate | Parity contract | the contract, before code; the only approval before the delivery spine | any |

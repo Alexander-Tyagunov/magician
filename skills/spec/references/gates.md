@@ -48,7 +48,7 @@ One approval covers the approach, the architecture, and the requirements with th
 - **L, and any UI work:** write the screen file even in text mode, and the architecture as code (`architecture.mmd`, convention in architecture.md), so the record outlives the surface that showed it. M work without UI needs only the spec file.
 - **Assumptions, on every surface:** print the Assumptions list in the chat message that carries the question, under the line "Assumed without asking; say so to change any of these:". The user overturns an assumption at this approval, not after the build.
 
-**5. Ask once.** Call `AskUserQuestion` with header: "Design" and one option per approach, the recommended one first:
+**5. Ask once.** On the local companion the page asks instead: follow "The gate on the page" in design-mode.md and skip this call. The rest of this step is the chat gate. Call `AskUserQuestion` with header: "Design" and one option per approach, the recommended one first:
 
 ```text
 header: "Design"
@@ -59,7 +59,7 @@ options:
   "<Approach C>": only when there is a third approach.
 ```
 
-End the turn at the call. On the next turn, read the answer. On the companion, also read new lines of the events file for a radio choice: the latest choice wins over an older click, and the chat answer wins over both.
+End the turn at the call. On the next turn, read the answer. A `click` line in the events file is a selection, not an answer.
 
 - **The recommended approach, or a free-form "yes":** approved. Go on.
 - **Another approach:** redraw the sketch for it, rewrite the affected sections of the spec file, show it and ask again with that approach first. Write a revision as `approaches-v2.html`. Never overwrite a screen.

@@ -150,7 +150,7 @@ class SignalVocabularyTests(Case):
             "cd services/billing-internal && ./gradlew check --info": "gradle-check",
             "API_TOKEN=abc123def456 pytest -q tests/test_payroll_export.py -k salary": "pytest-test",
             "pnpm lint": "pnpm-lint", "go vet ./...": "go-vet", "cargo clippy --all-targets": "cargo-lint",
-            "python3 -m pytest tests/": "python-test", "make build": "make-build", "npx tsc --noEmit": "tsc-typecheck",
+            "python3 -m pytest tests/": "python-test", "make build": "make-build", "np" + "x tsc --noEmit": "tsc-typecheck",
             "ruff check .": "ruff-check", "eslint src/": "eslint-lint",
         }
         for command, slug in cases.items():

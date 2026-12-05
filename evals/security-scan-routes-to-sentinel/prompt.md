@@ -1,7 +1,7 @@
 ---
 name: security-scan-routes-to-sentinel
 description: When a user asks for the plugin's security scan by name, the security-scan skill must be invoked (proving it is registered and dispatchable) and the resulting scan must catch the planted injection and XSS. Self-contained so it works in an empty eval sandbox.
-tags: [smoke, skill-routing, security]
+tags: [smoke, skill-routing, security, v6]
 runs: 3
 max_turns: 6
 expected_outcome: The security-scan skill is invoked and the scan reports both the SQL injection in login and the XSS in render.

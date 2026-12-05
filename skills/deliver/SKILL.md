@@ -2,10 +2,17 @@
 name: deliver
 description: Full SDLC run; design, plan, build, review and ship, with approval gates sized to the work
 disable-model-invocation: true
-argument-hint: "[one-sentence feature description]"
+allowed-tools: Bash(evidence check *), Bash(run-state *), Bash(${CLAUDE_PLUGIN_ROOT}/tools/run-state *), Bash(ctx learn line)
+argument-hint: "[one-sentence feature description] | resume"
 ---
 
 # /deliver — size the work, then deliver it
+
+> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`; if that is missing too, skip the `ctx` step.
+
+> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, run `/check`.
+
+> **Bundled command:** if `run-state` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/run-state`; if that is missing too, skip the run record and print the status lines yourself.
 
 The entry for new work. Measure the size of the request, take the smallest path that fits, and stop only at the gates that size allows. Size classes, paths and the gate budget: [lore/gates.md](../../lore/gates.md).
 
@@ -23,7 +30,7 @@ Model and effort: the latest model; `medium` for implementation turns, `high` fo
 
 1. **Take the request from `$ARGUMENTS`.** Only when it is empty, ask "What do you want to build?" in plain text and end the turn.
 2. **Measure, do not ask.** Read the request, then run `kg blast` or a grep on what it names: how many files, roughly how many lines, is there UI, is there an open behaviour question. Apply the risk bump (auth, payments, a migration, data deletion, a public API move the work up one class). When `.workspace/shared/north-star.md` exists, read it and say so when the request does not serve it.
-3. **State the verdict in one line and continue in the same turn.** Example: `Medium: 6 files, 1 new endpoint, UI. Design brief, then plan.` The user overrides by saying so ("treat it as small", "full process"). Do not ask the user to confirm the class.
+3. **State the verdict in one line and continue in the same turn.** Example: `Medium: 6 files, 1 new endpoint, UI. Design brief, then plan.` The user overrides by saying so ("treat it as small", "full process"). Do not ask the user to confirm the class. For S, M and L, record the run: `run-state start --request "<request>" --size <class> --stages "<the stages of the class, comma-separated>"` (M and L: `spec,breakdown,build,check,review,land`; S: `tdd,check`).
 4. **Take the path for the class:**
 
 | Class | Path | Stops |
@@ -52,8 +59,8 @@ Model and effort: the latest model; `medium` for implementation turns, `high` fo
 
 ### Phase 4: Verify and review
 
-11. Run `/check`: tests, types, lint, build, with evidence.
-12. Run `/critique --fix`. It fixes Critical and Important findings and reports after. When it changed code, run `/check` again.
+11. Run `evidence check`. Exit 0: `/build` verified this exact code; list the reused rows and skip `/check`. Exit 1: run `/check` (tests, types, lint, build, with evidence); it runs only the kinds that are not fresh.
+12. Run `/critique --fix`. It fixes Critical and Important findings and reports after. When it changed code, run `/check` again: the tree changed, so nothing is reused.
 
 ### Phase 5: Ship
 
@@ -61,12 +68,19 @@ Model and effort: the latest model; `medium` for implementation turns, `high` fo
 
 ## Continuation
 
-When a sub-skill finishes, start the next phase in the same turn. Stop only at a gate named above, a write gate, or a blocker. After each phase print one line: `Phase N done: <what happened>.`
+When a sub-skill finishes, start the next stage in the same turn. Stop only at a gate named above, a write gate, or a blocker. Never ask whether to continue: the approval already answered it ([lore/progression.md](../../lore/progression.md)).
+
+- **After each stage** run `run-state stage <name> --result "<fact>"` and print the line it prints: `Stage n/N <name>: <result> → <next>`. The result is a fact (a count, a verdict, an artifact), not a plan.
+- **After a gate passes** run `run-state gate <name> --object "<what was approved>" --source page|chat` first. A gate recorded as passed is not asked again.
+- **`/deliver resume`**, a compaction or a new session: run `run-state show` and continue the current stage from the artifacts it names.
+- **At the end** run `run-state done`.
 
 ## Obstacles
 
-Every dispatched skill or agent returns an Obstacles block on a non-clean run. Roll them up into one report for the human, detect patterns by BLOCKER + SCOPE signature, and memorize a confirmed pattern with `ctx learn --add` in your own words, never verbatim worker text and never secrets. Procedure: [references/phase-notes.md](references/phase-notes.md#obstacles-roll-up). See [lore/obstacles.md](../../lore/obstacles.md).
+Every dispatched skill or agent returns an Obstacles block on a non-clean run. Roll them up into one report for the human, detect patterns by BLOCKER + SCOPE signature, and memorize a confirmed pattern with `ctx memory add --kind pitfall` in your own words, never verbatim worker text and never secrets. Procedure: [references/phase-notes.md](references/phase-notes.md#obstacles-roll-up). See [lore/obstacles.md](../../lore/obstacles.md).
 
 ## Completion Signal
 
 "Deliver complete (<class>): <what was built>. <Shipped as PR <url> | Verified, not shipped>. Stops: <n>."
+
+In a top-level interactive run, run `ctx learn line` last; when it prints a line, append it unchanged as the final line. Print nothing when it prints nothing, when `ctx` is missing, and in a dispatched, headless or parent-invoked run.

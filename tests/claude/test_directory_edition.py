@@ -48,7 +48,7 @@ IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 PLAIN_TOOLS = {"Read", "Grep", "Glob", "LS"}
 DROPPED_SKILLS = ("status-bar", "knowledge-graph", "jira", "confluence", "remember", "migrate")
 KEPT_SKILLS = ("perf", "setup", "postmortem", "breakdown", "check", "spec", "ci-pipeline", "critique", "make-skill",
-               "research", "deliver", "build", "worktree", "scrutinize", "land", "security-scan", "diagnose", "tdd", "weave")
+               "research", "deliver", "build", "worktree", "land", "security-scan", "diagnose", "tdd")
 KEPT_AGENTS = ("guardian", "reviewer", "sentinel", "simplifier", "verifier")
 FENCE = re.compile(r"(?ms)^[ \t]*```.*?^[ \t]*```[^\n]*$")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -328,7 +328,7 @@ class DirectoryRules(unittest.TestCase):
 class EditionContents(unittest.TestCase):
     def test_the_skills_agents_and_lore_that_ship(self) -> None:
         self.assertEqual(sorted(p.parent.name for p in OUT.glob("skills/*/SKILL.md")), sorted(KEPT_SKILLS))
-        self.assertEqual(len(KEPT_SKILLS), 19)
+        self.assertEqual(len(KEPT_SKILLS), 17)
         self.assertEqual(sorted(p.stem for p in OUT.glob("agents/*.md")), sorted(KEPT_AGENTS))
         for dropped in DROPPED_SKILLS:
             self.assertFalse((OUT / "skills" / dropped).exists(), dropped)
@@ -382,9 +382,11 @@ class EditionContents(unittest.TestCase):
             "the kg command": r"(?<![\w-])kg(?![\w-])",
             "the plan renderer": r"plan-render|plan\.json|plan\.html|plan\.workflow\.js",
             "the local companion": r"vc-start|vc-stop|server\.cjs|screen-diff|[Ll]ocal companion|visual[- ]companion",
-            "a bundled command": r"magician-scan|ste-lint|magician-ui|magician-statusline|\bctx learn\b",
+            "a bundled command": r"magician-scan|ste-lint|magician-ui|magician-statusline|"
+                                 r"\bctx (?:learn|recall|signal|memory|stats|pct|log)\b|`ctx`|run-state|wait-event|run\.json",
+            "the evidence command": r"`evidence(?: (?:check|record|show|clear|help))?\b|evidence\.jsonl",
             "a hook": r"destructive[- ]guard|PostModelSwitch hook|`UserPromptSubmit` hook|SessionStart hook|production-gate",
-            "a monitor": r"ci-watch|plan-watch",
+            "a monitor": r"ci-watch|plan-watch|gate-watch",
             "a dropped agent": r"magician:(?:fixer|gatekeeper)|\bgatekeeper\b|\bfixers?\b",
             "plugin options": r"userConfig|user_config",
         }
@@ -407,7 +409,22 @@ class EditionContents(unittest.TestCase):
                 self.assertIn(find, read(path))
         breakdown = read("skills/breakdown/SKILL.md")
         self.assertIn("Write `plan.md` directly", breakdown)
-        self.assertIn("check 8 rules", breakdown)
+        self.assertIn("check 10 rules", breakdown)
+        # 6.0: the edition keeps the requirement trace by hand, with no renderer to check it.
+        self.assertIn("Give each task a `Covers:` line", breakdown)
+        self.assertIn("every `must` requirement of the spec is on the `Covers:` line of at least one task", breakdown)
+        self.assertIn("Covers:", read("skills/breakdown/references/plan-format-legacy.md"))
+        # 6.0: no evidence record, no run record, no memory store and no browser gate in the edition.
+        check = read("skills/check/SKILL.md")
+        self.assertIn("This edition has no record of past runs", check)
+        self.assertIn("This edition has no record of past runs", read("lore/verification.md"))
+        deliver = read("skills/deliver/SKILL.md")
+        self.assertIn("Keep a short list in the reply of which checks ran on which commit", deliver)
+        self.assertIn("`Stage n/N <name>: <result> → <next>`", deliver)
+        self.assertIn("Never ask whether to continue", deliver)
+        self.assertIn("Then call `AskUserQuestion` once with the recommended approach first", read("skills/spec/SKILL.md"))
+        self.assertIn("run it again on this code", read("skills/tdd/SKILL.md"))
+        self.assertIn("do not run the suite again", read("skills/land/SKILL.md"))
         self.assertIn("one plan approval, in chat", breakdown)
         self.assertIn("AskUserQuestion", breakdown)
         spec = read("skills/spec/SKILL.md")
@@ -420,9 +437,14 @@ class EditionContents(unittest.TestCase):
         self.assertIn("This edition has no guard hook", sentinel)
         self.assertIn("This edition has no guard hook", read("skills/setup/SKILL.md"))
         self.assertIn("permissions.deny", read("skills/setup/references/setup-questions.md"))
-        scrutinize = read("skills/scrutinize/SKILL.md")
-        self.assertIn("Fixes run in the main conversation", scrutinize)
-        self.assertIn("run the repository's gates in the main conversation", scrutinize)
+        fix = read("skills/critique/references/fix.md")
+        self.assertIn("Fixes run in the main conversation", fix)
+        self.assertIn("run the repository's gates in the main conversation", fix)
+        build = read("skills/build/SKILL.md")
+        self.assertIn("run /check.", build)
+        self.assertIn("(references/engine-waves.md)", build)
+        self.assertIn("(references/engine-workflow.md)", build)
+        self.assertTrue((OUT / "skills/build/references/template.md").is_file())
 
     def test_work_tools_are_still_named(self) -> None:
         """Bash, Edit, Agent and AskUserQuestion still work in the edition (they prompt), so the
@@ -431,11 +453,11 @@ class EditionContents(unittest.TestCase):
             return (OUT / path).read_text(encoding="utf-8")
         self.assertIn("npm test", read("skills/check/SKILL.md"))
         self.assertIn("AskUserQuestion", read("skills/spec/SKILL.md"))
-        self.assertIn("`Agent`", read("skills/scrutinize/SKILL.md"))
+        self.assertIn("`Agent`", read("skills/critique/SKILL.md"))
         self.assertIn("git commit", read("skills/land/SKILL.md"))
-        self.assertIn("../../agents/<lens>.md", read("skills/scrutinize/SKILL.md"),
+        self.assertIn("../../agents/<lens>.md", read("skills/critique/references/dispatch.md"),
                       "the lens files are named by a path relative to the skill")
-        self.assertTrue((OUT / "skills/scrutinize" / "../../agents/reviewer.md").resolve().is_file())
+        self.assertTrue((OUT / "skills/critique" / "../../agents/reviewer.md").resolve().is_file())
 
     def test_claude_plugin_validate_strict(self) -> None:
         claude = shutil.which("claude")

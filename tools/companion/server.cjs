@@ -481,6 +481,19 @@ function liveScript(plan) {
   return `<script>window.__MAGICIAN_LIVE=${JSON.stringify(live).replace(/</g, "\\u003c")};</script>\n`;
 }
 
+// A plan.html rendered by magician 5.x never sends the nonce. The 403 body says what to do, and the
+// served copy of such a page gets one visible line with the same text (the file on disk is untouched).
+const OLD_PAGE_NOTE = "missing or wrong nonce: this page is out of date. Reload it. A plan page rendered by magician 5.x "
+  + "must be rendered again first: run plan-render all on its plan.json";
+function oldPageNotice(html) {
+  if (html.indexOf("LIVE.nonce") >= 0) return "";
+  const text = "This plan page was rendered by an older magician, so its buttons are refused (403). "
+    + "Render the plan again (plan-render all on its plan.json), then reload this page.";
+  return `<script>addEventListener("DOMContentLoaded",function(){var p=document.createElement("p");p.setAttribute("role","alert");`
+    + `p.style.cssText="margin:0;padding:12px 16px;border-bottom:1px solid;font:14px/1.4 system-ui,sans-serif";`
+    + `p.textContent=${JSON.stringify(text)};document.body.insertBefore(p,document.body.firstChild)});</script>\n`;
+}
+
 function planBase() { return `${ownOrigin()}/magician/${PROJECT_NAME}/${TOKEN}/plan`; }
 
 function handlePlan(req, res, url) {
@@ -497,7 +510,8 @@ function handlePlan(req, res, url) {
       servePlanFile(res, "plan.html", "text/html; charset=utf-8", html => {
         const plan = readPlan();
         const i = html.indexOf("</head>");
-        return i < 0 ? liveScript(plan) + html : html.slice(0, i) + liveScript(plan) + html.slice(i);
+        const add = liveScript(plan) + oldPageNotice(html);
+        return i < 0 ? add + html : html.slice(0, i) + add + html.slice(i);
       });
       return;
     case "plan.json":
@@ -568,15 +582,16 @@ function alreadyAnswered(res, id) {
   sendJson(res, 409, { error: "already answered", gate: id, source: r.source === "chat" ? "chat" : "page" });
 }
 
-// Plan mode. The token path is the capability; the page may also send the plan gate's nonce, and a
-// nonce that is sent must be the right one. plan.approved and plan.rejected close the gate: first
-// wins against `wait-event resolve`, and every later event gets 409.
+// Plan mode. Every event needs the plan gate's nonce, which only the served top-level page holds
+// (6.0; a page rendered by 5.x sends none and is refused with a message that says to render it
+// again). plan.approved and plan.rejected close the gate: first wins against `wait-event resolve`,
+// and every later event gets 409.
 function storePlanEvent(body, res) {
   const plan = readPlan();
   if (!plan) { sendJson(res, 400, { error: "plan.json is unreadable" }); return; }
   const v = validateEvent(body, plan);
   if (!v.ok) { sendJson(res, 400, { error: v.error }); return; }
-  if (body.nonce !== undefined && body.nonce !== nonceFor("plan")) { sendJson(res, 403, { error: "wrong nonce" }); return; }
+  if (body.nonce !== nonceFor("plan")) { sendJson(res, 403, { error: OLD_PAGE_NOTE }); return; }
   if (readResolved("plan")) { alreadyAnswered(res, "plan"); return; }
   const rec = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...v.event };
   if (rec.type === "plan.approved" || rec.type === "plan.rejected") {

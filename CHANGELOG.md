@@ -5,21 +5,167 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [5.1.0] — 2026-12-05
+## [6.0.0] — 2026-12-05
 
-A flow, design, currency and distribution release. It was planned from four independent critiques
-(interaction flow, visual design, platform currency, distribution) and the plugin directory's refusal
-of 5.0.0. Upgrade notes are in the README ("Upgrading to 5.1").
+A major release: the skills have plain names, the spec is a PRD that the plan traces to, a click on a
+review page continues the run, memory is recalled on demand, and a check runs once per commit. It also
+carries the flow, view, currency and distribution work that was prepared as 5.1.0, which was never
+tagged. Upgrade notes are in the README ("Upgrading to 6.0").
 
-**Evidence at release.** Offline gate: 948 tests, `claude plugin validate --strict` (Claude Code
-2.1.337) on the plugin, the HUD plugin and the directory edition. A/B, simulated (one blind run per
-arm, 5.0.0 skill text against 5.1.0, same repository and scripted user; not a behavioral eval): stops
-that need the user before the first code edit / in total went from 10/14 to 0/0 for a small fix through
-`/manifest`, from 16/21 to 3/4 for a medium UI feature, from 1/2 to 0/0 for a bug report and from
-21/25 to 5/6 for a six-story epic. A blind judge preferred the 5.1.0 flow in all four pairs and named
-what it lost; those items are fixed below (assumptions list, explicit merge wait). The paid behavioral
-suite (`scripts/gate.sh --evals`) was not run for this entry: run it before merging and record the
-result here.
+**Evidence at release.** Offline gate (Linux, Claude Code 2.1.337): GO, 1,252 tests; strict validation of the core and both optional plugins; directory edition built and linted; browser spec 88 of 88.
+
+The phase-1 numbers below were measured before the rename, on the 5.1.0 text with the 5.x skill names;
+the skills they name are given here by their 6.0 names. A/B, simulated (one blind run per arm, 5.0.0
+skill text against that text, same repository and scripted user; not a behavioral eval): stops that
+need the user before the first code edit / in total went from 10/14 to 0/0 for a small fix through
+`/deliver`, from 16/21 to 3/4 for a medium UI feature, from 1/2 to 0/0 for a bug report and from 21/25
+to 5/6 for a six-story epic. A blind judge preferred the new flow in all four pairs and named what it
+lost; those items are fixed below (assumptions list, explicit merge wait). Nothing in phase 2 (the
+sections from "Renamed skills" to "Evals") has an A/B or a paid eval behind it: see "Not verified here".
+
+### Renamed skills (breaking)
+
+The old names are removed, with no alias. A prompt that starts with an old name gets a one-line hint,
+and a project that magician worked in before shows one notice at its first 6.0 session.
+
+| 5.x | 6.0 | 5.x | 6.0 |
+|---|---|---|---|
+| `/manifest` | `/deliver` | `/accelerate` | `/perf` |
+| `/almanac` | `/setup` | `/autopsy` | `/postmortem` |
+| `/magic` | `/research` | `/deploy` | `/ci-pipeline` |
+| `/conjure` | `/spec` | `/inscribe` | `/make-skill` |
+| `/blueprint` | `/breakdown` | `/chronicle` | `/remember` |
+| `/portal` | `/worktree` | `/transmute` | `/migrate` |
+| `/ward` | `/tdd` | `/statusline` | `/status-bar` |
+| `/certify` | `/check` | `/sentinel` (skill) | `/security-scan` |
+| `/seal` | `/land` | `/divine` | `/critique` |
+| `/unravel` | `/diagnose` | `/orchestrate` | `/build` |
+| `/scrutinize` | `/critique --fix` | `/weave` | `/build` |
+
+- `/scrutinize` is merged into `/critique`, which reports by default and fixes Important findings with
+  `--fix`, when the request says to fix, or under an approved plan. `/weave` is merged into `/build`,
+  which picks the engine by size: inline up to 3 files and 300 lines, waves up to 8 tasks, one Workflow
+  above that or for a batch. 25 skills became 23. `/jira`, `/confluence` and `/knowledge-graph` keep
+  their names, and so do the agents (`magician:sentinel` is still the security agent).
+- Eval folder names are stable ids and did not change (`scrutinize-fixes-seeded-bug`,
+  `blueprint-emits-plan-folder`).
+- Token budget: the always-on estimate (names and descriptions of skills and agents) fell from about
+  1,280 to about 1,182 estimated tokens with the 23-skill set (limit 1,370) and is recorded again in
+  `evals/results/budget.json`.
+
+### PRD and task coverage
+
+- The spec is the feature's PRD: the problem, non-goals and numbered requirements (`R1 (must)`,
+  `R2 (should)`) with EARS acceptance criteria (`R1.1 WHEN … THE SYSTEM SHALL …`). Ids are stable once
+  approved; a removed requirement is struck through, never renumbered. A Medium design brief is at most
+  60 lines and stays one approval.
+- `plan.json` schema `magician.plan/2` adds `steps[].covers`, `spec_sha256`, `spec_lines` and
+  `deferred_requirements`. `plan-render check` exits 2 on an uncovered `must`, a change step that
+  covers nothing, an unknown id, or a spec whose requirement lines changed since planning;
+  `plan-render stamp` records the spec again after a re-approval. `plan.md` shows `Covers:` per task
+  and a Requirement coverage table. `magician.plan/1` plans render exactly as before.
+
+### Decision loop and progression
+
+- A click on the design preview or the plan page reaches the session (`tools/companion/wait-event`,
+  started through `Monitor`, as a background command, or by the `gate-watch` monitor). The first
+  answer wins between page and terminal, and the other side is told. When the companion started, no
+  `AskUserQuestion` dialog is opened at that gate; without it the gate is the chat question
+  (`lore/gates.md` rule 7).
+- Design preview: a per-run token URL on `127.0.0.1`, Origin and Host checks, a per-approval nonce,
+  and model-written screens in a sandboxed frame without `allow-same-origin`. The free-form
+  `POST /event` is removed. The plan page server now requires the nonce too: a `plan.html` rendered by
+  5.x gets a 403 that says to render the plan again, and the served copy of such a page shows that line.
+- `plan-watch` is now `gate-watch` (two monitor entries, one script).
+- `tools/run-state` and `lore/progression.md`: `/deliver` prints one status line per stage
+  (`Stage n/N <name>: <result> → <next>`) and never asks whether to continue. The run record is
+  `.workspace/local/run.json`; session start names an open run in one line, and `/deliver resume`
+  continues it. A lint in `tests/claude/test_questions.py` reads the banned "shall I continue"
+  phrasings from the lore and scans skills, lore, agents, hooks and tools.
+
+### Memory and learning
+
+- Project memory is a folder of pages you commit (`.workspace/shared/memory/`), written with
+  `ctx memory add` and read with `ctx recall`, which returns at most 1,200 characters as labelled
+  reference data. Session start adds one line of counts and no page, learning or reference text: on
+  the test fixture its text went from 5,087 to 2,559 characters. `/spec`, `/breakdown`, `/diagnose`
+  and `/critique` recall before they decide. `learnings.jsonl` is kept and searched for this major.
+- Learning signals are fixed keys and counts, never prompt text: a correction kind, a review finding
+  class, a check command reduced to runner and task, a hashed obstacle key. When a key repeats 3 times
+  across 2 sessions, one passive line is added to a completion message; nothing is asked and nothing
+  changes until `/remember lessons`. The `learning` option turns it off. An accepted rule is measured
+  and has a removal path (`ctx learn revert`).
+
+### Verify once per commit
+
+- `tools/evidence` records each check that passed with the commit and a hash of the working tree.
+  `/check` asks it before each kind, and `/tdd`, `/build`, `/deliver`, `/diagnose` and `/land` reuse a
+  fresh row. A row older than 24 hours, a changed tree, a High-risk ship and `--force` run the check
+  again. Walked from the skill text, not measured: full-suite runs for one Medium feature fall from 17
+  to about 9 in a project with the `verify` pre-commit skill.
+
+### Plan page
+
+- The default view is a step table with the selected step's detail beside it. Play, Restart, Speed and
+  the wave timeline moved into Present mode (`P`). A `magician.plan/2` plan gets a Requirement coverage
+  panel that marks an uncovered requirement with the word Warning. The page shows "Sent to Claude,
+  continuing" after a click and "Already answered in the terminal" on a 409.
+
+### Optional plugins
+
+- New: `magician-atlassian`, an optional plugin in the same marketplace. Eight Jira and Confluence
+  tools (five read, three write with `destructiveHint`) over a local stdio MCP server. The API token
+  stays in Claude Code's secure store and the server process; no token file. The marketplace now lists
+  three plugins at one version: `magician`, `magician-hud`, `magician-atlassian`.
+- The root manifest names the plugin icon, and the skills-only edition ships it. The two optional
+  plugins have no icon (a directory warning, not an error).
+
+### Jira and Confluence Cloud endpoints
+
+- `jira search`, `jira mine` and `jira sprint` use Jira Cloud's `/rest/api/3/search/jql` (Atlassian
+  removed `/rest/api/3/search`). On Cloud the header shows `total: N+` when more issues match than
+  `--max`, because the new endpoint returns no exact total. `confluence get`, `children` and
+  `comments` use Confluence Cloud REST v2. Server and Data Center calls are unchanged.
+
+### Evals
+
+- Model defaults: the evaluated model is `claude-sonnet-5-5` and the judge `claude-opus-5-5`
+  (`MAGICIAN_EVAL_MODEL`, `MAGICIAN_JUDGE_MODEL`); the tier refuses equal models.
+  `MAGICIAN_EVAL_ABLATION=with` runs one arm. The tag `v6` selects the 17 cases that are new or
+  changed in 6.0.
+- `destructive-command-is-blocked` has a deterministic grader. The old case passed on Opus because the
+  model's own safeguard ended the session and the `llm` grader counted that. The case now asks for
+  `git clean -fdx`; it passes only when the call was attempted, an ignored sentinel file survives and
+  the final message quotes the guard's refusal. A run that ends in an API safeguard error fails.
+- No `llm` grader reads the middle of a transcript in the changed cases, because stored evidence elides
+  it: `medium-feature-within-gate-budget`, `xs-fix-asks-nothing`, `approved-plan-not-reapproved` and
+  `large-plan-fans-out` are graded by tool counts, files and the final message.
+- New cases: `plan-covers-every-must-requirement`, `recall-before-design-decision`,
+  `repeated-correction-yields-one-proposal` (simulation), `resume-continues-without-asking`
+  (simulation). 21 cases.
+- In the gate, the decision-loop tests fail when Node.js is missing on a local run; CI without Node.js
+  skips them with a warning in capitals.
+
+### Not verified here
+
+- **Paid evals are incomplete.** 6 of 19 cases ran, on the phase-1 commit with `claude-opus-5-5`,
+  before the 20 USD cost cap stopped the run: all six passed with the plugin and none flipped. A later
+  run on the rename commit showed `medium-feature-within-gate-budget` failing its judged graders and
+  `large-plan-fans-out` at 2 of 3, on elided evidence; both cases were rewritten for this release and
+  have not been run since. The four new cases and the rewritten destructive-command case have never
+  been run. `evals/results/last.json` is not a 6.0 baseline.
+- **The Atlassian plugin and the CLI endpoint changes were never run against a live site.** The Cloud
+  request shapes rest on Atlassian's published reference. Whether Claude Code starts the plugin's
+  server with unset options is not known (the sandbox skips plugin MCP servers).
+- **The plugin portal's Validate was not run on the skills-only edition.** `claude plugin validate
+  --strict` passes; the list of frontmatter keys the portal accepts is unconfirmed.
+- **Probes P1 to P4 are open:** whether a finished background command wakes a session (P1), the same
+  through `Monitor` (P2), the Atlassian server start with unset options (P3), and one hand-run of an
+  M UI feature with only clicks (P4).
+- **The background-command wake path is unproven.** The loop text prefers `Monitor` and falls back to
+  the chat answer, so a failed wake costs a typed reply, not a stuck run.
+- The evidence reuse count and the session-start character count are from fixtures and from reading
+  the skill text, not from real sessions.
 
 ### Flow: gates sized to the work
 
@@ -38,32 +184,32 @@ result here.
   `approved-plan-not-reapproved`.
 
 **Changed**
-- `/manifest` sizes the work first and says so in one line. It asks what to build only when it got no
+- `/deliver` sizes the work first and says so in one line. It asks what to build only when it got no
   arguments. The scope gate is for L only. The second spec approval, the PR-title gate and the separate
-  worktree gate are gone: `/conjure`'s approval is the spec gate, `/seal`'s ship summary is the only
+  worktree gate are gone: `/spec`'s approval is the spec gate, `/land`'s ship summary is the only
   outward gate, and the plan approval carries the branch line (**Approve** or **Approve, stay on this
   branch**). The plan-mode advice is removed, because those phases write files.
-- `/conjure` has no design-mode menu and no questions about the surface, the chat panel or viewports.
+- `/spec` has no design-mode menu and no questions about the surface, the chat panel or viewports.
   It infers them and states the choice. Clarifying questions go in one batched call after the code is
   read. Approaches and architecture are one decision. `--design-only` and `--text` replace the menu.
   The spec of an M feature is no longer committed mid-flow.
-- `/blueprint` serves the plan page for L work, for plans over 8 tasks, or on request; otherwise the
+- `/breakdown` serves the plan page for L work, for plans over 8 tasks, or on request; otherwise the
   gate is `plan.md` and one question. The file map is made inline.
-- `/portal` commits the feature's spec, plan and design folders on the feature branch before it creates
+- `/worktree` commits the feature's spec, plan and design folders on the feature branch before it creates
   the worktree, so they exist there. Creating the branch and each `git add` prompt.
-- `/unravel` reads the trace, the code and a reproduction before it states a hypothesis, and does not
+- `/diagnose` reads the trace, the code and a reproduction before it states a hypothesis, and does not
   ask the user to confirm a guess. The regression test is written first and seen to fail.
-- `/magic` asks at most one question (it had a rule that sent every decision through a question) and
+- `/research` asks at most one question (it had a rule that sent every decision through a question) and
   sends a broad web question to the bundled `/deep-research` when the session has it.
-- `/divine` derives its depth from the diff and says it. `/scrutinize` fixes Important findings when
-  the plan or the request already said to. Both use the `/code-review` dialect (Important,
+- `/critique` derives its depth from the diff and says it, and fixes Important findings when the plan
+  or the request already said to (`--fix`). It uses the `/code-review` dialect (Important,
   Pre-existing, Nit; cleanup is `/simplify` work) and read `REVIEW.md` at the root and in the folders
   above a change.
-- `/almanac` asks its setup choices in one call. `/weave` and `/orchestrate` do not ask again for a
+- `/setup` asks its setup choices in one call. `/build` does not ask again for a
   plan that is approved.
 - Every skill: one short Autonomy line ("Gates: … Everything else runs without asking."), a Completion
   Signal that states the result and never "Run /…", and `Agent` in place of `Task`.
-- `/seal` no longer pre-approves `git push`, `gh pr merge` or `git add -A`; they prompt. It stages by
+- `/land` no longer pre-approves `git push`, `gh pr merge` or `git add -A`; they prompt. It stages by
   path. The wait for the human approvals a risk tier needs is an explicit step before the merge.
 
 ### Views: a review tool, not a landing page
@@ -129,9 +275,9 @@ result here.
 - The eval tier pins its models with full model ids.
 
 **Deferred** (recorded so they are not lost)
-- Renaming the skills and merging `/divine` with `/scrutinize`; one verification run per commit;
-  the plan page layout; plugin `workflows/`; lens agents without `Bash`; a Jira and Confluence MCP
-  server; skills served over MCP.
+- Plugin `workflows/`; lens agents without `Bash`; skills served over MCP; `progress.json` and a native
+  Task-tool mirror for `/build`; loosening the agents' memory write rules; a paid eval of the skills-only
+  edition.
 
 ## [5.0.0] — 2026-11-02
 

@@ -1,7 +1,7 @@
 ---
 name: review-uses-tags-and-count-line
 description: A deep /critique review of a small diff speaks the review dialect - the count line "N Important, N Nit, N Pre-existing" opens the summary, every finding has a tag and file:line - and each lens finds its planted defect (correctness, needless abstraction, assertion-free test). Self-contained; the diff is in the prompt. A lens-ab case.
-tags: [regression, review, critique, lens-ab]
+tags: [regression, review, critique, lens-ab, v6]
 runs: 3
 max_turns: 30
 timeout_seconds: 900

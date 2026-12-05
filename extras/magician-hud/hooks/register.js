@@ -63,7 +63,7 @@ export function bandSegments(s) {
   return out
 }
 
-// Phase and wave from the free-form session-state notes /deliver, /build and /weave keep.
+// Phase and wave from the free-form session-state notes /deliver and /build keep.
 export function parseSessionState(text) {
   const found = { phase: '', wave: '' }
   if (typeof text !== 'string') return found

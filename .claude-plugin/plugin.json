@@ -1,6 +1,6 @@
 {
   "name": "magician",
-  "version": "5.1.0",
+  "version": "6.0.0",
   "description": "Skills and agents for the software lifecycle in Claude Code: research, design, planning, test-first building, code review, security checks and release. Includes a local code index, per-project workspace notes, stack-specific guidance at session start, and optional Jira and Confluence access.",
   "author": {
     "name": "Alexander Tyagunov",
@@ -113,5 +113,6 @@
       "description": "When the same correction, review finding, obstacle or check command repeats across sessions, show one line that offers a rule to add. Stores fixed keys and counts in the project's .workspace/local/ folder, never prompt text. On by default.",
       "default": true
     }
-  }
+  },
+  "icon": "./assets/icon.png"
 }

@@ -70,7 +70,7 @@ A subagent reporting `STATUS: DONE` is a claim, not evidence. Before you mark an
 
 ## Obstacles
 
-**As a consumer:** every dispatched worker returns an Obstacles block on a non-clean run. Roll them up into one report kept apart from the deliverables, so a blocked unit never reads as done. Detect a pattern by a normalized BLOCKER + SCOPE signature, and memorize a confirmed pattern with `ctx learn --add "<signature -> workaround / next-action>"` in your own words: never verbatim worker text, secrets or PII. Protocol: [lore/obstacles.md](../../lore/obstacles.md).
+**As a consumer:** every dispatched worker returns an Obstacles block on a non-clean run. Roll them up into one report kept apart from the deliverables, so a blocked unit never reads as done. Detect a pattern by a normalized BLOCKER + SCOPE signature, and memorize a confirmed pattern with `ctx memory add --kind pitfall --title "<signature>"` (workaround and next action on stdin) in your own words: never verbatim worker text, secrets or PII. Protocol: [lore/obstacles.md](../../lore/obstacles.md).
 
 **As a producer:** when this skill runs as a dispatched unit and something blocks or degrades the work, do not wait for a human who is not there and do not silently ship a degraded result. Return the Obstacles block from [lore/obstacles.md](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) with what you completed. Interactively, say the same in prose.
 

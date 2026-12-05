@@ -37,7 +37,7 @@ Pipeline stages (spec → breakdown → build → check → critique → land) c
 
 Context is a finite resource; protect it for yourself and every actor downstream.
 - For locating code in a repo that has a knowledge-graph index, `kg query` / `kg blast` / `kg neighbors` return exact `file:line` in far fewer tokens and are shared across agents; broad `grep` / whole-file reads suit non-code or literal-string scans. Never paste whole files into the transcript; reference code by `path:line`.
-- Persist durable facts (decisions, user prefs, gotchas) to `.workspace/shared/decisions/` or `/remember learn`, not the chat.
+- Persist durable facts (decisions, user prefs, gotchas) to `.workspace/shared/decisions/` or a project-memory page (`/remember page`), not the chat.
 - Offload heavy exploration to subagents (clean context windows) and have them return a distilled summary, not raw dumps.
 - `/remember status` shows how full the context window is (the status line, if the user enabled it, marks 80% and 92%); with the window filling up, offload to an artifact and/or `/compact` before the next big step. After a compaction, magician's `compact-context.sh` hook restates working-state pointers from git and `.workspace/shared/`, without reading the transcript. See [the `/remember` context-mgmt reference](../skills/remember/references/context-mgmt.md).
 

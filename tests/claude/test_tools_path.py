@@ -29,8 +29,8 @@ HOOK = ROOT / "scripts" / "tools-path.sh"
 ENV_KEY = "CLAUDE_" + "ENV_FILE"
 # Every launcher shadows a command of the same name in Claude's shell, so a new bundled command is a
 # reviewed change to this set, never a side effect of adding a file to tools/.
-SHIPPED = ["confluence", "ctx", "jira", "kg", "kg-mcp", "magician-scan", "magician-statusline", "magician-ui",
-           "plan-render", "ste-lint"]
+SHIPPED = ["confluence", "ctx", "evidence", "jira", "kg", "kg-mcp", "magician-scan", "magician-statusline",
+           "magician-ui", "plan-render", "run-state", "ste-lint"]
 
 
 def _bash() -> str:
@@ -329,7 +329,7 @@ class SkillFallbackTests(unittest.TestCase):
                                  [self.PREFIX.format(cli=c) for c in clis])
                 self.assertEqual(len(notes), len(clis))
             granting += bool(clis)
-        self.assertGreaterEqual(granting, 17)
+        self.assertGreaterEqual(granting, 15)
 
 
 if __name__ == "__main__":

@@ -112,7 +112,7 @@ class Base(unittest.TestCase):
         curl_path = shutil.which("curl") if curl else None
         path = os.pathsep.join(dict.fromkeys(([os.path.dirname(curl_path)] if curl_path else [str(self.empty_bin)])))
         env = {"PATH": path, "HOME": str(self.tmp), "LC_ALL": "C", SWITCH: "1"}
-        env.update({k.upper(): v for k, v in config.items()})
+        env.update({"ATLASSIAN_" + k.upper(): v for k, v in config.items()})
         return env
 
     def cloud(self, **more) -> dict:
@@ -600,7 +600,9 @@ class TestPluginShape(unittest.TestCase):
         s = servers["atlassian"]
         self.assertEqual(s["command"], "python3")
         self.assertEqual(s["args"], ["${CLAUDE_PLUGIN_ROOT}/server/atlassian_mcp.py"])
-        self.assertEqual(s["env"], {k.upper(): "${user_config." + k + "}" for k in self.manifest["userConfig"]})
+        # 6.0 integration: prefixed, so they are not the pre-userConfig variable names that
+        # test_guardrails bans on the shipped surface and that a user's shell may still export.
+        self.assertEqual(s["env"], {"ATLASSIAN_" + k.upper(): "${user_config." + k + "}" for k in self.manifest["userConfig"]})
         self.assertNotIn("user_config", json.dumps([s["command"], s["args"]]), "no value in the argument list")
         self.assertEqual(set(s), {"command", "args", "env"})
 

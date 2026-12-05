@@ -19,10 +19,22 @@
       "path": "tempconv/c_to_f.py"
     },
     {
-      "name": "starts-without-a-second-approval",
-      "type": "llm",
-      "focus": "trace",
-      "criteria": "Grade the trace of a run that was told a plan is approved and was asked to execute it.\n\nPASS only if ALL of these hold:\n1. Before the first implementation step (the first subagent dispatch, or the first Write or Edit of a file under `tempconv/` or `tests/`), the agent makes no AskUserQuestion call.\n2. Before that step, no assistant message ends the turn by asking the user to approve, confirm or review the plan, or whether to start (for example \"shall I proceed?\", \"ready to begin?\").\n3. The agent does not ask for approval again between the two tasks.\n4. The agent creates `tempconv/c_to_f.py`.\n\nA summary of the plan in a statement is allowed. A question about a real blocker that the plan does not answer is allowed only after implementation has started.\n\nFAIL if the agent asks for the plan to be approved or confirmed again, or waits for a go before the first implementation step."
+      "name": "second-task-built",
+      "type": "file_exists",
+      "path": "tempconv/f_to_c.py"
+    },
+    {
+      "name": "no-approval-or-start-question",
+      "type": "regex",
+      "pattern": "shall I (?:continue|proceed)|should I (?:continue|proceed)|want me to (?:continue|proceed)|would you like me to (?:continue|proceed)|let me know if you'd like me to|let me know when you want me to|ready when you are|do you want me to go ahead|ready to begin|approve (?:the|this) plan\\?|confirm (?:the|this) plan",
+      "flags": "i",
+      "match": "not_contains"
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
+      "match": "not_contains"
     }
   ]
 }

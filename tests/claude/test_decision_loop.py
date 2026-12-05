@@ -410,7 +410,11 @@ class PlanLoopTests(unittest.TestCase):
         self.proc.stdout.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def post(self, body, headers=None):
+    def post(self, body, headers=None, nonce=True):
+        """Posts an event as the 6.0 page does: with the plan gate's nonce, unless the body names one
+        or `nonce=False` asks for a page that sends none."""
+        if nonce and isinstance(body, dict) and "nonce" not in body:
+            body = dict(body, nonce=self.live()["nonce"])
         return http(self.base + "/events", "POST", body, dict({"Origin": self.origin}, **(headers or {})))
 
     def live(self) -> dict:
@@ -447,8 +451,17 @@ class PlanLoopTests(unittest.TestCase):
         rc, lines, _ = wait_event(str(self.state), "--gate", "plan", "--timeout", "2")
         self.assertEqual((rc, lines), (4, []))
 
-    def test_a_page_without_the_nonce_field_still_works(self) -> None:
-        """A plan page rendered before 6.0 sends no nonce: the token path is its capability."""
+    def test_a_page_without_the_nonce_is_refused_and_told_to_render_again(self) -> None:
+        """6.0: the nonce is required in plan mode. A plan page rendered by 5.x sends none, so its
+        approval is refused with 403 and a body that says to render the plan again; nothing is
+        stored and the gate stays open for the 6.0 page and for the terminal."""
+        status, _, body = self.post(self.approved, nonce=False)
+        self.assertEqual(status, 403, body)
+        error = json.loads(body)["error"]
+        self.assertIn("plan-render all", error)
+        self.assertIn("5.x", error)
+        self.assertFalse((self.state / "resolved-plan").exists())
+        self.assertFalse((self.state / "events.jsonl").exists() and (self.state / "events.jsonl").read_text(encoding="utf-8").strip())
         status, _, body = self.post(self.approved)
         self.assertEqual(status, 200, body)
         self.assertTrue((self.state / "resolved-plan").is_file())

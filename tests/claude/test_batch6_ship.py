@@ -237,9 +237,14 @@ class TestSdlcSpine(unittest.TestCase):
         self.assertIn(".workspace/shared/north-star.md", phase0)
         self.assertIn("references/phase-notes.md", text)
 
-    def test_manifest_grants_unchanged(self) -> None:
+    def test_manifest_grants_only_its_three_record_commands(self) -> None:
+        # 6.0: deliver reads the evidence record, writes the run record and prints the learning line.
+        # It still grants no Edit or Write: the intent write uses the normal permission prompt.
         front = read("skills/deliver/SKILL.md").split("---", 2)[1]
-        self.assertNotIn("allowed-tools", front, "the intent write uses the normal permission prompt")
+        grants = next(l for l in front.splitlines() if l.startswith("allowed-tools:")).split(":", 1)[1]
+        self.assertEqual([g.strip() for g in grants.split(",")],
+                         ["Bash(evidence check *)", "Bash(run-state *)",
+                          "Bash(${CLAUDE_PLUGIN_ROOT}/tools/run-state *)", "Bash(ctx learn line)"])
 
     def test_intent_format_fields(self) -> None:
         notes = read("skills/deliver/references/phase-notes.md")

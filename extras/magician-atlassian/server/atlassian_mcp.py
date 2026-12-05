@@ -153,7 +153,9 @@ class Product:
 
     def __init__(self, key, label):
         self.key, self.label = key, label
-        up = key.upper()
+        # The names carry a prefix so they are not the variables magician used before userConfig,
+        # which a user's shell may still export: only plugin.json's `env` fills these.
+        up = "ATLASSIAN_" + key.upper()
         self.base = _env(f"{up}_BASE_URL").rstrip("/")
         self.email = _env(f"{up}_EMAIL")
         self.token = _env(f"{up}_API_TOKEN")

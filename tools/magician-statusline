@@ -12,7 +12,7 @@ WHAT IT READS AND WRITES:
     and the per-session markers in ~/.claude/magician/status/ ($MAGICIAN_HOME overrides).
   * Runs `git rev-parse --abbrev-ref HEAD` in the session's directory (cached 5 s).
   * Writes only under status/: <session>.spark (last 12 context % values),
-    <session>.cost (the session cost from the stdin JSON, for /weave and /build) and
+    <session>.cost (the session cost from the stdin JSON, for /build) and
     gitbranch-<hash> (the branch cache). At most once an hour it deletes status files
     older than 7 days, so the folder stays small.
 

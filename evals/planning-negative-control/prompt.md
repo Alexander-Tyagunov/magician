@@ -1,7 +1,7 @@
 ---
 name: planning-negative-control
 description: Negative control for the planning skills. A one-line typo fix must be done directly, without routing to /deliver, /spec, /breakdown or /build. The paired positive is blueprint-emits-plan-folder. The scaffold stages a README with the typo.
-tags: [routing, negative-control, planning]
+tags: [routing, negative-control, planning, v6]
 runs: 3
 max_turns: 6
 timeout_seconds: 180

@@ -451,5 +451,73 @@ class QuestionLintTests(unittest.TestCase):
         self.assertNotIn("KNOWN_" + "VIOLATIONS", globals(), "no allow-list: fix the skill text")
 
 
+
+# ---- the "shall I continue" lint (lore/progression.md, plan amendment A12) --------------------------
+
+PROGRESSION = ROOT / "lore" / "progression.md"
+BANNED_START, BANNED_END = "<!-- banned-phrasings:start -->", "<!-- banned-phrasings:end -->"
+
+
+def banned_continue_phrasings() -> list[str]:
+    """The list lives in lore/progression.md, between two comment markers, one `- "phrase"` per line."""
+    text = PROGRESSION.read_text(encoding="utf-8")
+    block = text.split(BANNED_START, 1)[1].split(BANNED_END, 1)[0]
+    return [m.group(1) for m in re.finditer(r'(?m)^- "([^"]+)"$', block)]
+
+
+COUNTER_EXAMPLE = re.compile(r"(?ms)^Bad\b[^\n]*\n\n```[^\n]*\n.*?^```[ \t]*$")
+
+
+def continue_phrasing_hits(text: str) -> list[str]:
+    """Banned phrasings in `text`. A fenced block right under a paragraph that starts with "Bad" is a
+    counter-example (lore/questions.md shows one) and is not read."""
+    low = COUNTER_EXAMPLE.sub("", text).lower().replace("\u2019", "'")
+    return [p for p in banned_continue_phrasings() if p.lower() in low]
+
+
+def continue_lint_files() -> list[Path]:
+    """Every text the model reads as instruction or prints as its own: skills, lore, agents, output
+    styles, the hook scripts and the bundled tools."""
+    files = []
+    for top in ("skills", "lore", "agents", "output-styles"):
+        files += sorted(p for p in (ROOT / top).rglob("*") if p.is_file() and p.suffix in (".md", ".json", ".js", ".sh", ".html"))
+    files += sorted((ROOT / "scripts").glob("*.sh"))
+    files += sorted(p for p in (ROOT / "tools").rglob("*") if p.is_file() and p.suffix in ("", ".js", ".cjs", ".sh", ".md", ".html"))
+    return files
+
+
+class ContinuePhrasingLintTests(unittest.TestCase):
+    """No skill, lore file, agent, hook or tool asks whether to go on. A run stops only at a gate that
+    lore/gates.md lists; a "shall I continue?" costs the user a turn and gives no information. The
+    banned list is the one in lore/progression.md (this test reads it; do not copy it here)."""
+
+    def test_the_list_is_read_from_the_lore(self) -> None:
+        phrases = banned_continue_phrasings()
+        self.assertGreaterEqual(len(phrases), 10)
+        for p in ("shall I continue", "should I proceed", "want me to continue", "ready when you are"):
+            self.assertIn(p, phrases)
+
+    def test_the_lint_catches_a_violation_and_passes_a_status_line(self) -> None:
+        self.assertEqual(continue_phrasing_hits("Plan approved. Shall I continue with the build?"), ["shall I continue"])
+        self.assertEqual(continue_phrasing_hits("Let me know if you\u2019d like me to start."), ["let me know if you'd like me to"])
+        self.assertEqual(continue_phrasing_hits("Stage 2/5 breakdown: plan approved, 7 tasks \u2192 build"), [])
+        bad = "Bad. One option only defers:\n\n```text\nquestion: \"How should I proceed?\"\n```\n"
+        self.assertEqual(continue_phrasing_hits(bad), [], "a block marked Bad is a counter-example")
+        self.assertEqual(continue_phrasing_hits(bad.replace("Bad.", "Good.")), ["should I proceed"])
+
+    def test_no_shall_i_continue_phrasing_in_skills_lore_agents_hooks_or_tools(self) -> None:
+        files = continue_lint_files()
+        self.assertGreater(len(files), 150)
+        for path in files:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except UnicodeDecodeError:
+                continue
+            if path == PROGRESSION:
+                text = text.split(BANNED_START, 1)[0] + text.split(BANNED_END, 1)[1]
+            with self.subTest(file=path.relative_to(ROOT).as_posix()):
+                self.assertEqual(continue_phrasing_hits(text), [])
+
+
 if __name__ == "__main__":
     unittest.main()

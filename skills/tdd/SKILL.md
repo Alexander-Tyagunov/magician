@@ -2,11 +2,13 @@
 name: tdd
 description: TDD enforcer; red/green/refactor, one behavior at a time. Use while implementing any feature or bugfix, or for a plan task.
 effort: medium
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(evidence record *)
 argument-hint: "[behavior to implement | task <N>]"
 ---
 
 # /tdd — TDD Engine
+
+> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, skip the record.
 
 Enforce strict red → green → refactor discipline for all implementation work. General TDD and per-task plan execution are one engine.
 
@@ -24,7 +26,7 @@ The failing test *is* the verification. Don't add a self-review step after green
 
 Gates: none. Everything else runs without asking.
 
-Stop only when the spec does not define the behavior (see "If you cannot write the test first"). This skill pre-approves reads and searches only, because TDD edits arbitrary source: test runs, edits and the per-task commit go through Claude Code's normal permission prompt outside auto mode ([lore/autonomy.md](../../lore/autonomy.md)).
+Stop only when the spec does not define the behavior (see "If you cannot write the test first"). This skill pre-approves reads, searches and `evidence record` only, because TDD edits arbitrary source: test runs, edits and the per-task commit go through Claude Code's normal permission prompt outside auto mode ([lore/autonomy.md](../../lore/autonomy.md)).
 
 ## Two modes
 
@@ -63,7 +65,7 @@ The spec is incomplete. Do not guess. Ask: "I can't write this test yet — the 
 
 After the behavior(s) for the task are green and refactored:
 1. Run the project's **formatter + linter** (the ones CI/review actually use) and type-check — **fix style/lint before committing.** A convention the reviewer or `code-review.md` would flag (e.g. async/await vs `.then`) is a failing gate, not a post-review fixup ([lore/code-standards.md](../../lore/code-standards.md)).
-2. Run the full test suite — no regressions. In a plan folder, the step's `verify` commands are the definition of done `/breakdown` wrote from the project's `verify` skill, `REVIEW.md` or the stack lore: run them exactly as written, every one, and treat a command you had to change as a plan defect to report, not a thing to paper over.
+2. Run the full test suite — no regressions. Then `evidence record --kind tests --cmd "<suite command>" --exit <code>` (the full suite only, never one test), so `/check` does not run it again on this code. In a plan folder, the step's `verify` commands are the definition of done `/breakdown` wrote from the project's `verify` skill, `REVIEW.md` or the stack lore: run them exactly as written, every one, and treat a command you had to change as a plan defect to report, not a thing to paper over.
 3. Commit with a conventional commit message.
 4. Mark the task complete in the plan file (`- [ ]` → `- [x]`). In a plan folder, tick the boxes in `plan.md` only; `plan.json` carries no progress and its `version` is not bumped for this. The plan file is the checklist — Task tools (TaskCreate/TodoWrite) are absent on current models unless `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` — and `.workspace/local/session-state.md` is the compaction-proof state: write it before you start a multi-task run and after each task lands.
 
@@ -73,7 +75,7 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 ## Completion Signal
 
-- Freeform: "TDD complete: <n> behaviors, <n> tests green." Standalone, run the full suite once after the last behavior and add its result.
+- Freeform: "TDD complete: <n> behaviors, <n> tests green." Standalone, run the full suite once after the last behavior, record it the same way and add its result.
 - Task mode: "Task N complete (<commit>). <done> of <total> tasks done."
 
 The signal is the task state. Under a parent skill (`/build`, `/deliver`, `/critique`) the parent picks the next task or step. Print no next command.

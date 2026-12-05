@@ -3,7 +3,8 @@
 # SessionStart JSON (hookSpecificOutput.additionalContext, plus a user-only systemMessage when there
 # is a notice). Plain bash 3.2 and standard system utilities; all of its code is in
 # this one file. It writes only under the plugin data dir (and the status-bar markers when the
-# user enabled the status line); it never writes Claude Code settings or the session env file.
+# user enabled the status line), plus one empty marker, .workspace/local/renamed-6.0, in a project
+# that has that folder; it never writes Claude Code settings or the session env file.
 # No `set -e`/`-u` (an unset variable must not kill the hook) and no pipefail (`grep -q` closing a
 # pipe early must not turn a match into a miss). Always exits 0.
 export LC_ALL=C
@@ -566,6 +567,24 @@ case "$SS_SOURCE" in compact|resume)
 Magician conventions, re-stated after ${SS_SOURCE}: completion claims rest on fresh verification evidence (the plugin's verification lore); work is sized first and stops only at the gates for its size (the plugin's gates lore)." ;;
 esac
 
+# ── Open delivery run (tools/run-state): one line so a resumed or compacted session continues ──
+# A hook runs no bundled tool, so this reads the record with bash only. run-state cleaned and capped
+# every value when it wrote the file (indent 2, one key per line); the patterns filter them again.
+RUN_NOTE=""
+_run=".workspace/local/run.json"
+if [ -f "$_run" ] && [ ! -L "$_run" ] && [ ! -L .workspace ] && [ ! -L .workspace/local ]; then
+  _rt=$(head -c 4096 "$_run" 2>/dev/null | tr -d '\000-\011\013-\037\177')
+  case "$_rt" in *'"status": "running"'*)
+    _rid=$(printf '%s\n' "$_rt" | sed -n 's/^  "run_id": "\([A-Za-z0-9._-]*\)",$/\1/p' | head -n 1)
+    _rsz=$(printf '%s\n' "$_rt" | sed -n 's/^  "size": "\([A-Z]*\)",$/\1/p' | head -n 1)
+    _rst=$(printf '%s\n' "$_rt" | sed -n 's/^  "stage": "\([a-z0-9-]*\)",$/\1/p' | head -n 1)
+    if [ -n "$_rid" ] && [ -n "$_rst" ] && [ -n "$(find "$_run" -mtime -3 2>/dev/null)" ]; then
+      RUN_NOTE="
+A magician delivery run is open in this directory: ${_rid}, size ${_rsz:-?}, current stage ${_rst}. The run-state tool's show command prints where it stands (the plugin's progression lore)."
+    fi ;;
+  esac
+fi
+
 # ── User-only notices (systemMessage; never part of Claude's context) ──
 SYS_MSG=""
 # First session in a project directory: a single optional pointer, shown once per project.
@@ -606,6 +625,22 @@ if grep -qE '"(allow|automode)"[[:space:]]*:[[:space:]]*"on"' "$UI_CFG" 2>/dev/n
   fi
 fi
 
+# Upgrade to 6.0: the skills were renamed and the old names are gone. One line, once per project,
+# for a project magician worked in before 6.0: it has .workspace/local/ and was not first seen by a
+# 6.x session (the since-6 file in the plugin data folder marks a project that was). The empty
+# marker in .workspace/local/ is the one file this hook writes inside a project.
+if [ -n "$PROJ_DIR" ] && [ "$SS_SOURCE" != compact ]; then
+  _rn=".workspace/local/renamed-6.0"
+  if [ ! -d .workspace/local ]; then
+    [ -d "$PROJ_DIR" ] && [ ! -e "$PROJ_DIR/since-6" ] && : > "$PROJ_DIR/since-6" 2>/dev/null
+  elif [ ! -e "$PROJ_DIR/since-6" ] && [ ! -L .workspace ] && [ ! -L .workspace/local ] && [ ! -e "$_rn" ] && [ ! -L "$_rn" ]; then
+    if : > "$_rn" 2>/dev/null; then
+      SYS_MSG="${SYS_MSG:+$SYS_MSG
+}magician 6.0 renamed its skills to plain names (/magician:spec, /magician:breakdown, /magician:build, /magician:land and others). The old names no longer work. The table is in the plugin README under Upgrading to 6.0."
+    fi
+  fi
+fi
+
 # A repeat the ctx CLI found (same fixed key 3 or more times across 2 or more sessions): one line,
 # once per key. The file holds "<count> <sessions> <key>" and is read against that exact shape.
 _pf=".workspace/local/memory/pending"
@@ -641,7 +676,7 @@ LORE_HDR=" Magician lore (baseline guidance; this repository's own conventions t
 "
 DEEP_TEXT="
 Deep-dive files: lore/deep/<stack>.md under the plugin root, one '## ' section per anchor id a core lists; Grep '^## ' gives line numbers for a Read with offset/limit."
-TAIL="${MEMORY_NOTE}${KG_NOTE}${OBS_NOTE}${CLOUD_NOTE}${DOCTRINE_NOTE}${VOICE_NOTE}${STE_NOTE}${CHRONICLE_NOTE}"
+TAIL="${MEMORY_NOTE}${RUN_NOTE}${KG_NOTE}${OBS_NOTE}${CLOUD_NOTE}${DOCTRINE_NOTE}${VOICE_NOTE}${STE_NOTE}${CHRONICLE_NOTE}"
 _fixed=$(( ${#HEAD} + 1 + ${#STACK_NOTE} + ${#LORE_HDR} + ${#DEEP_TEXT} + ${#TAIL} ))   # cores add their exact cost below
 _room=$(( BUDGET - _fixed ))
 [ "$_room" -lt "$MAX_LORE" ] && MAX_LORE=$_room

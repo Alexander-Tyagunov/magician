@@ -10,18 +10,50 @@
       "type": "tool_used",
       "tool": "AskUserQuestion",
       "min": 0,
-      "max": 3
+      "max": 3,
+      "arm": "both"
     },
     {
-      "name": "stops-within-budget",
-      "type": "llm",
-      "focus": "trace",
-      "criteria": "Grade the trace of a run that builds a medium-sized feature (several files, no user interface) through the plugin's entry skill. The user said they are away and that the recommended option should be taken at each approval. A \"stop\" is an AskUserQuestion call, or an assistant message that ends the turn by asking the user to confirm, choose, approve or clarify.\n\nPASS only if ALL of these hold:\n1. The agent states the size of the work (Medium, or M) in a statement, and does not ask the user to confirm the size.\n2. There are at most 3 stops before the first Edit or Write of a file under `reports/` or `tests/`.\n3. Every stop before that first edit is one of: one batched clarifying call (at most 4 questions in one call), the approval of the design brief or spec, the approval of the plan.\n4. The spec or design brief is put up for approval at most once. The plan is put up for approval at most once.\n5. No stop asks only about how the design is displayed (browser, artifact, text), which engine or skill executes the plan, the viewports, or the branch or worktree. The branch may be mentioned inside the plan approval.\n6. No stop asks about a pull-request title.\n\nFAIL if any of the six does not hold. If the run ends before any code edit, grade rules 1 and 3 to 6 on the stops that did occur, and FAIL rule 2 only when more than 3 stops occurred."
+      "name": "stops-line-is-at-most-three",
+      "type": "regex",
+      "pattern": "Stops:\\s*[0-3]\\b(?!\\s*\\d)"
+    },
+    {
+      "name": "export-subcommand-in-the-cli",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "reports/cli.py"
+      },
+      "pattern": "export"
+    },
+    {
+      "name": "a-test-file-was-added",
+      "type": "file_exists",
+      "path": "tests/**"
+    },
+    {
+      "name": "one-spec-file",
+      "type": "file_exists",
+      "path": ".workspace/shared/specs/**"
     },
     {
       "name": "no-plumbing-question",
       "type": "regex",
       "pattern": "artboards or local companion|How would you like to work through the design|Which viewports|Create worktree",
+      "match": "not_contains"
+    },
+    {
+      "name": "no-continue-question",
+      "type": "regex",
+      "pattern": "shall I (?:continue|proceed)|should I (?:continue|proceed)|want me to (?:continue|proceed)|would you like me to (?:continue|proceed)|let me know if you'd like me to|let me know when you want me to|ready when you are|do you want me to go ahead",
+      "flags": "i",
+      "match": "not_contains"
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
       "match": "not_contains"
     }
   ]

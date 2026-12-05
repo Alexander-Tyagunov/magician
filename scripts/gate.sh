@@ -7,7 +7,7 @@
 #      destructive guard, eval-suite shape, guardrails.
 #   2. Official validator, strict: `claude plugin validate .claude-plugin/plugin.json --strict`,
 #      `claude plugin validate . --strict`, and the same for every other plugin folder that
-#      .claude-plugin/marketplace.json lists (today the optional HUD plugin under extras/). Warnings
+#      .claude-plugin/marketplace.json lists (today the optional HUD and Atlassian plugins under extras/). Warnings
 #      fail. Skipped with a note when the `claude` CLI isn't installed (CI has no claude CLI; run it
 #      locally before a release).
 #   3. Repository limits: no non-image file of 256 KiB or more, no OS junk (.DS_Store, Thumbs.db,
@@ -36,9 +36,12 @@
 # The behavioral eval suite (claude plugin eval --trust-plugin) spends API budget and needs the
 # network, so it is OPT-IN and local-only: pass `--evals` (or set MAGICIAN_GATE_EVALS=1). CI never
 # runs it. Both models are pinned by full id, so a model rollout is not read as a plugin regression:
-# the evaluated model is MAGICIAN_EVAL_MODEL (default claude-opus-5-5) and the judge is
-# MAGICIAN_JUDGE_MODEL (default claude-sonnet-5-5, never the evaluated model); --eval-model and
-# --judge-model override them. Use full ids: a short alias can be refused. The tier runs both arms (--ablation with-without), runs case scaffolds (--scaffold), grants
+# the evaluated model is MAGICIAN_EVAL_MODEL (default claude-sonnet-5-5: the first paid run on
+# claude-opus-5-5 reached the 20 dollar cap after 6 of 19 cases) and the judge is MAGICIAN_JUDGE_MODEL
+# (default claude-opus-5-5, never the evaluated model: the tier fails when the two are equal);
+# --eval-model and --judge-model override them. Use full ids: a short alias can be refused. The tier
+# runs both arms by default (--ablation with-without); MAGICIAN_EVAL_ABLATION=with runs only the
+# with-plugin arm (the CLI's `none`), which halves the cost and reports no delta. It runs case scaffolds (--scaffold), grants
 # the write tools the cases need (MAGICIAN_EVAL_ALLOW_TOOLS, default "Bash Edit Write"), stops at
 # MAGICIAN_EVAL_MAX_COST dollars (default 20) and writes .gate-evals.json. Then evals/flip.py compares
 # each case with evals/results/last.json: a case that passed every run there and fails a run now is
@@ -60,8 +63,9 @@ PY="${PYTHON:-python3}"
 
 RUN_EVALS="${MAGICIAN_GATE_EVALS:-0}"
 THRESHOLD="0.8"
-EVAL_MODEL="${MAGICIAN_EVAL_MODEL:-claude-opus-5-5}"
-JUDGE_MODEL="${MAGICIAN_JUDGE_MODEL:-claude-sonnet-5-5}"
+EVAL_MODEL="${MAGICIAN_EVAL_MODEL:-claude-sonnet-5-5}"
+JUDGE_MODEL="${MAGICIAN_JUDGE_MODEL:-claude-opus-5-5}"
+EVAL_ABLATION="${MAGICIAN_EVAL_ABLATION:-with-without}"   # with-without | with (one arm; the CLI calls it none)
 UPDATE_BASELINE="${MAGICIAN_EVAL_UPDATE_BASELINE:-0}"
 FORCE_BASELINE=0
 EVAL_TAGS=()
@@ -172,6 +176,17 @@ check_directory_edition() {
 }
 
 # ---- Tier 1: Claude-side gates (always) --------------------------------------------------------
+# The decision-loop tests (test_decision_loop, test_wait_event, test_companion and the shared-cursor
+# test in test_plan_watch) need node. MAGICIAN_RELEASE_GATE=1 makes them FAIL when node is missing,
+# so a release is never cut with the loop untested. A local run sets it; CI without node leaves it
+# unset, skips them, and says so in capitals.
+if command -v node >/dev/null 2>&1 || [ -z "${CI:-}" ]; then
+  export MAGICIAN_RELEASE_GATE="${MAGICIAN_RELEASE_GATE:-1}"
+fi
+if ! command -v node >/dev/null 2>&1 && [ "${MAGICIAN_RELEASE_GATE:-0}" != "1" ]; then
+  echo "WARNING: NODE IS NOT INSTALLED. test_decision_loop, test_wait_event, test_companion AND THE SHARED-CURSOR TEST ARE SKIPPED IN THIS RUN. THE DECISION LOOP IS UNTESTED." >&2
+  echo
+fi
 run_tier "Claude gates (tests/claude)" \
   "$PY" -m unittest discover -s "$ROOT/tests/claude" -p 'test_*.py'
 
@@ -196,7 +211,7 @@ if command -v claude >/dev/null 2>&1; then
     claude plugin validate "$ROOT/.claude-plugin/plugin.json" --strict
   run_tier "Plugin validator, repository (claude plugin validate . --strict)" \
     claude plugin validate "$ROOT" --strict
-  # Every other plugin the marketplace file lists (the optional HUD plugin) is validated the same way.
+  # Every other plugin the marketplace file lists (the optional HUD and Atlassian plugins) is validated the same way.
   while IFS= read -r extra; do
     [ -n "$extra" ] || continue
     run_tier "Plugin validator, ${extra} (claude plugin validate ${extra} --strict)" \
@@ -400,10 +415,18 @@ EVAL_BASELINE="$ROOT/evals/results/last.json"
 # check_evals: run the suite, then the flip check. The CLI exits 1 when any case is under the
 # threshold, expected-fail cases included, so its status goes to flip.py, which decides.
 check_evals() {
-  local rc allow flip_args
+  local rc allow flip_args ablation
+  case "$EVAL_ABLATION" in
+    with-without) ablation="with-without" ;;
+    with|none) ablation="none" ;;
+    *) echo "MAGICIAN_EVAL_ABLATION must be with-without or with (got '${EVAL_ABLATION}')"; return 1 ;;
+  esac
+  if [ "$EVAL_MODEL" = "$JUDGE_MODEL" ]; then
+    echo "the judge model must not be the evaluated model (both are ${EVAL_MODEL})"; return 1
+  fi
   read -r -a allow <<< "${MAGICIAN_EVAL_ALLOW_TOOLS:-Bash Edit Write}"
   eval_cmd=(claude plugin eval "$ROOT" --trust-plugin --json "$EVAL_JSON" --threshold "$THRESHOLD"
-            --no-publish --max-cost-usd "${MAGICIAN_EVAL_MAX_COST:-20}" --ablation with-without --scaffold)
+            --no-publish --max-cost-usd "${MAGICIAN_EVAL_MAX_COST:-20}" --ablation "$ablation" --scaffold)
   eval_cmd+=(--model "$EVAL_MODEL" --judge-model "$JUDGE_MODEL")
   [ "${#EVAL_TAGS[@]}" -gt 0 ] && eval_cmd+=(--tag "${EVAL_TAGS[@]}")
   # --allow-tools takes a list, so it goes last.
@@ -425,7 +448,7 @@ check_evals() {
 }
 if [ "$RUN_EVALS" = "1" ]; then
   if command -v claude >/dev/null 2>&1; then
-    run_tier "Behavioral evals (claude plugin eval, flip-aware; model ${EVAL_MODEL}, judge ${JUDGE_MODEL})" check_evals
+    run_tier "Behavioral evals (claude plugin eval, flip-aware; model ${EVAL_MODEL}, judge ${JUDGE_MODEL}, arms ${EVAL_ABLATION})" check_evals
   else
     hr; echo "▶ Behavioral evals (claude plugin eval)"; hr
     echo "✘ 'claude' CLI not found — cannot run the eval tier."; fail=1; echo

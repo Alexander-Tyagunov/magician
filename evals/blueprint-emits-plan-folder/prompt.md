@@ -1,7 +1,7 @@
 ---
 name: blueprint-emits-plan-folder
 description: Given an approved spec, /breakdown writes one plan.json and renders it with plan-render into plan.md (with the "### Task N:" blocks /build parses) and plan.html, all in one plan folder under .workspace/shared/plans/. Self-contained; the spec is in the prompt.
-tags: [regression, planning, breakdown]
+tags: [regression, planning, breakdown, v6]
 runs: 3
 max_turns: 30
 timeout_seconds: 900

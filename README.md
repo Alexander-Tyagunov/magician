@@ -1,6 +1,6 @@
 ![magician: plan, build, verify, and ship software with Claude Code](assets/banner.svg)
 
-magician is a Claude Code plugin for the software lifecycle: research, design, planning, test-first building, verification, review and release. It adds 25 skills, 7 agents and a few command-line helpers. A skill is a set of instructions Claude follows for one kind of task, and you start one with its slash command.
+magician is a Claude Code plugin for the software lifecycle: research, design, planning, test-first building, verification, review and release. It adds 23 skills, 7 agents and a few command-line helpers. Two optional plugins in the same marketplace add a status band and Jira and Confluence tools ([The three plugins](#the-three-plugins)). A skill is a set of instructions Claude follows for one kind of task, and you start one with its slash command.
 
 magician sizes each request and stops for you only as often as the size warrants ([How it asks](#how-it-asks)). It asks for your approval before it first pushes a change, opens or merges a pull request, or deploys; when CI then fails, `/land` pushes its fixes under that same approval, and Claude Code still prompts for each push outside auto mode. Local commits happen as steps of work you have already approved, such as an agreed plan or the `/setup` setup.
 
@@ -14,7 +14,7 @@ When a session starts, magician looks at the project and names the short guidanc
 - bash 3.2 or later for the hooks. On Windows, run Claude Code with Git Bash installed or inside WSL.
 - Python 3 for the bundled commands and the status line. The hooks don't use it.
 - git. The GitHub CLI (`gh`), or `glab` for GitLab, is optional.
-- Node.js, optional, for the `/spec` design preview and the `/breakdown` plan page in your browser. Without it, they use a Claude Artifact page where the session has one, or stay in chat.
+- Node.js 18 or later, optional, for the `/spec` design preview and the `/breakdown` plan page in your browser, where a click continues the run. Without it, they use a Claude Artifact page where the session has one, or stay in chat.
 
 ### Add the plugin
 
@@ -42,7 +42,7 @@ The Codex package lives on the [codex-plugin branch](https://github.com/Alexande
 
 The package is built from this tree. To build it yourself, run `bash scripts/build-codex.sh`. It writes the plugin to `dist/codex/magician/` and its marketplace file to `dist/codex/.agents/plugins/marketplace.json`, and then checks the result. The `dist/` folder is not committed. The package differs from the Claude Code plugin in these ways:
 
-- It has the 25 skills and one review-lens skill for each of the 7 agents, such as `reviewer-lens`. You start a skill with `$name` in Codex and `@name` in ChatGPT.
+- It has the 23 skills and one review-lens skill for each of the 7 agents, such as `reviewer-lens`. You start a skill with `$name` in Codex and `@name` in ChatGPT.
 - It has no hooks, so there is no safety guard, no stack guidance at session start and no status line. The Codex sandbox (`--sandbox workspace-write`) limits where commands can write.
 - Each skill ends with an "On Codex" section. It maps the Claude Code features that the skill names, such as `/goal`, `Workflow`, subagents and `AskUserQuestion`.
 - `/setup` can write an `AGENTS.md`, which Codex reads, and import it from `CLAUDE.md`.
@@ -118,14 +118,16 @@ Each stage has its own skill, and `/deliver` runs the ones the size of the work 
 | Stage | Skill | What you get |
 |---|---|---|
 | Research | `/research` | Findings in `.workspace/shared/research/` |
-| Design | `/spec` | An approved design brief or spec in `.workspace/shared/specs/`, with a mockup when there is UI |
-| Plan | `/breakdown` | A test-first plan in `.workspace/shared/plans/`; a large plan also gets a walkthrough page you review live in your browser or as a Claude Artifact |
+| Design | `/spec` | An approved design brief or spec in `.workspace/shared/specs/`, with a mockup when there is UI. It is the feature's PRD: the problem, non-goals, and numbered requirements (`R1 (must)`, `R2 (should)`) with acceptance criteria in EARS form (`WHEN … THE SYSTEM SHALL …`) |
+| Plan | `/breakdown` | A test-first plan in `.workspace/shared/plans/`. Every task names the requirements it covers, and the plan ends with a requirement coverage table. A large plan also gets a review page: a step table with the selected step's detail beside it, which you review live in your browser or as a Claude Artifact |
 | Build | `/build`, `/tdd` | Code and tests, one behaviour at a time |
-| Verify | `/check` | Test, type, lint and build results |
-| Review | `/scrutinize`, `/critique` | Findings ranked by severity |
+| Verify | `/check` | Test, type, lint and build results; a check that already passed on the same commit and working tree is reused, not run again |
+| Review | `/critique`, `/critique --fix` | Findings ranked by severity; with `--fix`, the Important ones fixed |
 | Ship | `/land` | A pull request watched through CI |
 
-The design preview and the plan page are plain review pages: flat, light or dark by your system setting, usable from the keyboard and printable. Approaches appear as a comparison table with the recommendation stated above it, and an "Ask Claude" button in the header opens a docked panel.
+The design preview and the plan page are plain review pages: flat, light or dark by your system setting, usable from the keyboard and printable. Approaches appear as a comparison table with the recommendation stated above it, and an "Ask Claude" button in the header opens a docked panel. On the plan page, select a step with a click or `J`/`K`; `P` opens Present mode, which walks the plan step by step.
+
+Between two gates magician does not stop. After each stage `/deliver` prints one line, `Stage n/N <name>: <result> → <next>`, and starts the next stage in the same turn; it never asks whether to continue. The run's state is in `.workspace/local/run.json`, so `/deliver resume`, a new session or a compaction continues where it stopped ([the progression lore](lore/progression.md)).
 
 ### How it asks
 
@@ -140,6 +142,8 @@ A gate is a stop that needs you: an approval, a question or a choice on a page. 
 
 Work that touches auth, payments, a migration, data deletion or a public API moves up one size, and UI work adds one gate, the mockup. The gates are the scope (L only), the design brief (M) or the spec (L), the plan, and the ship summary before the first push. One batched clarifying call of up to four questions can come before them, only when something only you know is still open after magician has read the code. Each thing is approved once: the plan approval carries the branch or worktree line, and an approved plan starts without a second go. A push, a pull request, a merge, a ticket write and a destructive action keep their own confirmation at every size.
 
+When the design preview or the plan page is open in your browser, the page is the gate: you click **Send choice**, **Approve** or **Approve plan**, the page says "Sent to Claude, continuing", and the run goes on without anything typed. You can always answer in the terminal instead. The first answer wins, and the other side says "Already answered in the terminal" or that the gate is already answered. Without Node.js, in a `-p` run and in the skills-only edition the gate is a question in chat.
+
 Every question follows one standard: it is asked only when the answer changes the work and the request, the repository and your preferences don't already give it; it has two to four concrete options with the recommended one first; and no option only means "I'll type more". Cheap, reversible choices, such as review depth, viewports and where to save, are stated as defaults you can change in a word. Don't use plan mode with `/deliver`, `/spec` or `/breakdown`: they write the spec and plan files, and plan mode blocks writes. The rules are in [the gates lore](lore/gates.md) and [the question standard](lore/questions.md).
 
 ### What skills run without asking
@@ -148,35 +152,35 @@ magician adds no permission rules and doesn't change your permission mode. Each 
 
 | Skill | Runs without asking |
 |---|---|
-| `/check` | Your project's test, lint and build commands as `/check` writes them, such as `npm run build`, `go test ./...` and `mvn test`. `npm test`, `pytest`, `mypy` and `cargo test` accept any arguments, including ones that update test snapshots, install type stubs, load a plugin or run another program. Test commands run the project's own code |
-| `/land` | `git commit -m` with any further arguments, `gh pr create`, and edits to `CLAUDE.md` and `README.md`. Staging, the push and the merge are not pre-approved: Claude Code asks for each. It shows one summary and asks before the first push, pull request or merge |
+| `/check` | Your project's test, lint and build commands as `/check` writes them, such as `npm run build`, `go test ./...` and `mvn test`. `npm test`, `pytest`, `mypy` and `cargo test` accept any arguments, including ones that update test snapshots, install type stubs, load a plugin or run another program. Test commands run the project's own code. Also `evidence check`, `evidence record` and `ctx signal verify-cmd`, which read and write only `.workspace/local/evidence.jsonl` and the learning signals |
+| `/land` | `git commit -m` with any further arguments, `gh pr create`, and edits to `CLAUDE.md` and `README.md`. Staging, the push and the merge are not pre-approved: Claude Code asks for each. It shows one summary and asks before the first push, pull request or merge. Also `evidence check` and `ctx learn line` (read-only) |
 | `/setup` | `git add .workspace/shared/ CLAUDE.md .gitignore` exactly, the files it sets up, and `git add` of exactly `AGENTS.md`, `REVIEW.md`, `.claude/skills/verify/SKILL.md` and `.claude/skills/simplify/SKILL.md`, the files its instructions and review steps write after you choose them. `/postmortem`, `/spec`, `/make-skill` and `/research` ask before staging the file they wrote |
 | `/setup`, `/postmortem`, `/spec`, `/make-skill`, `/research` | `git commit -m` with any message and any further arguments, such as `-a`, `--amend` or `--no-verify` |
 | `/worktree` | `git worktree add` with any arguments, `git commit -m` for the feature's spec and plan on its own branch, `git switch -` back. Creating the branch and each `git add` prompt |
 | `/security-scan` | Dependency auditors in report mode only: `npm audit`, `pip-audit`, `safety check`, `govulncheck ./...` and `cargo audit` |
 | `/ci-pipeline` | Edits to CI configuration in `.github/workflows/`, `.gitlab-ci.yml` and `.circleci/` |
-| `/spec` | Starting and stopping its local preview server. Opening the preview in your browser, drawing `/design` artboards, rendering a diagram with `mmdc` and running its screenshot diff all ask first. It never runs `/design-sync` |
-| `/breakdown` | `plan-render`, which checks the plan it wrote and renders `plan.md`, `plan.html` and `plan.workflow.js` from it; `kg blast`; and starting and stopping the local plan page server. Opening the page in your browser, watching its events and publishing it as an artifact ask first |
+| `/spec` | Starting and stopping its local preview server, the `wait-event` reader that waits for your click on it, and `ctx recall`. Opening the preview in your browser, drawing `/design` artboards, rendering a diagram with `mmdc` and running its screenshot diff all ask first. It never runs `/design-sync` |
+| `/deliver` | `run-state` (the run record in `.workspace/local/run.json`), `evidence check` and `ctx learn line` |
+| `/tdd`, `/diagnose` | `/tdd` runs `evidence record` after a full suite run; `/diagnose` runs `evidence check` and `ctx recall` |
+| `/breakdown` | `plan-render`, which checks the plan it wrote and renders `plan.md`, `plan.html` and `plan.workflow.js` from it; `kg blast`; `ctx recall`; starting and stopping the local plan page server; and the `wait-event` reader that waits for your click on the page. Opening the page in your browser, Claude Code's `Monitor` tool and publishing the page as an artifact ask first |
 
-`/knowledge-graph` and `/weave` also run `kg refresh`, which builds or updates the code index in `~/.claude/magician/knowledge-graph/`, and `kg query` and `kg blast` save their results to a cache in that folder. The remaining grants are read-only commands, such as `kg check` and `kg neighbors`, the read commands of `jira` and `confluence`, and `gh` views; creating and editing files inside `.workspace/`, `.claude/skills/` or magician's data folder; and `/setup`'s edits to `CLAUDE.md`, `AGENTS.md`, `.gitignore` and `REVIEW.md`.
+`/knowledge-graph` and `/build` also run `kg refresh`, which builds or updates the code index in `~/.claude/magician/knowledge-graph/`, and `kg query` and `kg blast` save their results to a cache in that folder. `/critique` runs `ctx recall`, `ctx signal finding` and `ctx learn line`; `/build` runs `ctx learn line`. The remaining grants are read-only commands, such as `kg check` and `kg neighbors`, the read commands of `jira` and `confluence`, and `gh` views; creating and editing files inside `.workspace/`, `.claude/skills/` or magician's data folder; and `/setup`'s edits to `CLAUDE.md`, `AGENTS.md`, `.gitignore` and `REVIEW.md`.
 
 ## Skills
 
 | Skill | Use it to |
 |---|---|
 | `/setup` | Set up a project workspace, once per project, with one call for the setup choices: an optional `AGENTS.md` for Codex and other agents, an optional `REVIEW.md` review contract and pre-commit `verify` and `simplify` skills |
-| `/deliver` | Run the lifecycle sized to the work: a small fix is made at once, a feature gets a design brief and a plan, an epic adds a scope step and a full spec |
+| `/deliver` | Run the lifecycle sized to the work: a small fix is made at once, a feature gets a design brief and a plan, an epic adds a scope step and a full spec; `/deliver resume` continues an open run |
 | `/research` | Research a question across documentation, the web and local files; asks at most one question and hands a broad web question to Claude Code's `/deep-research` when the session has it |
 | `/spec` | Agree on a design before writing code, following the app's current design and the platform's guidelines: one decision screen that compares the approaches and sketches the recommended architecture, and one mockup when there is UI. Shown in a local preview, on an artifact page or in chat (`--text`); the architecture is always saved as Mermaid |
-| `/breakdown` | Turn an approved spec into a test-first plan you approve once; a large plan, or `--page`, gets a visual walkthrough you review live in the browser or as a Claude Artifact, and change requests from the page come back to the same session |
+| `/breakdown` | Turn an approved spec into a test-first plan you approve once; a large plan, or `--page`, gets a review page (step table, step detail, architecture map, requirement coverage) you review live in the browser or as a Claude Artifact, and change requests from the page come back to the same session |
 | `/worktree` | Isolate a feature in its own git worktree |
-| `/build` | Build a plan with parallel agents, or run its `plan.workflow.js` as one workflow |
-| `/weave` | Deliver many related items as one tracked workflow |
+| `/build` | Build an approved plan, or deliver a batch of similar items. The size picks the engine: inline for a small change, waves of parallel agents up to 8 tasks, one tracked workflow above that or for a batch |
 | `/tdd` | Build one behaviour at a time, test first |
 | `/diagnose` | Debug from the evidence to a stated hypothesis, then add a regression test |
-| `/check` | Check tests, types, lint and build before calling work done, with screenshots as evidence for a UI |
-| `/scrutinize` | Review a diff with three reviewers and fix the Important findings by default, in at most three rounds with a round ledger |
-| `/critique` | Review a change or pull request, at a depth chosen from the diff size and risk tier; findings are bugs and rule violations tagged Important, Nit or Pre-existing; reads `REVIEW.md` at the root of the default branch and in folders above changed files |
+| `/check` | Check tests, types, lint and build before calling work done, with screenshots as evidence for a UI; reuses a passing run on the same commit and tree, and `--force` reruns |
+| `/critique` | Review a change or pull request, at a depth chosen from the diff size and risk tier; findings are bugs and rule violations tagged Important, Nit or Pre-existing; reads `REVIEW.md` at the root of the default branch and in folders above changed files. With `--fix`, or when you ask it to fix, it fixes the Important findings in at most three rounds with a round ledger |
 | `/security-scan` | Scan a codebase for security issues without changing it |
 | `/perf` | Profile and optimize against a measured baseline |
 | `/land` | Commit, open a pull request, watch CI and merge, after one ship summary; uses the project's `verify` and `simplify` skills before the commit when they exist |
@@ -184,7 +188,7 @@ magician adds no permission rules and doesn't change your permission mode. Each 
 | `/postmortem` | Write a blameless post-incident review |
 | `/migrate` | Understand an existing feature, then port it or change it in place behind one parity-contract approval; a short router with the process in its references |
 | `/knowledge-graph` | Build and query the local code index |
-| `/remember` | Review session history, saved references and project learnings |
+| `/remember` | Save and recall project memory pages, act on a repeat magician noticed, review session history and saved references |
 | `/status-bar` | Turn the status line on or off, set the voice and turn STE-lite on or off |
 | `/jira` | Read, search, create and update Jira issues |
 | `/confluence` | Read, search, create and update Confluence pages |
@@ -201,7 +205,7 @@ Skills start these agents, and you rarely call them yourself. Most are read-only
 | `simplifier` | Finds unnecessary complexity; keeps project memory |
 | `verifier` | Checks that the tests actually prove the change |
 | `guardian` | Audits agent-specific risks such as prompt injection and over-broad tool access |
-| `fixer` | Makes the smallest change that resolves a confirmed finding, then reruns the check; for parallel fixes `/scrutinize` runs it in a temporary git worktree and gets a branch name back |
+| `fixer` | Makes the smallest change that resolves a confirmed finding, then reruns the check; for parallel fixes `/critique --fix` runs it in a temporary git worktree and gets a branch name back |
 | `gatekeeper` | Runs the release checks and returns go or no-go with evidence |
 
 ## Bundled commands
@@ -212,14 +216,18 @@ The commands ship in the plugin's `tools/` folder. At session start, a hook writ
 |---|---|---|
 | `kg` | Builds a local SQLite index of your code and answers queries with `file:line` results and change impact. An optional helper that keeps the index loaded starts only when you agree and exits after 15 idle minutes | None |
 | `kg-mcp` | Optional MCP server that answers `kg` queries for MCP clients such as Codex. It only reads the index, and magician does not register it | None |
-| `ctx` | Stores project learnings and reports how full the context is, reading only token counts and the model name from this session's transcript file | None |
+| `ctx` | Project memory (`memory`, `recall`), the learning ledger (`signal`, `learn`, `stats`) and the context readout, which reads only token counts and the model name from this session's transcript file | None |
 | `jira` | REST client for your Jira site | Your Jira site only, over HTTPS |
 | `confluence` | REST client for your Confluence site | Your Confluence site only, over HTTPS |
 | `magician-ui` | Turns the status line, voice, STE-lite and lore on or off, and removes settings earlier versions added | None |
 | `magician-statusline` | Draws the status line from the data Claude Code passes to it | None |
 | `magician-scan` | Scans a folder for security issues and prints each match with its file, line and a short snippet; credential values are redacted | None |
 | `ste-lint` | Checks the prose of a Markdown file against the STE-lite rules and prints each finding with its line, for example a sentence over the word limit; skips code, tables and quoted text | None |
-| `plan-render` | Checks a `plan.json` written by `/breakdown` and renders `plan.md`, a self-contained `plan.html` walkthrough and a `plan.workflow.js` workflow from it; keeps earlier versions in `history/` | None |
+| `plan-render` | Checks a `plan.json` written by `/breakdown` (schema `magician.plan/2`; `/1` plans still render) and renders `plan.md`, a self-contained `plan.html` review page (step table and detail; a Present mode walks it step by step) and a `plan.workflow.js` workflow from it; keeps earlier versions in `history/`. For `/2` it also reads the requirement ids from the spec and refuses a plan in which a `must` requirement has no task, a change task covers nothing, a task cites an unknown id, or the spec's requirement lines changed since planning. `plan-render stamp` records the spec again after you re-approve it | None |
+| `evidence` | Records which checks passed on which commit and working tree, in `.workspace/local/evidence.jsonl`, so a later step does not run the same suite again. It never runs a command itself | None |
+| `run-state` | Records the state of one `/deliver` run in `.workspace/local/run.json` (stages, passed approvals, artifact paths) and prints the status line and the resume summary | None |
+
+`tools/companion/` holds the local review server and `wait-event`, the reader that hands a click on a review page to the session. They need Node.js, get no launcher, and skills call them by path. `wait-event` reads the page's local events file and makes no network call.
 
 The knowledge graph also works as an MCP server. magician does not add it to your sessions, because each MCP tool definition costs context in every session. To use it from Codex, or from Claude Code with MCP permission rules, register `tools/kg-mcp` yourself as the [knowledge graph MCP server guide](skills/knowledge-graph/references/mcp-server.md) shows. It has four read-only tools (`kg_query`, `kg_blast`, `kg_neighbors`, `kg_status`), works with legacy and 2026-07-28 MCP clients and makes no network connections.
 
@@ -249,6 +257,7 @@ At session start, a hook copies the base URLs and emails into the session enviro
 | `auto_format_prettier` | off | Also runs prettier, which loads the project's config and plugins and so can run code from the repository |
 | `desktop_notifications` | off | Shows a desktop notification when a background session finishes or needs input |
 | `session_history` | on | Keeps a short record of each session: time, folder, branch, commit count, changed file names and a one-line summary |
+| `learning` | on | When the same correction, review finding, obstacle or check command repeats across sessions, magician shows one line that offers a rule to add. It stores fixed keys and counts in the project's `.workspace/local/memory/`, never prompt text. Off: no signal is written and nothing is proposed |
 
 ### Voice
 
@@ -268,15 +277,27 @@ The status line stays off until you turn it on with `/status-bar`. It shows how 
 
 The bash status line (`magician-statusline`, switched with `magician-ui`) is the default. The [optional HUD plugin](#optional-hud-plugin) shows the same context, rot warning, model, effort, branch and cost fields in a band above the prompt. The status line is the one to use with `--safe-mode` and on surfaces that don't draw mods.
 
-## Optional HUD plugin
+## The three plugins
 
-The core plugin loads no Claude Code mod. The status band and the workflow pane that 5.0 shipped as a mod are now a separate, optional plugin, `magician-hud`, in the same marketplace:
+The marketplace lists three plugins at one version. Only the first is needed.
 
-```text
-/plugin install magician-hud@magician
-```
+| Plugin | Install | What it is |
+|---|---|---|
+| `magician` | `/plugin install magician@magician` | The core: skills, agents, hooks and bundled commands. Everything else in this file describes it |
+| `magician-hud` | `/plugin install magician-hud@magician` | Optional, experimental status band and workflow pane (a Claude Code mod) |
+| `magician-atlassian` | `/plugin install magician-atlassian@magician` | Optional Jira and Confluence tools from a local MCP server, with no token file on disk |
+
+### Optional HUD plugin
+
+The core plugin loads no Claude Code mod. The status band and the workflow pane are the separate plugin `magician-hud`.
 
 It is experimental, because mods are a research preview, and needs Claude Code 2.1.330 or later. The band above the prompt shows the context fill, a rot warning from 80 %, the effort, the model, the git branch and the cost; the pane shows the phase, the wave and the running workers. It runs one command, `git branch --show-current`, reads `.workspace/local/session-state.md`, makes no network request, writes no file and never answers for a tool call. The confirm for risky shell commands that the 5.0 mod carried is now the [safety guard](#safety-guard)'s own ask, on every surface. `MAGICIAN_MODS` is no longer read: to turn the HUD off, disable or uninstall it. Details are in [the HUD plugin's README](extras/magician-hud/README.md).
+
+### Optional Atlassian plugin
+
+`magician-atlassian` gives Claude eight Jira and Confluence tools through a local MCP server: five read tools and three write tools (add a comment, transition an issue), which Claude Code asks about each time. Install it, then run `/plugin configure magician-atlassian`. Claude Code hands the API token to that server process only; it is not written to a file and is not in the environment of commands that Claude runs. The server sends requests only to the Jira and Confluence base URLs you enter, over HTTPS, and stores nothing. The core's `/jira` and `/confluence` skills keep working without it; if you use only this plugin, leave the core's Jira and Confluence options empty, because the core still writes its own token file when they are set. See [extras/magician-atlassian/README.md](extras/magician-atlassian/README.md). It has not been run against a live Atlassian site yet.
+
+A third distribution, the skills-only edition for the Claude plugin directory, is built from this tree by `bash scripts/build-directory.sh`: 17 skills and 5 read-only agents, with no hooks, guard, bundled commands, memory, evidence record or browser gate.
 
 ## What runs on your machine
 
@@ -286,34 +307,34 @@ Hooks are scripts Claude Code runs on session events. They make no network calls
 
 | Event | Script | What it does | How to turn it off |
 |---|---|---|---|
-| Session start | `session-start.sh` | Detects the stack and adds the security lore, one line naming the other matching lore guides, the voice note, the STE-lite note when that flag is on, a note from the last session in this folder, recent learnings (shown as quoted reference data, 120 characters each), saved references, a code-index hint and the detected log platform. Keeps the list of guides not yet added in a file per session, for the prompt hook. With `MAGICIAN_LORE=eager` it adds every matching guide at once and runs the detection fresh. Reads the manifests and keeps the detected stack in its data folder, keyed by the git commit and the manifest files, so later sessions skip the detection until one of them changes. Shows you one line when Claude Code is older than 2.1.330. With `CLAUDE_CODE_REMOTE=1` it adds one line saying the bundled commands run by full path | Turn off lore, voice, STE-lite or `session_history`; the hook itself only by disabling the plugin |
+| Session start | `session-start.sh` | Detects the stack and adds the security lore, one line naming the other matching lore guides, the voice note, the STE-lite note when that flag is on, a note from the last session in this folder, one line with the number of project-memory pages and stale ones (no page, learning or reference text), one line naming an open `/deliver` run from `.workspace/local/run.json` (its id, size and stage; never the request text), a code-index hint and the detected log platform. Keeps the list of guides not yet added in a file per session, for the prompt hook. With `MAGICIAN_LORE=eager` it adds every matching guide at once and runs the detection fresh. Reads the manifests and keeps the detected stack in its data folder, keyed by the git commit and the manifest files, so later sessions skip the detection until one of them changes. Shows you one line when Claude Code is older than 2.1.330. With `CLAUDE_CODE_REMOTE=1` it adds one line saying the bundled commands run by full path Shows you one line, once per key, when a repeat is ready as a proposal, and one line, once per project, that the skills were renamed in 6.0 (it leaves the empty marker `.workspace/local/renamed-6.0`) | Turn off lore, voice, STE-lite or `session_history`; the hook itself only by disabling the plugin; the `learning` option for the proposal line |
 | Session start | `userconfig-env.sh` | Copies the non-empty Jira and Confluence base URLs and emails into the session environment, with the path of magician's data folder and a marker showing the hook ran. Writes each API token to its own file, `conn/jira.token` or `conn/confluence.token` in magician's data folder, readable only by you, and empties that file when the option is empty. In a cloud session (`CLAUDE_CODE_REMOTE` is `1` or `true`) it reads and writes nothing | Leave those options empty; the folder path and marker are always written |
 | Session start | `tools-path.sh` | Writes a launcher for each [bundled command](#bundled-commands) into a folder for the running version in magician's data folder, removes everything else in that folder and the folders of versions no longer installed, and adds one line to the session environment that puts that folder first on the PATH; runs none of the commands. With `CLAUDE_CODE_REMOTE=1` it writes nothing | Disable the plugin |
 | `claude --init` | `setup-init.sh` | At the top of a git repository with no `.workspace/` yet, creates `.workspace/shared/` and `.workspace/local/` and adds the `.workspace/local/` line to `.gitignore`, the part of `/setup` that needs no answers; reads nothing from the event | Disable the plugin |
 | Before compaction | `pre-compact.sh` | Reads only whether the compaction is automatic or manual and asks Claude to write the running state to `.workspace/local/session-state.md` before the summary; writes nothing | Disable the plugin |
 | After compaction | `compact-context.sh` | Restates the branch, uncommitted files, this session's commits, shared workspace files and the first 1,500 characters of `.workspace/local/session-state.md` when it exists, labelled as reference data, with control and invisible characters removed; writes nothing | Disable the plugin |
-| Each prompt | `pattern-detect.sh` | Adds at most one line naming a matching skill. Adds a lore guide the first time a prompt names its stack (the guide's name, its title words or the programs on its `Commands:` line) or starts `/tdd`, `/diagnose`, `/check` or `/perf`, each guide once per session, and removes it from the per-session list; runs no stack detection and stores nothing from the prompt | Disable the plugin; `MAGICIAN_LORE=eager` moves the guides to session start |
+| Each prompt | `pattern-detect.sh` | Adds at most one line naming a matching skill. Adds a lore guide the first time a prompt names its stack (the guide's name, its title words or the programs on its `Commands:` line) or starts `/tdd`, `/diagnose`, `/check` or `/perf`, each guide once per session, and removes it from the per-session list; runs no stack detection and stores nothing from the prompt. A prompt that reads like a repeated correction gets one line naming the `ctx signal correction` command, and a prompt that starts with a 5.x skill name gets one line naming the new one; the hook stores nothing | Disable the plugin; `MAGICIAN_LORE=eager` moves the guides to session start |
 | Before shell commands | `destructive-guard.sh` | Blocks a fixed list of catastrophic commands, asks you before a short list of wide-reaching ones and refuses credential reads, see [Safety guard](#safety-guard); a command with none of the words the lists look for passes in a few milliseconds | Not possible, by design |
 | After writes and edits | `ste-lint-hook.sh` | When STE-lite is on and the file is a Markdown deliverable under `.workspace/shared/`, or matches a glob in the project's `.magician/ste-paths` list, runs the bundled `ste-lint` on it and hands Claude its first findings, so the prose is fixed in the same turn. Reads the file path from the event; writes nothing; never blocks. With STE-lite off it exits at once and starts no process | Off by default (STE-lite) |
 | After writes and edits | `format.sh` | Runs an installed formatter on the edited file, in the background; keeps a per-file time stamp in its data folder so a second write within 2 seconds is left alone | Off by default (`auto_format`) |
-| A magician agent finishes | `subagent-stop.sh` | Reads the last 4 KiB of that agent's transcript, named by the event, and when it holds `STATUS: BLOCKED` or `STATUS: DEGRADED` appends one line (time, agent, status, the rest of that line, at most 1 KB, control characters removed), or for `STATUS: DONE` a `CLEAN` line with no text, to `.workspace/local/obstacles.jsonl`; only in a project that has a `.workspace/` folder; keeps nothing else from the transcript | Disable the plugin |
+| A magician agent finishes | `subagent-stop.sh` | Reads the last 4 KiB of that agent's transcript, named by the event, and when it holds `STATUS: BLOCKED` or `STATUS: DEGRADED` appends one line (time, agent, status, the rest of that line, at most 1 KB, control characters removed), or for `STATUS: DONE` a `CLEAN` line with no text, to `.workspace/local/obstacles.jsonl`; only in a project that has a `.workspace/` folder; keeps nothing else from the transcript. For a blocked or degraded run it also adds one learning signal: agent name, status and an 8-character hash of the status line; no text | Disable the plugin |
 | After a model switch | `post-model-switch.sh` | Adds one line naming the old and new model. When Claude Code switched on its own (an automatic safety fallback), the line says so and that nothing held the switch, and the hook appends one line to `.workspace/local/model-switches.log` if that folder exists. Prints nothing when a session resumes | Disable the plugin |
 | Notifications | `notify.sh` | Shows a desktop notification when a background session finishes or needs input, or a plugin posts a notice, through your terminal | Off by default (`desktop_notifications`) |
-| Session stop | `chronicle-stop.sh` | Saves a short session record from git and adds decision-style commit subjects to project learnings as plain text, 120 characters at most, with links and backquotes removed; runs in the background | Turn off `session_history` |
+| Session stop | `chronicle-stop.sh` | Saves a short session record from git and adds decision-style commit subjects to project learnings as plain text, 120 characters at most, with links and backquotes removed; runs in the background. In a project with a `.workspace/` folder it also counts the session once for the learning ledger (a row with the session id and the date) | Turn off `session_history` (the record) or `learning` (the count) |
 | A turn stops at the output limit | `stop-failure.sh` | Shows you one line pointing at `/compact` and the session-state file; reads nothing from the event, writes nothing | Disable the plugin |
 
-At session start magician also shows you two notices of its own: a one-time hint to run `/setup` in a new project, and, if 4.14 or earlier recorded adding permission rules or auto mode, a weekly reminder that repeats until you run `magician-ui cleanup`. It records each session's start time in its data folder, and writes status markers only when the status line is on. If cli-ui.json can't be read, magician leaves it as is and session start keeps reading its old values, so the reminder and the markers continue until you fix or delete the file.
+At session start magician also shows you notices of its own, beside the two in the table: a one-time hint to run `/setup` in a new project, and, if 4.14 or earlier recorded adding permission rules or auto mode, a weekly reminder that repeats until you run `magician-ui cleanup`. It records each session's start time in its data folder, and writes status markers only when the status line is on. If cli-ui.json can't be read, magician leaves it as is and session start keeps reading its old values, so the reminder and the markers continue until you fix or delete the file.
 
-Known limit: Claude Code's cloud sessions set `CLAUDE_CODE_REMOTE=true`, and in 5.1 only `userconfig-env.sh` treats that value as a cloud session. `session-start.sh` and `tools-path.sh` test for `1`, so in such a session the launchers are still written and the cloud line is not added.
+Known limit: Claude Code's cloud sessions set `CLAUDE_CODE_REMOTE=true`, and only `userconfig-env.sh` treats that value as a cloud session. `session-start.sh` and `tools-path.sh` test for `1`, so in such a session the launchers are still written and the cloud line is not added.
 
 ### Background monitors
 
-A monitor is a script Claude Code starts the first time you run a given skill in an interactive session and reads line by line until it exits. Both of magician's are plain bash.
+A monitor is a script Claude Code starts the first time you run a given skill in an interactive session and reads line by line until it exits. magician's are plain bash.
 
 | Monitor | Starts with | What it does |
 |---|---|---|
 | `ci-watch` | `/ci-pipeline` | Checks GitHub Actions every 90 seconds, for up to three hours, for new failed runs on the current branch. It uses your installed `gh` login, prints only the run ID and stores nothing. It stays silent when `gh`, a git repository, an `origin` remote or a branch is missing |
-| `plan-watch` | `/breakdown` | Follows the plan page's local events file (`.workspace/local/plans/<feature>/state/events.jsonl`) and prints each new line, at most 2 KB with control characters removed, so a change request you make on the page reaches the session; exits after three hours or when `state.json` says the plan is approved or rejected. It makes no network calls and is the fallback when Claude Code's own `Monitor` tool, which `/breakdown` prefers and which asks first, is not available |
+| `gate-watch-breakdown`, `gate-watch-spec` | `/breakdown`, `/spec` | One script, `scripts/gate-watch.sh`. Follows the newest open review page's local events file (`.workspace/local/<kind>/<feature>/state/events.jsonl`) and prints each new answer or change request once, at most 2 KB with control characters removed, so a click on the page reaches the session without typing. It starts once per session and serves every later page; exits after three hours. It makes no network calls |
 
 ### Files it writes
 
@@ -323,20 +344,20 @@ Claude Code gives each plugin a data folder, usually `~/.claude/plugins/data/mag
 |---|---|---|
 | Data folder | Session records: time, folder, branch, commit count, changed file names and a one-line summary | Newest 50 |
 | Data folder | Session start times and, per session, the names of lore guides not yet added | 30 days |
-| Data folder | Project learnings, the detected log platform and references you save with `/remember` | Until you remove them or uninstall |
+| Data folder | Legacy project learnings (kept and still searched by `ctx recall` in 6.x), the detected log platform and references you save with `/remember` | Until you remove them or uninstall |
 | Data folder | `conn/jira.token` and `conn/confluence.token`: the API tokens you entered, as plain text, in a folder and files only your user account can read | Rewritten each session; emptied when you clear the option; deleted when you uninstall |
 | Data folder | Jira and Confluence memory: names of the people, projects, boards, epics, spaces and pages you work with | Until you edit the file or uninstall |
 | Data folder | One launcher per bundled command in `tools/`, in a folder per installed version: a two-line script that runs the command from the installed plugin | Rewritten each session; a version's folder is deleted once that version is no longer installed, the rest when you uninstall |
-| Data folder | Integration opt-outs, your `/setup` workspace choice, the pull request versions `/critique` has reviewed, a 30-second Jira and Confluence cache, and pacing and marker files | Until you uninstall |
+| Data folder | Integration opt-outs, your `/setup` workspace choice, the pull request versions `/critique` has reviewed, a 30-second Jira and Confluence cache, pacing and marker files, `learning.off` while the `learning` option is off, and per project `session-start.chars` (two numbers), `learn-shown` (the key of the last proposal line shown) and `since-6` (an empty file for a project first opened on 6.x) | Until you uninstall |
 | Data folder | Per project, the detected stack (archetype, technologies, log SDKs) with the git commit and manifest sizes it was read at, and, with `auto_format` on, one time stamp per formatted file path | The stack until the next detection or uninstall; the stamps one hour |
-| `.workspace/local/` in your project | `obstacles.jsonl`, one line per finished magician agent run (blocked, degraded or clean); `session-state.md`, the running state skills write for compaction; and `model-switches.log`, one line (time, old model, new model) per automatic model switch | Until you delete them |
-| `.workspace/local/plans/<date>-<feature>/state/` in your project | The plan page's review state while `/breakdown` serves it: `events.jsonl` (the requests you typed on the page, step ids and timestamps), `state.json` (what Claude wrote back: versions, step marks, its replies) `server.json` (port and token of the local server) and `plan-watch.offset` (how far the monitor has read). Gitignored | Until you delete them |
+| `.workspace/local/` in your project | `obstacles.jsonl`, one line per finished magician agent run (blocked, degraded or clean); `session-state.md`, the running state skills write for compaction; `model-switches.log`, one line (time, old model, new model) per automatic model switch; `evidence.jsonl`, the check commands the session ran with exit code, a summary of at most 200 characters, the commit id and a content hash (rows go after 7 days); `run.json`, the state of the current `/deliver` run (its id, the first 200 characters of your request, the size, the stages, which approvals passed and when, artifact paths, the last status line); `memory/` (learning signals as fixed keys and counts, the proposal ledger, recall counts; no prompt text); and the empty marker `renamed-6.0` | Until you delete them |
+| `.workspace/local/plans/<date>-<feature>/state/` in your project | The plan page's review state while `/breakdown` serves it: `events.jsonl` (the requests you typed on the page, step ids and timestamps), `state.json` (what Claude wrote back: versions, step marks, its replies) `server.json` (port and token of the local server) `gate.json` and `resolved-<gate>` (which approval is open and how it was answered, on the page or in the terminal) and `cursor` (the ids of the events already handed to the session). The `/spec` design preview keeps the same files under `.workspace/local/designs/`. Gitignored | Until you delete them |
 | `~/.claude/magician/` | Preferences in `cli-ui.json` (status line, voice, STE-lite and lore), the status line renderer, status markers, the code index | Status markers 7 days; the rest until you delete it |
 | `~/.claude/settings.json.bak-magician-ui-*` | Backups taken before `magician-ui` edits your settings | Newest 3 |
-| `.workspace/` in your project | Specs, plans, research, decisions, post-mortems, `/spec` designs and mockups, the design preview's chat log, `/critique` and `/scrutinize` review diffs and round ledgers, and `/migrate` session state | Until you delete it |
+| `.workspace/` in your project | Specs, plans, research, decisions, project memory (`.workspace/shared/memory/`: `INDEX.md` and one page per decision, system, convention, team or pitfall, which you commit and review like code), post-mortems, `/spec` designs and mockups, the design preview's chat log, `/critique` review diffs and round ledgers, and `/migrate` session state | Until you delete it |
 | `.claude/agent-memory/<agent>/` in your project | `MEMORY.md` for `reviewer`, `sentinel` and `simplifier`: finding classes seen twice, with `file:line`, never code or secrets. Tracked by git unless you switch a project copy of the agent to `memory: local`, which uses `.claude/agent-memory-local/`. Off when Claude Code's auto memory is off | Until you delete it |
 | `AGENTS.md`, `REVIEW.md`, `.claude/skills/verify/SKILL.md`, `.claude/skills/simplify/SKILL.md` in your project | Written by `/setup` only when you choose them: the instructions for Codex and other agents, the review contract, and two short skills that run `/check` and the simplification lens before each commit | Until you delete them |
-| `.workspace/shared/plans/<date>-<feature>/` in your project | `plan.json`, the plan `/breakdown` wrote; `plan.md`, `plan.html` and `plan.workflow.js`, rendered from it; and `history/`, one `plan.v<n>.json` per earlier version. `plan.html` opens from the file, loads nothing from the network and, when served locally, talks only to the local server. `plan.workflow.js` is run by `/build` through Claude Code's Workflow tool, which asks first; nothing is copied into `.claude/workflows/` | Until you delete it |
+| `.workspace/shared/plans/<date>-<feature>/` in your project | `plan.json`, the plan `/breakdown` wrote, with a SHA-256 of the spec's requirement lines (`spec_sha256`), computed locally; `plan.md`, `plan.html` and `plan.workflow.js`, rendered from it; and `history/`, one `plan.v<n>.json` per earlier version. `plan.html` opens from the file, loads nothing from the network and, when served locally, talks only to the local server. `plan.workflow.js` is run by `/build` through Claude Code's Workflow tool, which asks first; nothing is copied into `.claude/workflows/` | Until you delete it |
 | `.magician/` in your project | Optional `voice`, `ste`, `ste-paths` (globs of Markdown files the STE-lite check also covers), `ste-terms` (words it must not flag) and `lore.off` files you create | Until you delete it |
 
 The `/jira` and `/confluence` skills add to their memory files, `jira-memory.md` and `confluence-memory.md`, without asking, and say "Remembered" when they do. Edit or delete those files to clear them.
@@ -344,14 +365,14 @@ The `/jira` and `/confluence` skills add to their memory files, `jira-memory.md`
 ### What leaves your machine
 
 - The manifest declares the hosts magician's own commands and the CLIs it calls reach: `*.atlassian.net`, `api.github.com`, `github.com`, `gitlab.com`, `localhost` and `127.0.0.1`. A Jira or Confluence Server or Data Center host is the one you configure, and it can't be listed in the manifest.
-- `jira` and `confluence` send requests only to the site URLs you configure, over HTTPS, and don't follow redirects.
+- `jira` and `confluence` send requests only to the site URLs you configure, over HTTPS, and don't follow redirects. On Atlassian Cloud they call `/rest/api/3/search/jql` and Confluence REST v2 (`/wiki/api/v2/`); Server and Data Center calls are unchanged. The optional `magician-atlassian` plugin sends to the same two sites and nowhere else.
 - `/land`, `/ci-pipeline`, `/critique`, `/postmortem`, `/jira` and the CI monitor use your own `gh` login, and `/critique` can use `glab`, to talk to GitHub or GitLab. `/land` also pushes to your git remote.
 - Research skills use Claude Code's web tools, which follow your permission settings. If you added the Context7 documentation MCP server, `/research`, `/critique` and `/migrate` may query it without a prompt. `/research` can hand a broad web question to Claude Code's bundled `/deep-research` workflow, with a question made from the public topic only; Claude Code shows its own prompt before that workflow starts.
 - `/migrate` can open pages on hosts you name in your Chrome browser, through the Claude in Chrome tools, and read their text and network requests into the conversation. Each browser action goes through your normal permission prompt, the skill is told to stay read-only and mask secrets, and it asks in chat before typing into a page.
-- The plan page `/breakdown` serves, for a large plan or on request, uses the same local server as the `/spec` design preview: it listens on `127.0.0.1` only, on a random port, under a path that holds a per-run token, and serves the plan folder. The page loads nothing from the network; the requests you make on it go to that server, which appends them to the local events file. Claude reads that file through its `Monitor` tool (which runs only `tail` on it and asks first) or the `plan-watch` monitor. Nothing leaves your machine. In artifact mode, which `/breakdown` uses only when you pass `--artifact` or when Node is missing and the session has the Artifact tool, it uploads `plan.html` and `plan.json` to claude.ai as a private artifact and reads your review from the artifact's database; it tells you so in the "Plan ready" line.
-- The `/spec` preview server listens on `127.0.0.1` only. Its page loads nothing from the network: diagrams are inline SVG and the fonts are system fonts, unless you ask for a hosted web font in a mockup. When it designs, `/spec` may fetch guideline pages from m3.material.io, developer.apple.com, fluent2.microsoft.design and figma.com; each fetch goes through Claude Code's normal WebFetch prompt, and the pages are only read. `/spec` can also use a Playwright MCP server, if you have one, to screenshot its design pages; opening a page in that browser asks first. The screenshots go to `.workspace/local/screens/`, and its `screen-diff.cjs` compares two versions on your machine with Node alone. Without Node, `/spec` shows its decision screen on a plain Claude Artifact page where the session has one, and when Claude Code's bundled `/design` skill is available it can draw the mockup as artboards; the files in `.workspace/shared/designs/` stay the copy of record.
+- The plan page `/breakdown` serves, for a large plan or on request, uses the same local server as the `/spec` design preview: it listens on `127.0.0.1` only, on a random port, under a path that holds a per-run token, and serves the plan folder. The page loads nothing from the network; the requests you make on it go to that server, which appends them to the local events file. A click on the page reaches the session without typing: Claude waits with the bundled `wait-event` reader, started through its `Monitor` tool (which asks first), as a background command, or by the `gate-watch` monitor. You can always answer in the terminal instead; the first answer wins and the other side is told. Nothing leaves your machine. In artifact mode, which `/breakdown` uses only when you pass `--artifact` or when Node is missing and the session has the Artifact tool, it uploads `plan.html` and `plan.json` to claude.ai as a private artifact and reads your review from the artifact's database; it tells you so in the "Plan ready" line.
+- The `/spec` preview server listens on `127.0.0.1` only. Its address holds a per-run token, and it accepts a write only from its own page with a single-use code for the open approval. A mockup Claude writes is shown inside a sandboxed frame: scripts in it cannot read the page, cannot approve anything and cannot store data. The Approve and feedback controls are in the page around it. Its page loads nothing from the network: diagrams are inline SVG and the fonts are system fonts, unless you ask for a hosted web font in a mockup. When it designs, `/spec` may fetch guideline pages from m3.material.io, developer.apple.com, fluent2.microsoft.design and figma.com; each fetch goes through Claude Code's normal WebFetch prompt, and the pages are only read. `/spec` can also use a Playwright MCP server, if you have one, to screenshot its design pages; opening a page in that browser asks first. The screenshots go to `.workspace/local/screens/`, and its `screen-diff.cjs` compares two versions on your machine with Node alone. Without Node, `/spec` shows its decision screen on a plain Claude Artifact page where the session has one, and when Claude Code's bundled `/design` skill is available it can draw the mockup as artboards; the files in `.workspace/shared/designs/` stay the copy of record.
 - `/security-scan` may run a dependency auditor: `npm audit` sends the dependency list to the npm registry; `pip-audit` sends package names and versions to PyPI (or OSV, if you choose it); `safety check` downloads Safety's vulnerability database and, when you use a Safety API key, sends the package list to Safety's servers; `govulncheck` asks the Go vulnerability database at vuln.go.dev about the modules you use, and the go command downloads any module missing from its cache from your module proxy (proxy.golang.org by default); and `cargo audit` downloads the RustSec advisory database from GitHub and, to spot yanked versions, fetches the crates.io index entry of each crate in Cargo.lock.
-- `/research`, `/spec`, `/postmortem`, `/perf`, `/scrutinize` and `/critique` can offer to publish a result as a Claude Artifact, and do so only if you accept. `/breakdown` publishes its plan page as an artifact only in artifact mode, described above.
+- `/research`, `/spec`, `/postmortem`, `/perf` and `/critique` can offer to publish a result as a Claude Artifact, and do so only if you accept. `/breakdown` publishes its plan page as an artifact only in artifact mode, described above.
 
 Nothing goes to the author, and there is no telemetry. Text magician adds to your session is part of your conversation, so Claude Code sends it to your model provider like any other text.
 
@@ -484,46 +505,44 @@ The skill names below changed, and the old names are removed. Type the new name.
 | `/sentinel` | `/security-scan` |
 | `/divine` | `/critique` |
 | `/orchestrate` | `/build` |
+| `/weave` | `/build` |
+| `/scrutinize` | `/critique --fix` |
 
-## Upgrading to 5.1
+`/scrutinize` and `/weave` were merged, not renamed. `/critique` reports by default and fixes the Important findings with `--fix` or when you ask it to. `/build` picks its engine from the size of the plan: inline up to 3 files and 300 changed lines, waves of agents up to 8 tasks, one Workflow above that or for a batch of similar items. A prompt that starts with an old name gets a one-line hint with the new one, and a project magician worked in before shows one notice at its first 6.0 session.
+
+6.0 also carries everything that was prepared as 5.1, which was never released:
 
 - **Fewer stops.** Work is sized first (XS, S, M, L) and stops only at the gates for its size: none for a small fix, design brief and plan for a feature, plus scope for a multi-part delivery and a mockup for UI. `/spec` no longer asks for a design mode, a surface or viewports; use `--text` or `--design-only` to choose. See [How it asks](#how-it-asks).
+- **No "continue?" questions.** Between two gates the run prints one status line per stage and goes on. `/deliver resume` continues an open run.
+- **PRD and coverage.** The spec is a PRD with numbered `must` and `should` requirements and EARS acceptance criteria, and every plan task names the requirements it covers. Plans written by 5.x (`magician.plan/1`) keep working unchanged. New plans are `magician.plan/2` and need requirement ids in the spec; a 5.x spec without `R1 (must)` lines makes `plan-render` report `spec: no requirement lines`.
+- **Click to continue.** On the design preview and the plan page a click answers the gate and the run continues; a typed answer still works, and the first one wins. The design preview link changes at every start and includes a token; a bookmarked `http://localhost:<port>/magician/<project>/v1/` no longer opens. A `plan.html` rendered by 5.x is refused by the 6.0 page server with a message that says to render it again (`plan-render all <plan.json>`). The `plan-watch` monitor is now `gate-watch`.
+- **Memory.** Session start no longer adds learnings or your reference list to the context. It adds one line of counts, and Claude runs `ctx recall <topic>` when a task needs a fact. Your `learnings.jsonl` and `references.md` are kept and still searched for this major, labelled legacy. `/magician:remember migrate` lists the learnings as candidates for project-memory pages; it deletes nothing.
+- **Project memory is a folder you commit:** `.workspace/shared/memory/` (`INDEX.md` and one page per decision, system, convention, team or pitfall). Review it like code.
+- **Learning.** When the same thing repeats 3 times across 2 sessions, magician adds one line to a completion message. Nothing is asked and nothing changes until you run `/magician:remember lessons` and say yes. Turn it off with the `learning` option.
+- **Verify once per commit.** `/check` records each passing check, and `/tdd`, `/build`, `/deliver` and `/land` reuse it while the commit and the working tree are unchanged (24 hours at most; a High-risk ship and `/check --force` run everything again).
 - **Shipping prompts.** `/land` no longer runs `git push`, `gh pr merge` or `git add -A` without asking. Claude Code asks for each, or you add your own allow rules with `/permissions`.
-- **New look.** The design companion and the plan page follow your system light or dark setting and print cleanly. Nothing to do.
+- **New look.** The design preview and the plan page follow your system light or dark setting and print cleanly. The plan page opens on a step table; the animated walkthrough is its Present mode (`P`).
 - **The HUD is a separate plugin.** The experimental status band is no longer part of magician. Install [magician-hud](#optional-hud-plugin) if you used it; `MAGICIAN_MODS` is no longer read.
-- **Jira and Confluence tokens.** After the first session start on 5.1 the token is read from a file only you can read, in the plugin data folder, and no longer from the session environment. Nothing to re-enter.
+- **Optional Atlassian plugin.** [magician-atlassian](#optional-atlassian-plugin) serves Jira and Confluence through a local MCP server and keeps the token out of files. The `/jira` and `/confluence` skills and their commands stay, and on Atlassian Cloud they now call the current search and Confluence v2 endpoints.
+- **Jira and Confluence tokens (core).** The token is read from a file only you can read, in the plugin data folder, and no longer from the session environment. Nothing to re-enter.
 - **Claude Code 2.1.330 or later** is required. Older clients skip the update.
 - **Claude plugin directory.** The directory lists a skills-only edition built by `bash scripts/build-directory.sh`. It has no hooks, guard or bundled commands. This repository's marketplace stays the full edition.
 
 ## Upgrading to 5.0
 
-- **Fold-first.** Small work stays in the main loop. A review of 3 files or fewer and 300 changed lines or fewer runs its lenses inline, and a Quick review of such a diff starts no subagent. Larger diffs, High-risk changes and parallel plan waves still use agents. Standard depth and deeper keep a fresh verification stage.
-- **Reviews and merges.** Every finding starts with its tag and cites `file:line`, and the count line opens the report. `/land` merges only when the human approvals that the risk tier needs are on the latest commit. An agent's approval never counts.
-- **Shorter replies, optional STE-lite.** The voice setting still sets length. STE-lite is a separate switch, off by default (`magician-ui ste on`).
-- **New hooks.** PreCompact, SubagentStop (it records CLEAN, BLOCKED and DEGRADED runs in `.workspace/local/obstacles.jsonl`), PostModelSwitch, Setup and StopFailure (5.1 removed the PreModelSwitch hook that 5.0 added). Start a new session after the update so they load.
-- **Security ledger.** `/security-scan` keeps its findings ledger in `.workspace/local/security/`, which is never committed, because open findings are a map of unfixed issues.
+- **Fold-first.** Small work stays in the main loop: a review of 3 files or fewer and 300 changed lines or fewer runs its lenses inline. Larger diffs, High-risk changes and parallel plan waves still use agents.
+- **Reviews and merges.** Every finding starts with its tag and cites `file:line`. `/land` merges only when the human approvals that the risk tier needs are on the latest commit; an agent's approval never counts.
+- **STE-lite** is a separate switch, off by default (`magician-ui ste on`). The voice setting still sets length.
+- **Hooks added in 5.0:** PreCompact, SubagentStop, PostModelSwitch, Setup and StopFailure (the PreModelSwitch hook that 5.0 added was removed). Start a new session after the update so they load.
+- **Security ledger.** `/security-scan` keeps its findings ledger in `.workspace/local/security/`, which is never committed.
 - **Codex package.** It is rebuilt from this tree for each release and published to the codex-plugin branch. Run `codex plugin marketplace upgrade magician`, then `codex plugin add magician@magician`.
-- **Mods.** The experimental mod that 5.0 shipped is, from 5.1, the separate [optional HUD plugin](#optional-hud-plugin).
-
-### Check the cheaper review lenses on your account
-
-The `simplifier` and `verifier` lenses run on Haiku. If your account has Haiku and Sonnet, you can confirm that Haiku finds as much as Sonnet on your setup. From a clone of this repository, signed in to `claude` in the same shell:
-
-```bash
-claude -p "reply ok" --model claude-haiku-5-5   # must print ok
-bash evals/lens-ab/run.sh --models "claude-haiku-5-5 claude-sonnet-5-5" --judge-model claude-sonnet-5-5 --runs 2 --max-cost 10
-```
-
-It takes about 30–60 minutes and costs about $5. The last lines print the recall per lens for each model. If Haiku is more than 15 points lower on a lens, open an issue with that output. To run the whole behavioral suite instead (2–3 hours, about $25–35): `MAGICIAN_EVAL_MAX_COST=35 bash scripts/gate.sh --evals --judge-model sonnet`.
 
 ## Upgrading from 4.14
 
 - magician no longer adds permission rules or sets auto mode. Ask Claude to run `magician-ui cleanup` once to remove what earlier versions added.
-- In Claude Code, Jira and Confluence settings moved into the plugin options, and the shell environment variables 4.14 read are ignored (the Codex package still reads them). Set the values with `/plugin configure magician`, then delete the old entries from your settings file yourself, because they hold the token in plain text.
-- Auto-format and desktop notifications are plugin options now, and both are off by default. The old notification environment variable is ignored.
-- Hooks that tracked file reads, suggested searches or MCP servers, logged agent activity, prepared worktrees or summarized the transcript before compaction were removed. After compaction, magician restates the working state from git.
-- The Codex package moved to the codex-plugin branch, as described in [Add the plugin](#add-the-plugin).
-- If you use the status line, ask Claude to run `magician-ui enable` once to refresh it. Your chosen components are kept.
+- Jira and Confluence settings moved into the plugin options, and the shell environment variables 4.14 read are ignored (the Codex package still reads them). Set the values with `/plugin configure magician`, then delete the old entries from your settings file yourself, because they hold the token in plain text.
+- Auto-format and desktop notifications are plugin options, both off by default.
+- If you use the status line, ask Claude to run `magician-ui enable` once to refresh it.
 
 ## Turn it off
 
@@ -548,16 +567,20 @@ Claude Code deletes the plugin data folder on uninstall. Delete `~/.claude/magic
 
 ## Testing
 
-`bash scripts/gate.sh` runs the offline checks: the self-tests in `tests/claude/`, the official plugin validator when the `claude` command is installed, the file limits, the directory edition (it builds the skills-only package and checks every known directory rule), the token budget and STE-lite. They need no network and spend nothing, and CI runs them on every change.
+`bash scripts/gate.sh` runs the offline checks: the self-tests in `tests/claude/`, the official plugin validator for the core and both optional plugins when the `claude` command is installed, the file limits, the directory edition (it builds the skills-only package and checks every known directory rule), the token budget and STE-lite. They need no network and spend nothing, and CI runs them on every change. The decision-loop tests need Node.js: a local run fails without it, and CI without it skips them and prints a warning in capitals. `tests/e2e/` holds a local-only Playwright script for the plan page.
 
-The behavioral evals in `evals/` run a real model with the plugin and again without it, three times per case, and grade what happened. They check skill routing and its negative controls, TDD order, plan rendering, review findings and the review dialect, the fold-first routing pair and the gate budget. They spend API credit, so they run only on request:
+The behavioral evals in `evals/` run a real model with the plugin and again without it, three times per case, and grade what happened: skill routing and its negative controls, TDD order, plan rendering and requirement coverage, review findings, fold-first routing, the gate budget, memory recall, the learning line, resume, and the guard hook. They spend API credit, so they run only on request:
 
 ```bash
-bash scripts/gate.sh --evals                    # also run the eval suite (MAGICIAN_EVAL_MAX_COST caps the cost, default 20 USD)
+bash scripts/gate.sh --evals                    # the whole suite; MAGICIAN_EVAL_MAX_COST caps the cost (default 20 USD)
+bash scripts/gate.sh --evals --tag v6           # only the cases that are new or changed in 6.0
+MAGICIAN_EVAL_ABLATION=with bash scripts/gate.sh --evals --tag v6   # with-plugin arm only: about half the cost, no delta
 bash scripts/gate.sh --evals --update-baseline  # also record the run in evals/results/last.json
 ```
 
-The eval tier fails when a case falls under the 0.8 threshold or flips: it passed every run in the recorded baseline and fails a run now. [evals/README.md](evals/README.md) lists the cases and explains how they are sourced and how to inspect a flip. [tests/claude/README.md](tests/claude/README.md) lists what each self-test proves.
+The evaluated model is `MAGICIAN_EVAL_MODEL` (default `claude-sonnet-5-5`) and the judge is `MAGICIAN_JUDGE_MODEL` (default `claude-opus-5-5`); use full model ids, and never the same model for both. On `claude-opus-5-5` six cases cost about 20 USD with both arms. The eval tier fails when a case falls under the 0.8 threshold or flips: it passed every run in the recorded baseline and fails a run now. [evals/README.md](evals/README.md) lists the cases and explains how they are sourced and how to inspect a flip. [tests/claude/README.md](tests/claude/README.md) lists what each self-test proves.
+
+The `simplifier` and `verifier` lenses run on Haiku. To confirm on your account that Haiku finds as much as Sonnet (about 30 to 60 minutes and 5 USD): `bash evals/lens-ab/run.sh --runs 2 --max-cost 10`. If Haiku is more than 15 points lower on a lens, open an issue with the last lines of the output.
 
 ## Privacy and security
 

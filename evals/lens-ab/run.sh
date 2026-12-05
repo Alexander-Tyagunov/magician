@@ -13,7 +13,7 @@
 #
 # Models are full ids (a short alias such as `haiku` can be refused): the defaults are
 # claude-haiku-5-5 and claude-sonnet-5-5, and the judge is MAGICIAN_JUDGE_MODEL (default
-# claude-sonnet-5-5), as in scripts/gate.sh.
+# claude-opus-5-5, never one of the compared models), as in scripts/gate.sh.
 #
 # Usage: evals/lens-ab/run.sh [--models "claude-haiku-5-5 claude-sonnet-5-5"] [--lenses "simplifier verifier"]
 #          [--main-model M] [--judge-model M] [--runs N] [--max-cost USD] [--out DIR] [--dry-run]
@@ -28,7 +28,7 @@ PY="${PYTHON:-python3}"
 MODELS="claude-haiku-5-5 claude-sonnet-5-5"
 LENSES="simplifier verifier"
 MAIN_MODEL=""
-JUDGE_MODEL="${MAGICIAN_JUDGE_MODEL:-claude-sonnet-5-5}"
+JUDGE_MODEL="${MAGICIAN_JUDGE_MODEL:-claude-opus-5-5}"
 RUNS=""
 MAX_COST="${MAGICIAN_EVAL_MAX_COST:-20}"
 ALLOW="${MAGICIAN_EVAL_ALLOW_TOOLS:-Bash Edit Write}"

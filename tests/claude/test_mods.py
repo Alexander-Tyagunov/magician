@@ -103,10 +103,11 @@ class HudPluginTests(unittest.TestCase):
         self.assertEqual(files, [".claude-plugin/plugin.json", "README.md", "hooks/hooks.json",
                                  "hooks/register.js", "hooks/register.test.ts"])
 
-    def test_marketplace_lists_both_plugins(self) -> None:
+    def test_marketplace_lists_the_three_plugins(self) -> None:
         plugins = json.loads(MARKETPLACE.read_text(encoding="utf-8"))["plugins"]
         self.assertEqual([(p["name"], p["source"]) for p in plugins],
-                         [("magician", "./"), ("magician-hud", "./extras/magician-hud")])
+                         [("magician", "./"), ("magician-hud", "./extras/magician-hud"),
+                          ("magician-atlassian", "./extras/magician-atlassian")])
 
     def test_core_does_not_depend_on_the_hud(self) -> None:
         core = json.loads(CORE_MANIFEST.read_text(encoding="utf-8"))

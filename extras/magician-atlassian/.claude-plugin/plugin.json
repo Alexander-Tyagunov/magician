@@ -1,7 +1,7 @@
 {
   "name": "magician-atlassian",
   "displayName": "Magician Atlassian",
-  "version": "5.1.0",
+  "version": "6.0.0",
   "description": "Optional Jira and Confluence tools for the magician plugin, served by a local MCP server. The API token goes from Claude Code's secure store to that server process only: not to the Bash environment and not to a file.",
   "author": {
     "name": "Alexander Tyagunov",
@@ -73,12 +73,12 @@
         "${CLAUDE_PLUGIN_ROOT}/server/atlassian_mcp.py"
       ],
       "env": {
-        "JIRA_BASE_URL": "${user_config.jira_base_url}",
-        "JIRA_EMAIL": "${user_config.jira_email}",
-        "JIRA_API_TOKEN": "${user_config.jira_api_token}",
-        "CONFLUENCE_BASE_URL": "${user_config.confluence_base_url}",
-        "CONFLUENCE_EMAIL": "${user_config.confluence_email}",
-        "CONFLUENCE_API_TOKEN": "${user_config.confluence_api_token}"
+        "ATLASSIAN_JIRA_BASE_URL": "${user_config.jira_base_url}",
+        "ATLASSIAN_JIRA_EMAIL": "${user_config.jira_email}",
+        "ATLASSIAN_JIRA_API_TOKEN": "${user_config.jira_api_token}",
+        "ATLASSIAN_CONFLUENCE_BASE_URL": "${user_config.confluence_base_url}",
+        "ATLASSIAN_CONFLUENCE_EMAIL": "${user_config.confluence_email}",
+        "ATLASSIAN_CONFLUENCE_API_TOKEN": "${user_config.confluence_api_token}"
       }
     }
   }

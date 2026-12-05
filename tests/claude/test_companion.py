@@ -89,10 +89,21 @@ class _Server:
         self.proc.stdout.close()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def request(self, path: str, method: str = "GET", body=None, headers=None, origin=True):
-        """(status, headers, body bytes); never raises on an HTTP error status."""
+    def nonce(self) -> str:
+        """The plan gate's nonce, read from the served page as a browser gets it."""
+        if not getattr(self, "_nonce", None):
+            html = self.request("/")[2].decode("utf-8")
+            self._nonce = json.loads(html.split("window.__MAGICIAN_LIVE=", 1)[1].split(";</script>", 1)[0])["nonce"]
+        return self._nonce
+
+    def request(self, path: str, method: str = "GET", body=None, headers=None, origin=True, nonce=True):
+        """(status, headers, body bytes); never raises on an HTTP error status. A JSON event posted to
+        `/events` gets the page's nonce, as the 6.0 page sends it, unless the body names one or
+        `nonce=False` asks for a page that sends none."""
         data = None
         hdrs = dict(headers or {})
+        if nonce and method == "POST" and path == "/events" and isinstance(body, dict) and "nonce" not in body:
+            body = dict(body, nonce=self.nonce())
         if body is not None:
             data = body if isinstance(body, bytes) else json.dumps(body).encode("utf-8")
             hdrs.setdefault("Content-Type", "application/json")
@@ -301,6 +312,39 @@ class PlanServerTests(unittest.TestCase):
         status, _, body = self.s.request("/events", "POST", {"type": "plan.change_request", "text": "with nonce", "nonce": nonce})
         self.assertEqual(status, 200, body)
         self.assertNotIn("nonce", self.s.events()[-1], "the nonce is never stored")
+
+    def test_an_event_without_the_nonce_is_refused_and_told_to_render_again(self) -> None:
+        """6.0 requires the nonce in plan mode. A page rendered by 5.x sends none: 403, nothing stored,
+        and the body says what to do."""
+        before = len(self.s.events())
+        status, _, body = self.s.request("/events", "POST", {"type": "plan.change_request", "text": "old page"}, nonce=False)
+        self.assertEqual(status, 403, body)
+        error = json.loads(body)["error"]
+        for needle in ("out of date", "Reload", "5.x", "plan-render all"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, error)
+        self.assertEqual(len(self.s.events()), before)
+        # an invalid event is still 400 before the nonce is looked at, so the page's own errors stay exact
+        self.assertEqual(self.s.request("/events", "POST", {"type": "plan.bogus"}, nonce=False)[0], 400)
+
+    def test_a_page_rendered_before_6_0_is_served_with_a_visible_notice(self) -> None:
+        """The served copy of a plan.html that never sends the nonce says to render the plan again;
+        a 6.0 page gets no such line, and the file on disk is never changed."""
+        self.assertNotIn("rendered by an older magician", self.s.request("/")[2].decode("utf-8"))
+        page = self.s.plan_dir / "plan.html"
+        new = page.read_text(encoding="utf-8")
+        self.assertIn("LIVE.nonce", new)
+        old = new.replace("LIVE.nonce", "LIVE.n0nce")
+        page.write_text(old, encoding="utf-8")
+        try:
+            html = self.s.request("/")[2].decode("utf-8")
+            self.assertIn('setAttribute("role","alert")', html)
+            self.assertIn("rendered by an older magician", html)
+            self.assertIn("plan-render all", html)
+            self.assertLess(html.index("rendered by an older magician"), html.index("</head>"))
+            self.assertEqual(page.read_text(encoding="utf-8"), old)
+        finally:
+            page.write_text(new, encoding="utf-8")
 
     def test_unknown_keys_are_dropped_and_control_characters_stripped(self) -> None:
         ev = {"type": "step.change_request", "step": "T1", "text": "line\u0007 one\u0000\u001b[31m\ttab\nnext\u007f",

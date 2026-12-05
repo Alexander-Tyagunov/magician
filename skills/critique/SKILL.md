@@ -92,4 +92,4 @@ Run them with `--fix`. When the request itself already says to fix ("review and 
 
 ## Obstacles
 
-As a consumer, roll the lenses' Obstacles blocks into one report, separate from the findings. A lens `NEXT` that proposes a lint rule or a `CLAUDE.md` line goes to the user as a suggestion. Memorize a confirmed pattern with `ctx learn --add "<signature -> workaround>"` in your own words, never secrets or PII. As a producer, on a non-clean run return the Obstacles block from [`lore/obstacles.md`](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) with what you completed.
+As a consumer, roll the lenses' Obstacles blocks into one report, separate from the findings. A lens `NEXT` that proposes a lint rule or a `CLAUDE.md` line goes to the user as a suggestion. Memorize a confirmed pattern with `ctx memory add --kind pitfall` in your own words, never secrets or PII. As a producer, on a non-clean run return the Obstacles block from [`lore/obstacles.md`](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) with what you completed.

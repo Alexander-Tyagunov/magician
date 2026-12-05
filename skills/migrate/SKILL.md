@@ -26,7 +26,7 @@ Effort: the latest code-best model at high effort ([`lore/models.md`](../../lore
 
 ## Obstacles
 
-**As a consumer:** roll up every worker's Obstacles block into one report kept apart from the deliverables, detect a pattern by BLOCKER + SCOPE, and memorize a confirmed one with `ctx learn --add` in your own words, never worker text, secrets or PII. Protocol: [lore/obstacles.md](../../lore/obstacles.md).
+**As a consumer:** roll up every worker's Obstacles block into one report kept apart from the deliverables, detect a pattern by BLOCKER + SCOPE, and memorize a confirmed one with `ctx memory add --kind pitfall` in your own words, never worker text, secrets or PII. Protocol: [lore/obstacles.md](../../lore/obstacles.md).
 
 **As a producer:** dispatched and blocked or degraded, do not wait for a human who is not there and do not ship a degraded result silently: return the Obstacles block from [lore/obstacles.md](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) with what you completed. Interactively, say it in prose.
 

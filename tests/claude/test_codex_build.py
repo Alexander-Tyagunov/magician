@@ -256,9 +256,30 @@ class CodexBuildTests(unittest.TestCase):
         wrapper = self.out / "skills" / "spec" / "scripts" / "vc-start.sh"
         self.assertTrue(os.access(wrapper, os.X_OK))
         self.assertTrue((wrapper.parent / ".." / ".." / ".." / "tools" / "companion" / "vc-start.sh").resolve().is_file())
-        for tool in ("kg", "jira", "confluence", "ctx", "plan-render"):
+        for tool in ("kg", "jira", "confluence", "ctx", "plan-render", "evidence", "run-state", "companion/wait-event"):
             with self.subTest(tool=tool):
                 self.assertTrue(os.access(self.out / "tools" / tool, os.X_OK))
+
+    def test_the_6_0_tools_are_mapped_and_the_optional_plugins_stay_out(self) -> None:
+        """6.0: evidence, run-state, wait-event and the memory commands ship and are named by a
+        relative path; each skill that uses one says in its footer what Codex lacks around it.
+        extras/ (the HUD and Atlassian plugins) is never packaged."""
+        deliver = (self.out / "skills" / "deliver" / "SKILL.md").read_text(encoding="utf-8")
+        body, footer = deliver.split("\n## On Codex\n", 1)
+        self.assertIn("run it as `../../tools/run-state`", body)
+        self.assertIn("run it as `../../tools/evidence`", body)
+        for needle in ("`run-state`: runs unchanged", "`evidence`: runs unchanged", "Memory and learning"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, footer)
+        spec = (self.out / "skills" / "spec" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("../../tools/companion/wait-event open", spec)
+        self.assertIn("Browser gate (`wait-event`)", spec.split("\n## On Codex\n", 1)[1])
+        self.assertFalse((self.out / "extras").exists())
+        self.assertEqual([p for p in self.out.rglob("*") if "atlassian_mcp" in p.name or p.name == "magician-atlassian"], [])
+        lore = (ROOT / "lore" / "skill-authoring.md").read_text(encoding="utf-8").split("\n## On Codex\n", 1)[1]
+        for term in ("`wait-event`", "`run-state`", "`evidence`", "`magician-atlassian`"):
+            with self.subTest(term=term):
+                self.assertIn(term, lore)
 
     def test_jira_and_confluence_read_environment_variables(self) -> None:
         env = {"PATH": os.environ.get("PATH", ""), "HOME": tempfile.gettempdir()}

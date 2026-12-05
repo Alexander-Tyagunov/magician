@@ -85,10 +85,11 @@ server's own origin (`http://127.0.0.1:<port>`) and `Host` its own address; when
 sent it must be `same-origin` or `none`. No CORS headers are ever sent, so a cross-site page cannot
 read any route and its JSON POST fails the preflight.
 
-The page should send `"nonce": LIVE.nonce` with every event. A nonce that is sent must be the right
-one (`403` otherwise) and is never stored. A page rendered before 6.0 sends none and is still
-accepted: in plan mode the token path is the capability, and the page is rendered by `plan-render`,
-not written by the model. `plan.approved` and `plan.rejected` close the gate `plan`: the server
+The page sends `"nonce": LIVE.nonce` with every event. The nonce is required: an event without it,
+or with a wrong one, gets `403`, and the nonce is never stored. A `plan.html` rendered by magician
+5.x sends none, so every click on it is refused: the `403` body says to render the plan again
+(`plan-render all <plan.json>`) and reload, and the served copy of such a page shows one line with
+the same text at its top (the file on disk is not changed). `plan.approved` and `plan.rejected` close the gate `plan`: the server
 creates `resolved-plan` exclusively, and every later event, and a click after an answer in the
 terminal, gets `409`.
 
@@ -96,7 +97,7 @@ terminal, gets `409`.
 |---|---|
 | `200 {"id"}` | appended |
 | `400 {"error"}` | not JSON, not an object, wrong `Content-Type`, unknown `type`, missing or wrong field, unknown `step`, `v` not a positive integer, a text field over 2,000 characters |
-| `403` | missing or foreign `Origin` (a sandboxed frame sends `null`), foreign `Host`, a wrong `nonce` |
+| `403` | missing or foreign `Origin` (a sandboxed frame sends `null`), foreign `Host`, a missing or wrong `nonce` (the body's `error` says to reload, or to render a 5.x page again) |
 | `409 {"error":"already answered","gate":"plan","source":"page"\|"chat"}` | the plan was already approved or rejected, on the page or in the terminal. The page shows "Already answered in the terminal" when `source` is `chat` |
 | `404` | wrong token, project or path |
 | `405` | GET on `events` |

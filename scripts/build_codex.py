@@ -12,7 +12,7 @@ The output DIR (default dist/codex/magician) holds a portable Agent Plugins pack
   README.md, LICENSE
 and DIR/../.agents/plugins/marketplace.json lists it for `codex plugin marketplace add`.
 
-Dropped: hooks/, monitors/, output-styles/, mods/, extras/ (the HUD plugin), .claude-plugin/, tests/, evals/, scripts/, userConfig,
+Dropped: hooks/, monitors/, output-styles/, mods/, extras/ (the optional HUD and Atlassian plugins), .claude-plugin/, tests/, evals/, scripts/, userConfig,
 and the Claude Code-only status line (skills/status-bar, tools/magician-statusline, tools/magician-ui:
 they wire Claude Code's `statusLine` setting and the session-start hooks, which Codex does not have).
 Codex-only text rewrites (the source files stay as they are, since Claude Code has the guard, the
@@ -110,6 +110,18 @@ MAPPINGS += [
      "research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills."),
     ("hud", r"magician-hud|\bHUD plugin\b",
      "The HUD plugin (`magician-hud`) is a Claude Code mod and is not part of this package."),
+    # 6.0 tools. They ship in tools/ and run unchanged; what Codex lacks is the hook or monitor around them.
+    ("page-gate", r"wait-event|gate-watch",
+     "Browser gate (`wait-event`): the reader ships and runs, but Codex has no monitor and no background wake; run the "
+     "reader in the foreground, or take the answer in chat and record it with `wait-event resolve`."),
+    ("run-state", r"run-state",
+     "`run-state`: runs unchanged. No session-start hook names an open run on Codex, so run `run-state show` yourself "
+     "after a restart."),
+    ("evidence", r"`evidence (?:check|record)",
+     "`evidence`: runs unchanged (`../../tools/evidence` when it is not on PATH)."),
+    ("memory", r"ctx (?:recall|signal|learn line|memory)",
+     "Memory and learning (`ctx recall`, `ctx memory`, `ctx signal`, `ctx learn`): the commands run unchanged. The hooks "
+     "that count sessions and blocked runs do not run on Codex, so a proposal rests only on the signals a skill records."),
 ]
 MAPPING_IDS = [m[0] for m in MAPPINGS]
 

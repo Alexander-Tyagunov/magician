@@ -14,7 +14,7 @@ export const meta = {
 // dependency order; deferred steps are omitted. Pass to the Workflow tool as {script}. No Date.now(),
 // Math.random(), new Date() or import() — they throw in the Workflow runtime.
 
-// Return budget (skills/weave/references/template.md): bounded strings, files_changed[], obstacles[].
+// Return budget (skills/build/references/template.md): bounded strings, files_changed[], obstacles[].
 const S = (n) => ({ type: 'string', maxLength: n })
 const OBSTACLE = { type: 'object', additionalProperties: false,   // lore/obstacles.md, 8 fields
   properties: { STATUS: { type: 'string', enum: ['BLOCKED', 'DEGRADED', 'NEEDS_CONTEXT'] }, OBSTACLE: S(200),

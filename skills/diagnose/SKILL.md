@@ -2,11 +2,15 @@
 name: diagnose
 description: Evidence-first debugging; one change at a time, then a regression test. Use when a bug, error, regression, failing test, or outage is reported; not for features.
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *), Bash(evidence check *), Bash(ctx recall *)
 argument-hint: "<bug or error description>"
 ---
 
 # /diagnose — Systematic Debugging
+
+> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`; if that is missing too, skip the recall.
+
+> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, run the suite.
 
 > **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
@@ -30,7 +34,7 @@ Gates: the hypothesis question, only on a failed reproduction or a tie. Everythi
 
 ### Phase 1: Evidence
 1. **Read the error and stack trace in full**, before opening any file. The trace usually names the failing `file:line` and often the fix itself. The top frame shows where it blew up; the first frame in your own code is usually the real culprit.
-2. **Targeted read.** Read only the code the trace or the symptom names. With a knowledge-graph index, `kg query "<symptom/error/symbol>"` jumps to the relevant `file:line`, and `kg neighbors` / `kg blast` show what interacts with it. Read those ranges, not whole files.
+2. **Targeted read.** Read only the code the trace or the symptom names. With a knowledge-graph index, `kg query "<symptom/error/symbol>"` jumps to the relevant `file:line`, and `kg neighbors` / `kg blast` show what interacts with it. Read those ranges, not whole files. Before stating a hypothesis, run `ctx recall "<symptom or component>"`: a pitfall page is evidence to test, not a conclusion.
 3. **Reproduce.** Run the failing case and capture the exact output. Pin down the steps or inputs that trigger it every time: a bug you cannot reproduce on demand is not understood yet.
    - In a **multi-component system** (CI → build → sign, api → service → db), log what enters and exits each component boundary and run the reproduction **once** to locate where the flow breaks. Fix where it breaks, not the first place you suspect.
    - For an intermittent or async bug, run the reproduction in the background with the Bash tool and read its output when it exits, so the failing event (a 5xx, a crash, a log line) is captured.
@@ -52,7 +56,7 @@ Gates: the hypothesis question, only on a failed reproduction or a tie. Everythi
 ### Phase 4: Fix and verify
 9. **Write the regression test first** and watch it fail for the reason Phase 1 found. A test that was never seen red proves nothing ([lore/verification.md](../../lore/verification.md)). When the confirming change from step 7 is already in place, revert it for this run.
 10. **Implement the fix** for the confirmed root cause. The regression test passes. Then **re-run the original failing symptom**, the exact command or steps from Phase 1, and confirm it no longer reproduces. Code changed is not the same as bug fixed.
-11. **Run the full test suite.** No new failures.
+11. **Run the full test suite**, unless `evidence check --kind tests` exits 0 for this exact code (a `/tdd` or `/check` run already covered it). No new failures.
 12. **Commit only when the request asks for it**, with a message that names the root cause: `fix: <root cause>`. Otherwise leave the fix uncommitted and say so in the report. Do not ask whether to commit.
 
 ## Anti-Patterns (Never Do These)
