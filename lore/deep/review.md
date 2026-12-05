@@ -6,7 +6,7 @@ Sections: [Review dialect](#dialect) · [Round ledger](#round-ledger) · [Fork o
 
 ## Review dialect <a id="dialect"></a>
 
-This is the dialect Anthropic describes for Claude Code's own review pipeline. `/critique` and `/scrutinize` speak it, and every lens agent returns it.
+This is the dialect Anthropic describes for Claude Code's own review pipeline. `/critique` speaks it, and every lens agent returns it.
 
 **Tags.** Every finding carries one tag next to its severity:
 
@@ -93,7 +93,7 @@ The memory folder is tracked by git by default. In a private workspace, set `mem
 
 `isolation: "worktree"` on the Agent call gives a subagent a temporary git worktree, branched by default from the default branch, not from the parent's `HEAD`. Claude Code removes the worktree when the subagent changes nothing.
 
-Use it in `/scrutinize` only for a batch of two or more independent `Important` findings in disjoint files. The spawn prompt tells each `fixer` to start with `git checkout -b fix/<finding-id> <review-branch>` inside its worktree, so it works on the committed review branch. The fixer then applies the fix, commits it, and returns `BRANCH: fix/<finding-id>`. The caller merges or cherry-picks each returned branch into the review branch and re-reviews the merged diff. A review branch with uncommitted work cannot be fixed this way: commit first, or fix in place.
+Use it in the `/critique` fix rounds only for a batch of two or more independent `Important` findings in disjoint files. The spawn prompt tells each `fixer` to start with `git checkout -b fix/<finding-id> <review-branch>` inside its worktree, so it works on the committed review branch. The fixer then applies the fix, commits it, and returns `BRANCH: fix/<finding-id>`. The caller merges or cherry-picks each returned branch into the review branch and re-reviews the merged diff. A review branch with uncommitted work cannot be fixed this way: commit first, or fix in place.
 
 A single fix, or a chain of dependent fixes, runs in place without isolation. The fixer's own rules do not change: source only, never tests or gates, prove the fix with the acceptance check.
 

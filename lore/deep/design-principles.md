@@ -298,7 +298,7 @@ Rules that follow from all three systems:
 - **Type roles are tokens too:** `--font-sans`, `--font-mono` (a `--font-display` only when the direction calls for a second family) plus the `--step-*` scale; map them to platform role names in the spec (e.g. `--step-3` = Material headline-small = Apple Title 2 = Fluent title3).
 - **Spacing stays on one grid:** 4px (Material, Fluent) or 8pt rhythm with 4pt half-steps (Apple); `--space-N` values must be multiples of it.
 - **Density and viewport are parameters, not themes:** breakpoints (`--bp-tablet` 640, `--bp-desktop` 1024, `--bp-wide` 1440) and an optional `[data-density="compact"]` map that only shrinks `--space-*` and control heights.
-- **Emit the file** to `.workspace/shared/design-tokens.css` and reference it from `brand.md` and `spec.md` so `/breakdown`, `/weave` and `/tdd` build against the exact names.
+- **Emit the file** to `.workspace/shared/design-tokens.css` and reference it from `brand.md` and `spec.md` so `/breakdown`, `/build` and `/tdd` build against the exact names.
 
 ## Review checklist <a id="review-checklist"></a>
 

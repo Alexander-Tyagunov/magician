@@ -28,6 +28,7 @@ Each task in the plan:
 ```
 ### Task N: <Component Name>
 Parallel: YES | NO (depends on Task M)
+Covers: R1, R2.1
 
 **Files:**
 - Create: `exact/path/file.ts`
@@ -41,6 +42,29 @@ Parallel: YES | NO (depends on Task M)
 - [ ] Commit: `git commit -m "feat: <description>"`
 ```
 
+`Covers:` names the requirement ids (`R1`) or criterion ids (`R2.1`) of the spec that the task delivers. Cite the criterion when the task proves one criterion, and the requirement when it delivers all of it. A task that changes code covers at least one id. A task that only runs checks writes `Covers: —`.
+
+## Requirement coverage
+
+End the plan with the coverage table, so a reviewer sees each requirement and the tasks that deliver it:
+
+```
+## Requirement coverage
+| Requirement | Tasks |
+|---|---|
+| R1 | Task 1, Task 3 |
+| R2 | Task 2 |
+| R4 | not planned: <reason> |
+```
+
+## Coverage self-check
+
+No tool checks this file, so check it yourself before the gate. Fix the plan until all three hold.
+
+1. List the ids in the spec's Requirements section with their priority. Every `must` id has a row that names at least one task.
+2. Every id on a `Covers:` line is in the spec and is not struck through there. Every task that changes code has at least one id.
+3. Every `should` id without a task has a row `not planned: <reason>`. Read the Requirements section once more: if a line changed after you wrote the tasks, change the tasks that cover it first.
+
 ## Header
 
 Before Global Constraints, open with the title, the spec path and a one-line summary:
@@ -51,5 +75,5 @@ Spec: .workspace/shared/specs/YYYY-MM-DD-<feature>.md
 <one sentence: what the feature delivers>
 ```
 
-Then the Global Constraints block, then the tasks in execution order. Number tasks from 1 without
+Then the Global Constraints block, then the tasks in execution order, then the Requirement coverage table. Number tasks from 1 without
 gaps; a task's `Parallel: NO (depends on Task M)` must name a lower-numbered task.

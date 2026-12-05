@@ -10,20 +10,36 @@ is a `role="status"` live region inside an `aria-busy` card, notices from the se
 visually-hidden live region that is announced even while the helper panel is closed, and every
 control that must not fire during a revision (or in a read-only artifact view) is `disabled`, not
 merely greyed.
+
+The 6.0 layout is pinned here too: the default view is a step table (one row per step, the selected
+row `aria-selected`) beside the selected step's detail; Play, Restart, Speed and the wave timeline
+exist only in Present mode; the "Requirement coverage" panel exists only for a `magician.plan/2`
+plan. The checks that need a rendered page run in headless Chrome and skip without Playwright.
 """
 from __future__ import annotations
 
 from pathlib import Path
+import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
+
+try:
+    from playwright.sync_api import sync_playwright
+except Exception:  # noqa: BLE001 - any import failure means "no browser tests here"
+    sync_playwright = None
+
+CHROME = "/usr/bin/google-chrome"
 
 
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "plan-render"
 SRC = TOOL.read_text(encoding="utf-8")
 FIXTURE = ROOT / "tests" / "claude" / "fixtures" / "plans" / "valid.json"
+V2 = ROOT / "tests" / "claude" / "fixtures" / "plans" / "v2.json"
 
 TEXT_TOKENS = ("ink", "ink-2", "ink-3", "accent", "ok", "warn", "stop")
 BACKGROUNDS = ("bg", "surface", "sunk")
@@ -197,8 +213,13 @@ class ChartAccessibilityTests(unittest.TestCase):
         self.assertIn('role="dialog" aria-modal="true"', self.html)
         self.assertIn('role="group" aria-label="Components"', self.html)
         for key in ("'ArrowRight'", "'ArrowLeft'", "k==='r'", "k==='s'", "k==='a'", "k==='c'", "k==='e'",
-                    "k==='d'", "k==='h'", "k==='?'"):
+                    "k==='d'", "k==='h'", "k==='?'", "k===' '",
+                    # 6.0: the step table adds keys; none of the 5.x keys above was removed
+                    "k==='j'", "k==='k'", "k==='p'", "k==='Escape'", "k==='ArrowDown'", "k==='ArrowUp'", "k==='Enter'"):
             self.assertIn(key, self.html)
+        help_panel = self.html.split('<div class="help" id="help">')[1].split("</dl>")[0]
+        for key in ("J", "K", "Left", "Right", "Up", "Down", "Enter", "A", "C", "E", "D", "H", "P", "Space", "R", "S", "?", "Esc"):
+            self.assertIn(f'<span class="kbd">{key}</span>', help_panel, f"the help panel lists {key}")
 
 
 class LiveLoopA11yTests(unittest.TestCase):
@@ -224,13 +245,14 @@ class LiveLoopA11yTests(unittest.TestCase):
         self.assertIn('<div class="toast" id="toast" role="status" aria-live="polite"></div>', self.html)
 
     def test_controls_are_disabled_while_revising_or_read_only(self) -> None:
-        self.assertIn("const off=busy||link.readOnly;", SRC)
+        # 6.0: an answered plan (approved or rejected on this page) disables the step buttons as well
+        self.assertIn("const off=busy||link.readOnly||link.answered;", SRC)
         for act in ("approve", "change", "edit", "defer"):
             self.assertRegex(SRC, r'data-act="%s"[^>]*\'\+\(off\?\' disabled\':\'\'\)' % act, f"{act} button is disabled, not just styled")
         self.assertIn("$('#approveplan').disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly;", SRC)
         self.assertIn("$('#reject').disabled=link.readOnly||PLAN.status==='approved'||PLAN.status==='rejected';", SRC)
         self.assertIn("$('#helpersend').disabled=link.readOnly;", SRC)
-        self.assertIn("if(s.review.status==='revising'||link.readOnly) return;", SRC, "keyboard shortcuts respect the same gate")
+        self.assertIn("if(s.review.status==='revising'||link.readOnly||link.answered) return;", SRC, "keyboard shortcuts respect the same gate")
         self.assertIn(".btn:disabled{opacity:.38;cursor:default;pointer-events:none}", SRC)
 
     def test_what_changed_table_is_a_real_table_with_headers(self) -> None:
@@ -254,13 +276,235 @@ class LiveLoopA11yTests(unittest.TestCase):
         self.assertIsNotNone(m)
         rules = m.group(1)
         hidden = rules.split("{display:none!important}")[0]
-        for sel in (".actions", ".player .controls", "#detail", ".helper", ".toast", ".sheet-bg"):
+        for sel in (".actions", ".player .controls", "#detail", ".helper", ".toast", ".sheet-bg", "#sendnote", ".timeline"):
             self.assertIn(sel, hidden)
+        self.assertIn(".steps,.coverage{display:block!important}", rules, "the step table prints even from Present mode")
+        self.assertIn(".stepscroll{max-height:none;overflow:visible}", rules, "the printed table is not cut at the scroll height")
         self.assertIn("#allsteps,#allsteps[hidden]{display:block!important}", rules)
         self.assertIn("#allsteps article{break-inside:avoid", rules)
         self.assertIn('<button class="btn" id="expandall" aria-pressed="false" aria-controls="allsteps">Expand all steps</button>', SRC)
         self.assertIn('<section id="allsteps" aria-label="All steps" hidden></section>', SRC)
         self.assertIn("renderSide(); renderAll();", SRC, "the read-only copy is kept current, so print needs no click")
+
+
+class LayoutSourceTests(unittest.TestCase):
+    """The 6.0 layout as it stands in the template: step table and detail by default, the transport in Present mode."""
+
+    def test_default_view_is_a_step_table_beside_the_detail(self) -> None:
+        main = SRC.split('<div class="main">')[1].split('<section id="allsteps"')[0]
+        order = [main.index(x) for x in ('<section class="card steps"', '<section class="card side"',
+                                         '<section class="card detail" id="detail"', '<section class="card map"')]
+        self.assertEqual(order, sorted(order), "table and figures in the left column, then the detail, then the map")
+        self.assertIn('<table class="steptable" id="steptable" role="grid" aria-labelledby="stepshead"></table>', main)
+        self.assertRegex(SRC, r"\n\.main\{display:grid;grid-template-columns:minmax\(0,13fr\) minmax\(0,12fr\)")
+        head = SRC.split("t.innerHTML='<thead><tr>")[1].split("</tr></thead>")[0]
+        self.assertEqual(re.findall(r'<th scope="col"(?: class="opt")?>(\w+)</th>', head),
+                         ["Step", "Title", "Wave", "Kind", "Risk", "Review", "Covers"])
+        self.assertIn("""(V2?'<th scope="col" class="opt">Covers</th>':'')""", head, "the covers column is for /2 plans")
+        self.assertIn("""aria-selected="'+on+'" tabindex="'+(on?0:-1)+'\"""", SRC, "one row is selected and is the one tab stop")
+        self.assertIn('<tbody id="steprows">', SRC)
+
+    def test_single_column_below_1008_and_fewer_columns_below_720(self) -> None:
+        narrow = re.search(r"@media \(max-width:1007px\)\{(.*)\}\n", SRC).group(1)
+        self.assertIn(".main{grid-template-columns:minmax(0,1fr)}", narrow)
+        self.assertIn(".lcol{display:contents}.steps{order:1}#detail{order:2}", narrow, "the table comes first, then the detail")
+        self.assertIn("@media (max-width:719px){.steptable .opt{display:none}}", SRC)
+
+    def test_the_transport_lives_in_present_mode(self) -> None:
+        controls = SRC.split('<section class="player" aria-label="View controls">')[1].split('<div class="help"')[0]
+        for ident in ("play", "restart", "speed"):
+            self.assertRegex(controls, rf'<button class="btn ponly" id="{ident}"', f"#{ident} shows only in Present mode")
+        for ident in ("prev", "next", "present", "expandall", "helpbtn"):
+            self.assertRegex(controls, rf'<button class="btn" id="{ident}"', f"#{ident} is in the default view")
+        self.assertIn('<button class="btn" id="present" aria-pressed="false" aria-controls="timeline">Present</button>', controls)
+        self.assertIn('html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline{display:none}', SRC)
+        self.assertIn('[data-view="present"] .steps,[data-view="present"] .coverage{display:none}', SRC)
+        self.assertIn("function setPlaying(p){if(p&&!presenting) setPresent(true);", SRC, "Space still plays: it opens Present mode first")
+        self.assertIn("else {delete root.dataset.view; if(playing) setPlaying(false)}", SRC, "leaving Present mode stops Play")
+
+    def test_coverage_panel_is_built_only_from_the_v2_slot(self) -> None:
+        self.assertEqual(SRC.count("@@COVERAGE_JS@@"), 1)
+        fn = SRC.split("function renderCoverage(){")[1].split("\n}\n")[0]
+        self.assertTrue(fn.lstrip().startswith("let h='';@@COVERAGE_JS@@"), "an empty slot leaves h empty")
+        self.assertIn("if(!h){if(sec) sec.remove(); return}", fn, "no panel element at all for a /1 plan")
+        self.assertIn("""'<span class="state warn">Warning:</span> '""", fn, "an uncovered requirement is marked with a word")
+        self.assertNotIn('id="coverage"', SRC.split("<body>")[1].split("<script>")[0], "the panel is not in the static markup")
+        v1, v2 = rendered(), subprocess.run([sys.executable, str(TOOL), "html", str(V2)], capture_output=True,
+                                            text=True, timeout=120, check=True).stdout
+        self.assertNotIn("requirement_coverage", v1)
+        self.assertIn("let h='';\n    h+=block('',chart('requirement_coverage'));", v2)
+
+    def test_post_click_status_text(self) -> None:
+        self.assertIn('<p class="sendnote state" id="sendnote" role="status" aria-live="polite"></p>', SRC)
+        self.assertIn("sendNote('Sent to Claude, continuing','ok')", SRC)
+        self.assertIn("src==='chat'?'Already answered in the terminal':'Already answered'", SRC)
+        self.assertIn("if(r.status===409)", SRC)
+        self.assertIn("'This page is out of date. Reload it.'", SRC)
+        self.assertIn("if(LIVE&&typeof LIVE.nonce==='string') body=JSON.stringify(Object.assign({},ev,{nonce:LIVE.nonce}));", SRC,
+                      "the local transport sends the plan gate's nonce; the stored event and the artifact document do not carry it")
+
+
+@unittest.skipIf(sync_playwright is None, "playwright is not importable")
+@unittest.skipUnless(os.path.exists(CHROME), "no Chrome at " + CHROME)
+class LayoutBrowserTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.pages = {}
+        for name, src in (("v1", FIXTURE), ("v2", V2)):
+            out = Path(cls.tmp.name) / f"{name}.html"
+            subprocess.run([sys.executable, str(TOOL), "html", str(src), "--transport", "static", "-o", str(out)],
+                           check=True, capture_output=True, timeout=120)
+            cls.pages[name] = out
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.pw.stop()
+        cls.tmp.cleanup()
+
+    def open(self, name: str, width: int = 1440, height: int = 900):
+        page = self.browser.new_page(viewport={"width": width, "height": height})
+        self.errors = []
+        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.goto(self.pages[name].as_uri())
+        page.wait_for_timeout(150)
+        return page
+
+    def selected(self, page) -> list:
+        return page.evaluate("Array.from(document.querySelectorAll('#steptable tr[aria-selected=\"true\"]')).map(r => r.dataset.step || 'overview')")
+
+    def test_table_has_one_row_per_step_and_one_selected_row(self) -> None:
+        for name, src in (("v1", FIXTURE), ("v2", V2)):
+            with self.subTest(plan=name):
+                steps = [s["id"] for s in json.loads(src.read_text(encoding="utf-8"))["steps"]]
+                page = self.open(name)
+                self.assertEqual(page.evaluate("Array.from(document.querySelectorAll('#steprows tr')).map(r => r.dataset.step)"), steps)
+                self.assertEqual(page.evaluate("document.querySelectorAll('#steptable tbody tr').length"), len(steps) + 1,
+                                 "the step rows plus the overview row")
+                self.assertEqual(self.selected(page), ["overview"])
+                heads = page.evaluate("Array.from(document.querySelectorAll('#steptable thead th')).map(t => t.textContent)")
+                self.assertEqual(heads, ["Step", "Title", "Wave", "Kind", "Risk", "Review"] + (["Covers"] if name == "v2" else []))
+                page.close()
+                self.assertEqual(self.errors, [])
+
+    def test_click_and_keys_move_the_selection_the_detail_and_the_map(self) -> None:
+        page = self.open("v1")
+        page.click("#steprows tr[data-step='T3']")
+        self.assertEqual(self.selected(page), ["T3"])
+        self.assertEqual(page.evaluate("document.querySelectorAll('#steptable tr[aria-selected=\"false\"]').length"), 12)
+        self.assertTrue(page.text_content("#detailbody .stepmeta").startswith("T3, "))
+        self.assertIn("T3", page.text_content("#progress"))
+        touched = page.evaluate("Array.from(document.querySelectorAll('#map .node.active')).map(n => n.dataset.id).sort()")
+        plan = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(touched, sorted(next(s for s in plan["steps"] if s["id"] == "T3")["touches"]))
+        self.assertEqual(page.evaluate("document.activeElement.dataset.step"), "T3", "the selected row keeps the focus")
+        page.keyboard.press("ArrowDown")
+        self.assertEqual(self.selected(page), ["T4"])
+        self.assertEqual(page.evaluate("document.activeElement.dataset.step"), "T4", "the focus follows the selection")
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("k")
+        self.assertEqual(self.selected(page), ["T2"])
+        page.keyboard.press("j")
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(self.selected(page), ["T4"])
+        page.keyboard.press("ArrowLeft")
+        self.assertEqual(self.selected(page), ["T3"])
+        page.keyboard.press("Enter")
+        self.assertEqual(page.evaluate("document.activeElement.id"), "detail", "Enter on a row goes to the detail")
+        page.keyboard.press("a")
+        self.assertEqual(page.text_content("#steprows tr[data-step='T3'] td:nth-child(6)"), "approved",
+                         "the review column follows the mark")
+        page.close()
+        self.assertEqual(self.errors, [])
+
+    def test_present_mode_toggles_and_holds_the_transport(self) -> None:
+        page = self.open("v1")
+        for sel in ("#play", "#restart", "#speed", "#timeline"):
+            self.assertFalse(page.is_visible(sel), f"{sel} is not in the default view")
+        for sel in ("#prev", "#next", "#present", "#steptable", "#detail"):
+            self.assertTrue(page.is_visible(sel), sel)
+        page.click("#present")
+        self.assertEqual(page.get_attribute("#present", "aria-pressed"), "true")
+        self.assertEqual(page.text_content("#present"), "Close presentation")
+        self.assertEqual(page.evaluate("document.documentElement.dataset.view"), "present")
+        for sel in ("#play", "#restart", "#speed", "#timeline", "#prev", "#next", "#detail", "#map"):
+            self.assertTrue(page.is_visible(sel), f"{sel} shows in Present mode")
+        self.assertFalse(page.is_visible("#steptable"))
+        self.assertLess(page.evaluate("document.querySelector('.map').getBoundingClientRect().top"),
+                        page.evaluate("document.querySelector('#detail').getBoundingClientRect().top"), "the map leads in Present mode")
+        page.click("#play")
+        self.assertEqual(page.get_attribute("#play", "aria-pressed"), "true")
+        page.evaluate("document.activeElement.blur()")
+        page.keyboard.press("Escape")
+        self.assertEqual(page.get_attribute("#present", "aria-pressed"), "false")
+        self.assertEqual(page.get_attribute("#play", "aria-pressed"), "false", "leaving Present mode stops Play")
+        self.assertTrue(page.is_visible("#steptable"))
+        self.assertFalse(page.is_visible("#timeline"))
+        page.keyboard.press(" ")
+        self.assertEqual(page.evaluate("[document.documentElement.dataset.view, document.querySelector('#play').getAttribute('aria-pressed')]"),
+                         ["present", "true"], "Space opens Present mode and plays")
+        page.keyboard.press("p")
+        self.assertEqual(page.evaluate("window.__magicianPage.view()"), "review")
+        page.close()
+        self.assertEqual(self.errors, [])
+
+    def test_coverage_panel_only_for_a_v2_plan(self) -> None:
+        page = self.open("v1")
+        self.assertEqual(page.evaluate("document.querySelectorAll('#coverage, .coverage').length"), 0)
+        self.assertNotIn("Requirement coverage", page.evaluate("document.querySelector('.main').textContent"))
+        page.close()
+        page = self.open("v2")
+        self.assertTrue(page.is_visible("#coverage"))
+        self.assertEqual(page.text_content("#coverage caption"), "Requirement coverage")
+        rows = page.evaluate("Array.from(document.querySelectorAll('#coverage tbody tr')).map(r => [r.cells[0].textContent, r.dataset.cover, r.cells[1].textContent])")
+        self.assertEqual([r[:2] for r in rows], [["R1", "yes"], ["R2", "yes"], ["R3", "yes"], ["R5", "none"]])
+        self.assertEqual(rows[0][2], "T1, T3")
+        self.assertTrue(rows[3][2].startswith("Warning: no step covers this requirement. Not planned: no user asked for Excel yet"),
+                        "the uncovered should requirement says so in words")
+        self.assertIn("1 of 4 requirements have no active step", page.text_content("#coveragenote"))
+        self.assertEqual(page.text_content("#steprows tr[data-step='T3'] td:nth-child(7)"), "R1, R2.1, R3.1")
+        page.keyboard.press("j")
+        self.assertIn("R1.1, R1.2", page.text_content("#detailbody .kv dd"))
+        box = page.evaluate("(() => { const c = document.querySelector('#coverage').getBoundingClientRect(), s = document.querySelector('.steps').getBoundingClientRect(); return [c.top >= s.bottom, Math.round(c.left) === Math.round(s.left)]; })()")
+        self.assertEqual(box, [True, True], "the panel sits under the step table in the same column")
+        page.close()
+        self.assertEqual(self.errors, [])
+
+    def test_an_undeclared_uncovered_should_requirement_is_a_warning_row(self) -> None:
+        """v2-spec.md has R5 (should); the fixture lists it in deferred_requirements. Without that entry
+        plan-render warns on stderr and the page must say the same in the panel."""
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = json.loads(V2.read_text(encoding="utf-8"))
+            plan["deferred_requirements"] = []
+            (Path(tmp) / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+            (Path(tmp) / "v2-spec.md").write_bytes((V2.parent / "v2-spec.md").read_bytes())
+            p = subprocess.run([sys.executable, str(TOOL), "html", "plan.json", "--transport", "static", "-o", "plan.html"],
+                               cwd=tmp, capture_output=True, text=True, timeout=120)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertIn("coverage: should requirement R5 is covered by no step", p.stderr)
+            html = (Path(tmp) / "plan.html").read_text(encoding="utf-8")
+            self.assertIn('<tr><th scope="row">R5</th><td>no step</td><td></td></tr>', html)
+            self.assertNotIn("Excel", html, "nothing but the id comes from the spec")
+            page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+            page.goto((Path(tmp) / "plan.html").as_uri())
+            page.wait_for_timeout(150)
+            cell = page.text_content("#coverage tbody tr[data-cover='none'] td")
+            page.close()
+        self.assertTrue(cell.startswith("Warning: no step covers this requirement."), cell)
+
+    def test_one_column_with_the_table_first_below_720(self) -> None:
+        page = self.open("v2", 390, 844)
+        tops = page.evaluate("['.steps', '#detail', '#coverage', '.side', '.map'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top))")
+        self.assertEqual(tops, sorted(tops), "table, detail, coverage, figures, map")
+        lefts = page.evaluate("['.steps', '#detail', '.map'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().left))")
+        self.assertEqual(len(set(lefts)), 1, "one column")
+        heads = page.evaluate("Array.from(document.querySelectorAll('#steptable thead th')).filter(t => t.getClientRects().length).map(t => t.textContent)")
+        self.assertEqual(heads, ["Step", "Title", "Risk", "Review"])
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
+        page.close()
 
 
 if __name__ == "__main__":

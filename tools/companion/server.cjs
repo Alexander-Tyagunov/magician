@@ -5,22 +5,33 @@
 // behind two features:
 //
 //   design mode (/spec)   server.cjs <design-dir> <project-name> [state-dir]
-//     Serves versioned mockups, injects helper.js, hot-reloads the browser (WebSocket) and acts as
-//     the two-way EVENT HUB between the rendered prototype and the Claude session:
-//       • inbound  (browser → session): selection/click/chat land in <state>/events.jsonl
-//       • pull     (session): GET /magician/<p>/v<n>/events.json?since=<cursor>
+//     Serves versioned screens under a per-run token path, hot-reloads the browser (WebSocket) and
+//     is the event hub between the page and the Claude session:
+//       • page     GET /magician/<p>/<token>/v<n>/ is the frame ("chrome"): header, gate controls
+//                  (Approve, Send feedback) and the screen inside <iframe sandbox="allow-scripts
+//                  allow-forms">. No allow-same-origin: a script in a model-written screen runs in
+//                  an opaque origin, cannot read the gate nonce and cannot post an event.
+//       • screen   GET .../v<n>/<file> is the raw screen (also sent with a CSP sandbox header)
+//       • inbound  POST .../v<n>/event {type: decision|approve|feedback, gate, nonce, ...} and
+//                  POST .../v<n>/chat {text}; selection clicks arrive over the WebSocket. All land
+//                  in <state>/events.jsonl; only the documented fields are stored.
+//       • gate     <state>/gate.json names the open gate (tools/companion/wait-event open). A
+//                  decision or approve creates <state>/resolved-<gate> exclusively: first wins,
+//                  the loser gets 409.
+//       • pull     (session): tools/companion/wait-event, or GET .../v<n>/events.json?since=<cursor>
 //       • outbound (session → browser): append to <state>/outbox.jsonl → broadcast chat_reply/toast
 //       • frames   (session → browser): write .html into screens/v<n>/ → WS reload
-//     These routes are unchanged from the earlier server (no token in the path).
 //
 //   plan mode (/breakdown)   server.cjs --plan <plan-dir> <project-name> [state-dir]
 //     Serves the plan walkthrough (plan.html with live mode injected) under a per-run token path and
 //     relays reviewer events to <state>/events.jsonl; see PROTOCOL.md next to this file for the exact
-//     routes. In plan mode the server writes nothing but <state>/events.jsonl (state.json is Claude's)
-//     and prints one JSON line with pid/port/token on stdout for vc-start.sh to record.
+//     routes. In plan mode the server writes <state>/events.jsonl and, when the plan is approved or
+//     rejected, <state>/resolved-plan (state.json is Claude's); it prints one JSON line with
+//     pid/port/token on stdout for vc-start.sh to record.
 //
 // <state> defaults to <dir>/state; vc-start.sh passes the matching folder under .workspace/local/.
-// Both modes listen on 127.0.0.1 only, send no CORS headers and never serve outside their folder.
+// Both modes listen on 127.0.0.1 only, answer only requests whose Host is that address, accept a
+// POST only from their own Origin, send no CORS headers and never serve outside their folder.
 
 const http   = require("http");
 const fs     = require("fs");
@@ -71,7 +82,7 @@ if (PLAN_MODE) {
 const FRAME_TEMPLATE = PLAN_MODE ? "" : fs.readFileSync(path.join(SCRIPT_DIR, "frame-template.html"), "utf8");
 const HELPER_JS      = PLAN_MODE ? "" : fs.readFileSync(path.join(SCRIPT_DIR, "helper.js"), "utf8");
 
-// Per-run token: part of every plan URL, so a page on another origin can't guess the endpoints.
+// Per-run token: part of every URL, so a page on another origin can't guess the endpoints.
 const TOKEN = crypto.randomBytes(16).toString("hex");
 
 const wsClients  = new Map(); // socket → { version }      (design mode)
@@ -100,12 +111,15 @@ function eventsSince(since) {
 
 // ─── Routing helpers (design mode) ──────────────────────────────────────────
 
-// Parse /magician/<project>/v<n>/<file?> → { version, file }
+// Parse /magician/<project>/<token>/v<n>/<file?> → { version, file, slash }
 function parsePath(url) {
-  const m = url.match(/^\/magician\/[^/]+\/v(\d+)\/?(.*)$/);
-  if (!m) return null;
-  return { version: parseInt(m[1], 10), file: m[2] || null };
+  const m = url.match(/^\/magician\/[^/]+\/([0-9a-f]{32})\/v(\d+)(\/?)(.*)$/);
+  if (!m || m[1] !== TOKEN) return null;
+  if (!m[3] && m[4]) return null;
+  return { version: parseInt(m[2], 10), file: m[4] || null, slash: !!m[3] };
 }
+
+function designBase(version) { return `/magician/${encodeURIComponent(PROJECT_NAME)}/${TOKEN}/v${version}`; }
 
 function versionDir(version) { return path.join(SCREENS_DIR, `v${version}`); }
 
@@ -152,7 +166,7 @@ function framed(content, versionLabel) {
 
 function serve404(res, msg) {
   res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
-  const body = `<h1>Page not found</h1>\n<p>${escapeHtml(msg)}</p>\n<p>Screens are served from <code>/magician/&lt;project&gt;/v&lt;n&gt;/</code>. Ask Claude for the current link.</p>`;
+  const body = `<h1>Page not found</h1>\n<p>${escapeHtml(msg)}</p>\n<p>The link changes each time the companion starts. Ask Claude for the current link.</p>`;
   res.end(FRAME_TEMPLATE ? framed(body, "v" + latestVersion()) : `<!DOCTYPE html><title>Not found</title><p>${escapeHtml(msg)}</p>`);
 }
 
@@ -162,21 +176,137 @@ function companionChatEnabled() {
   try { return !!JSON.parse(fs.readFileSync(path.join(STATE_DIR, "companion.json"), "utf8")).chat; } catch { return false; }
 }
 
-function injectHelper(html, version, port) {
-  return html.replace(
-    "</body>",
-    `<script>window.__VC_PORT=${port};window.__VC_VERSION="${version}";window.__VC_PROJECT=${JSON.stringify(PROJECT_NAME)};window.__VC_CHAT=${companionChatEnabled()};\n${HELPER_JS}\n</script>\n</body>`
-  );
+// ─── Gates ───────────────────────────────────────────────────────────────────
+// A gate is one stop for the user (lore/gates.md). The session opens it with
+// `wait-event open <state> --gate <id> --kind decision|approve`; plan mode has the one gate "plan".
+// The nonce lives only in this process and in the top-level page: never on disk, never in a screen.
+
+const GATE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const gateNonces = new Map();   // gate id → nonce (32 hex chars)
+
+function nonceFor(id) {
+  if (!gateNonces.has(id)) gateNonces.set(id, crypto.randomBytes(16).toString("hex"));
+  return gateNonces.get(id);
 }
 
-function serveScreen(res, filepath, version, port) {
+function readJsonFile(file) { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } }
+
+function resolvedPath(id) { return path.join(STATE_DIR, `resolved-${id}`); }
+
+function readResolved(id) {
+  if (!fs.existsSync(resolvedPath(id))) return null;
+  const r = readJsonFile(resolvedPath(id));
+  return (r && typeof r === "object") ? r : {};
+}
+
+// The gate as the page may know it (no nonce): { id, kind, title, state, source }.
+function gatePublic() {
+  const g = PLAN_MODE ? { id: "plan", kind: "plan", status: "open" } : readJsonFile(path.join(STATE_DIR, "gate.json"));
+  if (!g || typeof g !== "object") return null;
+  if (g.status === "done") return { id: null, kind: null, title: "", state: "done", source: null };
+  if (typeof g.id !== "string" || !GATE_ID.test(g.id)) return null;
+  const res = readResolved(g.id);
+  return {
+    id: g.id,
+    kind: g.kind === "decision" ? "decision" : (g.kind === "plan" ? "plan" : "approve"),
+    title: clean(typeof g.title === "string" ? g.title : "", 120, true),
+    state: res ? "resolved" : (g.status === "paused" ? "paused" : "open"),
+    source: res ? (res.source === "chat" ? "chat" : "page") : null,
+  };
+}
+
+// Exclusive creation with the content already in place: true when this call created the marker.
+function createResolved(id, rec) {
+  const file = resolvedPath(id);
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  const text = JSON.stringify(rec) + "\n";
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    try { fs.writeFileSync(file, text, { flag: "wx", mode: 0o600 }); return true; }
+    catch (e2) { if (e2.code === "EEXIST") return false; throw e2; }
+  } finally {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
+function pageScript(vars) {
+  const assigns = Object.keys(vars).map(k => `window.${k}=${JSON.stringify(vars[k]).replace(/</g, "\\u003c")};`).join("");
+  return `<script>${assigns}\n${HELPER_JS}\n</script>\n`;
+}
+
+// Function replacer: a "$&" inside helper.js or a screen must stay literal.
+function injectBeforeBodyEnd(html, script) {
+  return html.includes("</body>") ? html.replace("</body>", () => script + "</body>") : html + script;
+}
+
+const SANDBOX = "allow-scripts allow-forms";   // never allow-same-origin: the screen is model-written
+
+const GATE_BAR = `
+    <div class="vc-gate" id="__vc_gate" hidden>
+      <span class="vc-gate-title" id="__vc_gate_title"></span>
+      <form class="vc-gate-form" id="__vc_gate_form">
+        <input type="text" id="__vc_gate_text" maxlength="2000" aria-label="Change request for Claude" placeholder="Describe a change" autocomplete="off">
+        <button type="submit" id="__vc_gate_send">Send feedback</button>
+      </form>
+      <button type="button" class="primary" id="__vc_gate_ok">Approve</button>
+      <span class="vc-gate-note" id="__vc_gate_note" role="status"></span>
+    </div>`;
+
+// The top-level page: header, gate controls and the screen in a sandboxed frame. Only this page
+// gets the gate nonce, and only when the browser loads it as a document of its own.
+function serveChrome(req, res, version, screenName) {
+  const body = screenName
+    ? `${GATE_BAR}
+    <iframe class="vc-screen" id="__vc_screen" title="Screen ${escapeHtml(screenName)}" sandbox="${SANDBOX}" src="${escapeHtml(encodeURIComponent(screenName))}"></iframe>`
+    : `${GATE_BAR}
+    <div class="vc-empty">
+          <h1>No screen yet</h1>
+          <p>Claude writes the first screen into this folder, and this page then reloads by itself. Keep the tab open.</p>
+    </div>`;
+  let html = framed(body, `v${version}`).replace('<html lang="en">', () => '<html lang="en" data-vc-chrome>');
+  const gate = gatePublic();
+  const dest = req.headers["sec-fetch-dest"];
+  const topLevel = typeof dest !== "string" || dest === "document";
+  if (gate && gate.id && gate.state !== "resolved" && topLevel) gate.nonce = nonceFor(gate.id);
+  html = injectBeforeBodyEnd(html, pageScript({
+    __VC_ROLE: "chrome", __VC_PORT: port, __VC_VERSION: String(version), __VC_PROJECT: PROJECT_NAME,
+    __VC_BASE: designBase(version), __VC_CHAT: companionChatEnabled(), __VC_GATE: gate,
+  }));
+  res.writeHead(200, {
+    "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer",
+  });
+  res.end(html);
+}
+
+const STATIC_TYPES = {
+  ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".ico": "image/x-icon",
+  ".woff": "font/woff", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8",
+};
+
+// A screen file as the sandboxed frame loads it. The CSP sandbox header keeps a screen opened in
+// its own tab in an opaque origin too. The helper it gets knows no token, base or nonce.
+function serveScreen(res, filepath, version) {
+  const ext = path.extname(filepath).toLowerCase();
+  const sandbox = { "Content-Security-Policy": `sandbox ${SANDBOX}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" };
+  if (ext !== ".html" && ext !== ".htm") {
+    res.writeHead(200, Object.assign({ "Content-Type": STATIC_TYPES[ext] || "application/octet-stream" }, sandbox));
+    res.end(fs.readFileSync(filepath));
+    return;
+  }
   let html = fs.readFileSync(filepath, "utf8");
   const isFullDoc = /^<!DOCTYPE/i.test(html.trim()) || /^<html/i.test(html.trim());
   if (!isFullDoc) {
-    html = framed(html, `v${version}`);
+    html = framed(html, `v${version}`).replace('<html lang="en">', () => '<html lang="en" data-vc-embed>');
   }
-  html = injectHelper(html, version, port);
-  res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+  html = injectBeforeBodyEnd(html, pageScript({ __VC_ROLE: "screen", __VC_VERSION: String(version) }));
+  res.writeHead(200, Object.assign({ "Content-Type": "text/html; charset=utf-8" }, sandbox));
   res.end(html);
 }
 
@@ -190,7 +320,14 @@ const REVIEW_STATUS   = new Set(["approved", "deferred", "pending"]);
 const APPROVED_STATUS = new Set(["approved", "deferred", "edited"]);
 const EDIT_FIELDS     = new Set(["intent", "files", "verify", "red.code"]);
 
-function stripControl(s) { return String(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, ""); }
+// Page text is untrusted data: control, bidirectional and zero-width characters are removed.
+const STRIP = /[\u{0}-\u{8}\u{B}-\u{1F}\u{7F}-\u{9F}\u{AD}\u{61C}\u{180E}\u{200B}-\u{200F}\u{2028}-\u{202E}\u{2060}-\u{2069}\u{FEFF}\u{FFF9}-\u{FFFB}\u{E0000}-\u{E007F}]/gu;
+function stripControl(s) { return String(s).replace(STRIP, ""); }
+function clean(s, cap, oneLine) {
+  let t = stripControl(typeof s === "string" ? s : "");
+  if (oneLine) t = t.replace(/[\t\n]+/g, " ").trim();
+  return Array.from(t).slice(0, cap).join("");
+}
 
 function readPlan() {
   try { return JSON.parse(fs.readFileSync(path.join(PLAN_DIR, "plan.json"), "utf8")); } catch { return null; }
@@ -303,7 +440,10 @@ function sendJson(res, status, obj, extra) {
 
 function ownOrigin() { return `http://127.0.0.1:${port}`; }
 
+function ownHost(req) { return req.headers.host === `127.0.0.1:${port}`; }
+
 function sameOrigin(req) {
+  if (!ownHost(req)) return false;
   const origin = req.headers.origin;
   if (typeof origin !== "string" || origin !== ownOrigin()) return false;
   const sfs = req.headers["sec-fetch-site"];
@@ -337,7 +477,7 @@ function servePlanFile(res, name, type, transform) {
 }
 
 function liveScript(plan) {
-  const live = { v: planVersion(plan), token: TOKEN, base: planBase() };
+  const live = { v: planVersion(plan), token: TOKEN, base: planBase(), gate: "plan", nonce: nonceFor("plan") };
   return `<script>window.__MAGICIAN_LIVE=${JSON.stringify(live).replace(/</g, "\\u003c")};</script>\n`;
 }
 
@@ -383,14 +523,15 @@ function handlePlan(req, res, url) {
       return;
     case "events":
       if (!only("POST")) return;
-      receiveEvent(req, res);
+      receiveEvent(req, res, storePlanEvent);
       return;
     default:
       sendJson(res, 404, { error: "not found" });
   }
 }
 
-function receiveEvent(req, res) {
+// Reads one JSON POST after the Origin, Host, Content-Type and size checks, then calls store(body, res).
+function receiveEvent(req, res, store) {
   if (!sameOrigin(req)) { sendJson(res, 403, { error: "origin not allowed" }); return; }
   const ctype = String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase();
   if (ctype !== "application/json") { sendJson(res, 400, { error: "Content-Type must be application/json" }); return; }
@@ -417,17 +558,100 @@ function receiveEvent(req, res) {
     done = true;
     let body;
     try { body = JSON.parse(Buffer.concat(chunks).toString("utf8")); } catch { sendJson(res, 400, { error: "body is not JSON" }); return; }
-    const plan = readPlan();
-    if (!plan) { sendJson(res, 400, { error: "plan.json is unreadable" }); return; }
-    const v = validateEvent(body, plan);
-    if (!v.ok) { sendJson(res, 400, { error: v.error }); return; }
-    const rec = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...v.event };
-    try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n"); }
-    catch { sendJson(res, 500, { error: "could not append the event" }); return; }
-    touch();
-    sendJson(res, 200, { id: rec.id });
+    try { store(body, res); } catch { sendJson(res, 500, { error: "could not store the event" }); }
   });
   req.on("error", () => { done = true; });
+}
+
+function alreadyAnswered(res, id) {
+  const r = readResolved(id) || {};
+  sendJson(res, 409, { error: "already answered", gate: id, source: r.source === "chat" ? "chat" : "page" });
+}
+
+// Plan mode. The token path is the capability; the page may also send the plan gate's nonce, and a
+// nonce that is sent must be the right one. plan.approved and plan.rejected close the gate: first
+// wins against `wait-event resolve`, and every later event gets 409.
+function storePlanEvent(body, res) {
+  const plan = readPlan();
+  if (!plan) { sendJson(res, 400, { error: "plan.json is unreadable" }); return; }
+  const v = validateEvent(body, plan);
+  if (!v.ok) { sendJson(res, 400, { error: v.error }); return; }
+  if (body.nonce !== undefined && body.nonce !== nonceFor("plan")) { sendJson(res, 403, { error: "wrong nonce" }); return; }
+  if (readResolved("plan")) { alreadyAnswered(res, "plan"); return; }
+  const rec = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...v.event };
+  if (rec.type === "plan.approved" || rec.type === "plan.rejected") {
+    const won = createResolved("plan", { gate: "plan", type: rec.type, choice: rec.type === "plan.approved" ? "approve" : "reject",
+                                         source: "page", event_id: rec.id, ts: rec.ts });
+    if (!won) { alreadyAnswered(res, "plan"); return; }
+  }
+  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n"); }
+  catch { sendJson(res, 500, { error: "could not append the event" }); return; }
+  touch();
+  sendJson(res, 200, { id: rec.id });
+}
+
+// Design mode: the three gate events. Anything else in the body is dropped, never stored.
+const GATE_EVENT_TYPES = new Set(["decision", "approve", "feedback"]);
+
+function storeGateEvent(version, body, res) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) { sendJson(res, 400, { error: "body must be a JSON object" }); return; }
+  const type = body.type;
+  if (typeof type !== "string" || !GATE_EVENT_TYPES.has(type)) { sendJson(res, 400, { error: "type must be decision, approve or feedback" }); return; }
+  const id = body.gate;
+  if (typeof id !== "string" || !GATE_ID.test(id) || typeof body.nonce !== "string"
+      || !gateNonces.has(id) || body.nonce !== gateNonces.get(id)) {
+    sendJson(res, 403, { error: "missing or wrong gate nonce; reload the page" });
+    return;
+  }
+  if (readResolved(id)) { alreadyAnswered(res, id); return; }
+  const gate = gatePublic();
+  if (!gate || gate.id !== id) { sendJson(res, 409, { error: "this gate is closed", gate: id, source: null }); return; }
+  const rec = { id: crypto.randomUUID(), ts: new Date().toISOString(), type, gate: id, version };
+  for (const key of ["choice", "text"]) {
+    if (body[key] !== undefined && typeof body[key] !== "string") { sendJson(res, 400, { error: `${key} must be a string` }); return; }
+  }
+  if (type === "decision") {
+    rec.choice = clean(body.choice, 200, true);
+    if (!rec.choice) { sendJson(res, 400, { error: "choice is required" }); return; }
+    if (typeof body.text === "string") rec.text = clean(body.text, 200, true);
+  } else if (type === "feedback") {
+    if (typeof body.text === "string" && Array.from(stripControl(body.text)).length > MAX_TEXT_CHARS) {
+      sendJson(res, 400, { error: `text is longer than ${MAX_TEXT_CHARS} characters` });
+      return;
+    }
+    rec.text = clean(body.text, MAX_TEXT_CHARS, false);
+    if (!rec.text.trim()) { sendJson(res, 400, { error: "text is required" }); return; }
+  }
+  if (type !== "feedback") {
+    const won = createResolved(id, { gate: id, type, choice: rec.choice || "approve", text: rec.text || null,
+                                     source: "page", event_id: rec.id, ts: rec.ts });
+    if (!won) { alreadyAnswered(res, id); return; }
+  }
+  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n"); }
+  catch { sendJson(res, 500, { error: "could not append the event" }); return; }
+  touch();
+  if (type !== "feedback") announceGate();
+  sendJson(res, 200, { ok: true, id: rec.id });
+}
+
+function storeChat(version, body, res) {
+  const text = clean(body && typeof body === "object" ? body.text : "", MAX_TEXT_CHARS, false);
+  if (!text.trim()) { sendJson(res, 400, { error: "text is required" }); return; }
+  const rec = appendEvent({ type: "chat", version, text });
+  broadcast({ type: "chat_ack", id: rec.id, ts: rec.ts }, version);
+  sendJson(res, 200, { ok: true, id: rec.id });
+}
+
+// A selection locator from helper.js, reduced to its documented fields.
+function cleanTarget(t) {
+  if (!t || typeof t !== "object" || Array.isArray(t)) return undefined;
+  const out = {};
+  for (const k of ["selector", "tag", "id", "mid", "text"]) if (typeof t[k] === "string") out[k] = clean(t[k], 200, true);
+  if (t.rect && typeof t.rect === "object") {
+    out.rect = {};
+    for (const k of ["x", "y", "w", "h"]) if (Number.isFinite(t.rect[k])) out.rect[k] = Math.round(t.rect[k]);
+  }
+  return out;
 }
 
 // SSE: one `data:` line per new events.jsonl line and per state.json change, from connection time on.
@@ -482,77 +706,73 @@ const server = http.createServer((req, res) => {
   const url = req.url.split("?")[0];
   const query = Object.fromEntries(new URLSearchParams(req.url.split("?")[1] || ""));
 
+  // Only the loopback address is a valid Host: a name that resolves here (DNS rebinding) is refused.
+  if (!ownHost(req)) {
+    if (req.method === "GET" && req.headers.host === `localhost:${port}`) {
+      res.writeHead(302, { Location: ownOrigin() + req.url }); res.end(); return;
+    }
+    sendJson(res, 403, { error: "host not allowed" });
+    return;
+  }
+
   if (PLAN_MODE) {
     if (url === "/" || url === "") { res.writeHead(302, { Location: `${planBase()}/` }); res.end(); return; }
     handlePlan(req, res, url);
     return;
   }
 
-  // Redirect /magician/<project>/latest/ → /magician/<project>/v<n>/
-  if (url.match(/^\/magician\/[^/]+\/latest\/?$/)) {
-    res.writeHead(302, { Location: `/magician/${PROJECT_NAME}/v${latestVersion()}/` }); res.end(); return;
-  }
-  if (url === "/" || url === "") {
-    res.writeHead(302, { Location: `/magician/${PROJECT_NAME}/v${latestVersion()}/` }); res.end(); return;
-  }
-
-  // ── inbound event hub API ──
-  // POST /magician/<p>/v<n>/chat   { text }           → append chat event, ack the browser
-  // POST /magician/<p>/v<n>/event  { type, ...}       → append arbitrary UI event
-  // GET  /magician/<p>/v<n>/events.json?since=<cursor> → { cursor, events } (session pull)
-  const apiMatch = url.match(/^\/magician\/[^/]+\/v(\d+)\/(chat|event|events\.json)$/);
-  if (apiMatch) {
-    const version = parseInt(apiMatch[1], 10);
-    const kind = apiMatch[2];
-    if (kind === "events.json" && req.method === "GET") {
-      const { cursor, events } = eventsSince(parseInt(query.since, 10));
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ cursor, events }));
-      return;
-    }
-    if ((kind === "chat" || kind === "event") && req.method === "POST") {
-      let body = "";
-      req.on("data", c => { body += c; if (body.length > 64 * 1024) req.destroy(); });
-      req.on("end", () => {
-        let obj = {};
-        try { obj = JSON.parse(body || "{}"); } catch {}
-        const text = typeof obj.text === "string" ? obj.text.slice(0, 4000) : "";
-        const rec = kind === "chat"
-          ? appendEvent({ type: "chat", version, text })
-          : appendEvent({ ...obj, type: String(obj.type || "event"), version });
-        if (kind === "chat") broadcast({ type: "chat_ack", id: rec.id, ts: rec.ts }, version);
-        res.writeHead(202, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ ok: true, id: rec.id }));
-      });
-      return;
-    }
+  // /magician/<project>/<token>/latest/ → the newest screen set
+  const latest = url.match(/^\/magician\/[^/]+\/([0-9a-f]{32})\/latest\/?$/);
+  if (latest && latest[1] === TOKEN) {
+    res.writeHead(302, { Location: `${designBase(latestVersion())}/` }); res.end(); return;
   }
 
   const parsed = parsePath(url);
-  if (!parsed) { serve404(res, `Unknown path: ${url}`); return; }
-
+  if (!parsed) { serve404(res, "This address is not a screen of the running companion."); return; }
   const { version, file } = parsed;
+
+  // ── event hub ──
+  // POST .../v<n>/event  { type: decision|approve|feedback, gate, nonce, choice?, text? }
+  // POST .../v<n>/chat   { text }
+  // GET  .../v<n>/events.json?since=<cursor> → { cursor, events } (session pull)
+  if (file === "event" || file === "chat") {
+    if (req.method !== "POST") { res.writeHead(405, { Allow: "POST", "Content-Type": "application/json" }); res.end('{"error":"method not allowed"}'); return; }
+    receiveEvent(req, res, (body, r) => (file === "chat" ? storeChat(version, body, r) : storeGateEvent(version, body, r)));
+    return;
+  }
+  if (req.method !== "GET" && req.method !== "HEAD") { res.writeHead(405, { Allow: "GET", "Content-Type": "application/json" }); res.end('{"error":"method not allowed"}'); return; }
+  if (file === "events.json") {
+    const { cursor, events } = eventsSince(parseInt(query.since, 10));
+    sendJson(res, 200, { cursor, events });
+    return;
+  }
+
   const vDir = versionDir(version);
   fs.mkdirSync(vDir, { recursive: true });
 
   if (file) {
-    const filepath = path.join(vDir, file);
+    let name;
+    try { name = decodeURIComponent(file); } catch { serve404(res, "Screen not found."); return; }
+    const filepath = path.join(vDir, name);
     // A screen name is served only when it resolves inside this version's folder (no ../, no symlink out).
-    if (!fs.existsSync(filepath) || !insideDir(vDir, filepath)) { serve404(res, `Screen not found: ${file}`); return; }
-    serveScreen(res, filepath, version, port);
-  } else {
-    const filepath = newestFile(vDir);
-    if (!filepath) {
-      // Empty state: say what happens next. The page reloads itself when the first screen is written.
-      const waiting = framed(`
-          <h1>No screen yet</h1>
-          <p>Claude writes the first screen into this folder, and this page then reloads by itself. Keep the tab open.</p>`, `v${version}`);
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(injectHelper(waiting, version, port));
-      return;
-    }
-    serveScreen(res, filepath, version, port);
+    if (!fs.existsSync(filepath) || !insideDir(vDir, filepath) || !fs.statSync(filepath).isFile()) { serve404(res, `Screen not found: ${name}`); return; }
+    serveScreen(res, filepath, version);
+    return;
   }
+  if (!parsed.slash) { res.writeHead(302, { Location: `${designBase(version)}/` }); res.end(); return; }
+
+  // The page itself: the newest screen of this set, or the one ?screen= names, inside the frame.
+  let shown = null;
+  if (typeof query.screen === "string" && query.screen) {
+    const wanted = path.join(vDir, query.screen);
+    if (/^[A-Za-z0-9._-]+\.html?$/i.test(query.screen) && fs.existsSync(wanted) && insideDir(vDir, wanted)) shown = query.screen;
+  }
+  if (!shown) {
+    // Empty state: say what happens next. The page reloads itself when the first screen is written.
+    const newest = newestFile(vDir);
+    shown = newest ? path.basename(newest) : null;
+  }
+  serveChrome(req, res, version, shown);
 });
 
 // ─── WebSocket (design mode) ─────────────────────────────────────────────────
@@ -560,14 +780,15 @@ const server = http.createServer((req, res) => {
 server.on("upgrade", (req, socket) => {
   if (PLAN_MODE) { socket.destroy(); return; }
   const key = req.headers["sec-websocket-key"];
-  if (!key) { socket.destroy(); return; }
+  const wsPath = parsePath(String(req.url || "/").split("?")[0]);
+  // Only the page this server served may connect: own Host, own Origin, the token path.
+  if (!key || !wsPath || !ownHost(req) || req.headers.origin !== ownOrigin()) { socket.destroy(); return; }
   const accept = crypto.createHash("sha1").update(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest("base64");
   socket.write(
     "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
     `Sec-WebSocket-Accept: ${accept}\r\n\r\n`
   );
-  const parsed = parsePath(req.url || "/");
-  const version = parsed ? parsed.version : latestVersion();
+  const version = wsPath.version;
   wsClients.set(socket, { version });
 
   socket.on("data", buf => {
@@ -584,10 +805,19 @@ server.on("upgrade", (req, socket) => {
       if (masked && mask) for (let i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
       const msg = JSON.parse(payload.toString("utf8"));
       if (msg.type === "click" || msg.type === "select" || msg.type === "selection") {
-        appendEvent({ type: msg.type, version, choice: msg.choice, text: msg.text, target: msg.target });
+        // Stored fields are the documented ones only; every string is capped and cleaned.
+        const ev = { type: msg.type, version };
+        if (typeof msg.choice === "string") ev.choice = clean(msg.choice, 200, true);
+        if (typeof msg.text === "string") ev.text = clean(msg.text, 200, true);
+        const target = cleanTarget(msg.target);
+        if (target) ev.target = target;
+        appendEvent(ev);
       } else if (msg.type === "chat") {
-        const rec = appendEvent({ type: "chat", version, text: String(msg.text || "").slice(0, 4000) });
-        broadcast({ type: "chat_ack", id: rec.id, ts: rec.ts }, version);
+        const text = clean(msg.text, MAX_TEXT_CHARS, false);
+        if (text.trim()) {
+          const rec = appendEvent({ type: "chat", version, text });
+          broadcast({ type: "chat_ack", id: rec.id, ts: rec.ts }, version);
+        }
       }
     } catch {}
   });
@@ -620,6 +850,19 @@ function broadcast(msg, targetVersion) {
   }
 }
 
+// Tell the open pages when the gate changes: a new gate, a pause, an answer in the terminal.
+// The message carries no nonce; a page that needs one reloads and gets it with the document.
+let lastGateSig = null;
+function announceGate() {
+  if (PLAN_MODE) return;
+  const gate = gatePublic();
+  const sig = JSON.stringify(gate);
+  if (lastGateSig === null) { lastGateSig = sig; return; }
+  if (sig === lastGateSig) return;
+  lastGateSig = sig;
+  broadcast({ type: "gate", gate });
+}
+
 // ─── File watching ───────────────────────────────────────────────────────────
 
 if (PLAN_MODE) {
@@ -642,7 +885,7 @@ if (PLAN_MODE) {
       broadcast({ type: "reload", version }, version);
       // Nudge viewers stuck on an older version with a clickable upgrade banner.
       if (version === latest) {
-        const url = `http://localhost:${port}/magician/${PROJECT_NAME}/v${latest}/`;
+        const url = `${ownOrigin()}${designBase(latest)}/`;
         for (const [, meta] of wsClients) if (meta.version < latest) { broadcast({ type: "new_version", url, version: latest }); break; }
       }
     }, 100);
@@ -655,13 +898,21 @@ if (PLAN_MODE) {
     let lines = [];
     try { lines = fs.readFileSync(OUTBOX_FILE, "utf8").split("\n").filter(Boolean); } catch { return; }
     for (const l of lines.slice(outboxCursor)) {
-      try { const m = JSON.parse(l); broadcast({ type: m.type || "chat_reply", ...m }, m.version); } catch {}
+      try {
+        const m = JSON.parse(l);
+        const type = m.type === "toast" ? "toast" : "chat_reply";
+        broadcast({ type, text: clean(m.text, 4000, false), version: m.version }, Number.isInteger(m.version) ? m.version : undefined);
+      } catch {}
     }
     outboxCursor = lines.length;
   };
   try {
-    fs.watch(STATE_DIR, (event, filename) => { if (filename === "outbox.jsonl") { touch(); drainOutbox(); } });
+    fs.watch(STATE_DIR, (event, filename) => {
+      if (filename === "outbox.jsonl") { touch(); drainOutbox(); }
+      else if (filename === "gate.json" || String(filename || "").startsWith("resolved-")) { touch(); announceGate(); }
+    });
   } catch {}
+  setInterval(announceGate, 1000).unref();   // portable fallback for fs.watch
 }
 
 // ─── Start ───────────────────────────────────────────────────────────────────
@@ -685,9 +936,10 @@ function start(candidatePort) {
       console.error(`Magician plan companion: ${base}/`);
       return;
     }
-    const urlBase = `http://localhost:${port}/magician/${PROJECT_NAME}`;
+    const urlBase = `${ownOrigin()}/magician/${encodeURIComponent(PROJECT_NAME)}/${TOKEN}`;
+    announceGate();
     const info = {
-      port, project: PROJECT_NAME, url_base: urlBase, latest_url: `${urlBase}/v1/`,
+      pid: process.pid, port, token: TOKEN, project: PROJECT_NAME, url_base: urlBase, latest_url: `${urlBase}/v1/`,
       design_dir: DESIGN_DIR, screens_dir: SCREENS_DIR, state_dir: STATE_DIR,
       events_file: EVENTS_FILE, outbox_file: OUTBOX_FILE,
     };

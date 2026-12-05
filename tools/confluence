@@ -6,6 +6,10 @@ are resolved in the connection-config block below. Email set → Cloud (Basic); 
 Server/Data-Center (Bearer). Requests go through curl (system trust store); the auth header is
 passed on stdin, never in the process arguments, and redirects are not followed. `search`/`cql`
 take `--max N` (default 25) and `children` takes `--max N` (default 50).
+
+Cloud reads pages, child pages and comments through REST v2 (`<base>/api/v2/...`): Atlassian
+deprecated the v1 content endpoints that have a v2 equivalent. CQL search and `whoami` have no v2
+equivalent and stay on v1. Server/Data-Center uses `<base>/rest/api/...` for everything.
 """
 import os, sys, json, re, base64, subprocess, urllib.parse, time, hashlib, shutil, html
 
@@ -51,6 +55,9 @@ SETUP_HINT = ("run `/plugin configure magician` (skip if already done), fill in 
               "settings load at session start")
 BASE_URL_HINT = "the Confluence base URL (/plugin configure magician)"
 # ---- magician:connection-config end ----
+CLOUD = bool(EMAIL)
+V1, V2 = "rest/api", "api/v2"       # path roots under BASE; V2 exists on Cloud only
+PAGES_MAX = 50                      # hard stop for any cursor loop
 
 # Resilience knobs (env-overridable) — mirrors tools/jira: throttle-aware retries, brief
 # GET cache, bulk-loop pacing, connect-timeout.
@@ -98,7 +105,8 @@ def _auth():
 
 
 def _ckey(method, path):
-    return hashlib.sha1(f"{method} {BASE}/rest/api/{path}".encode()).hexdigest()[:20]
+    # `path` is relative to BASE and starts with its root (rest/api/... or api/v2/...).
+    return hashlib.sha1(f"{method} {BASE}/{path}".encode()).hexdigest()[:20]
 
 
 def _cache_get(method, path):
@@ -138,7 +146,8 @@ def _pace():
         pass
 
 
-def api(method, path, body=None, timeout=None):
+def api(method, path, body=None, timeout=None, root=V1, soft=False):
+    """One request to BASE/<root>/<path>. `soft` → None on an HTTP 4xx/5xx reply instead of exiting."""
     if not BASE or not TOKEN:
         if not CONFIG_LOADED:
             die(f"Confluence settings aren't loaded in this session: {SETUP_HINT}.")
@@ -148,11 +157,12 @@ def api(method, path, body=None, timeout=None):
         die(f"{BASE_URL_HINT} must start with https:// so the token isn't sent in clear text.")
     method = method.upper()
     timeout = timeout or TIMEOUT
+    rel = f"{root}/{path}"
     if method == "GET":
-        cached = _cache_get(method, path)
+        cached = _cache_get(method, rel)
         if cached is not None:
             return cached
-    else:
+    elif not soft:                  # the one soft non-GET call is a lookup; it changes nothing
         shutil.rmtree(CACHE_DIR, ignore_errors=True)
     # curl makes the request so the system trust store is used. The auth header goes on stdin
     # (-H @-) so it never shows in the process list. The reply is only parsed as JSON (a GET reply
@@ -163,7 +173,7 @@ def api(method, path, body=None, timeout=None):
     if body is not None:
         headers += "Content-Type: application/json\n"
         cmd += ["--data-binary", json.dumps(body)]
-    cmd += ["-w", "\n%{http_code}", f"{BASE}/rest/api/{path}"]
+    cmd += ["-w", "\n%{http_code}", f"{BASE}/{rel}"]
     attempt = 0
     while True:
         _pace()
@@ -190,10 +200,35 @@ def api(method, path, body=None, timeout=None):
         if 300 <= code < 400:
             die(f"HTTP {code} redirect on {method} {path} — redirects aren't followed; check {BASE_URL_HINT}.")
         if code >= 400:
+            if soft:
+                return None
             die(f"HTTP {code} on {method} {path} — {payload[:400]}")
         val = json.loads(payload) if payload.strip() else {}
-        _cache_put(method, path, val)
+        _cache_put(method, rel, val)
         return val
+
+
+def _cursor(d):
+    """The cursor for the next v2 page, read out of `_links.next`. Only the cursor value is used;
+    the URL in the reply is never requested as it stands."""
+    nxt = (d.get("_links") or {}).get("next")
+    if not isinstance(nxt, str):
+        return ""
+    return (urllib.parse.parse_qs(urllib.parse.urlsplit(nxt).query).get("cursor") or [""])[0]
+
+
+def _v2_list(path, limit=0):
+    """Every item of a v2 list (`path` already has a query), up to `limit` when it is > 0."""
+    got, cursor = [], ""
+    for _ in range(PAGES_MAX):
+        d = api("GET", path + ("&cursor=" + urllib.parse.quote(cursor, safe="") if cursor else ""), root=V2)
+        res = [x for x in (d.get("results") or []) if isinstance(x, dict)]
+        got.extend(res)
+        nxt = _cursor(d)
+        if not res or not nxt or nxt == cursor or (limit and len(got) >= limit):
+            break
+        cursor = nxt
+    return got[:limit] if limit else got
 
 
 def _weburl(d):
@@ -241,8 +276,20 @@ def c_whoami(a):
 def c_get(a):
     if not a:
         die("usage: confluence get <id> [body|storage]")
-    d = api("GET", f"content/{a[0]}?expand=space,version,body.storage")
-    print(f'{d.get("title")} | space: {(d.get("space") or {}).get("key")} | v{(d.get("version") or {}).get("number")}')
+    if CLOUD:
+        # v2 has one endpoint per content type: a page first, then a blog post with the same id.
+        q = f"{urllib.parse.quote(a[0], safe='')}?body-format=storage"
+        d = api("GET", f"pages/{q}", root=V2, soft=True) or api("GET", f"blogposts/{q}", root=V2, soft=True)
+        if d is None:
+            d = api("GET", f"pages/{q}", root=V2)          # exits with the page error
+        # v2 gives the space id; one more read turns it into the key the v1 reply carried.
+        sid = urllib.parse.quote(str(d.get("spaceId") or ""), safe="")
+        sp = api("GET", f"spaces/{sid}", root=V2, soft=True) if sid else None
+        space = (sp or {}).get("key") or d.get("spaceId")
+    else:
+        d = api("GET", f"content/{a[0]}?expand=space,version,body.storage")
+        space = (d.get("space") or {}).get("key")
+    print(f'{d.get("title")} | space: {space} | v{(d.get("version") or {}).get("number")}')
     print(f'  {_weburl(d)}')
     mode = a[1] if len(a) > 1 else ""
     if mode in ("body", "storage", "raw"):
@@ -269,9 +316,13 @@ def c_search(a):
 
 def c_raw(a):
     if len(a) < 2:
-        die("usage: confluence raw <METHOD> <path> [json-body]  (path is after rest/api/)")
+        die("usage: confluence raw <METHOD> <path> [json-body]  (path is after rest/api/; "
+            "on Cloud a path that starts with api/v2/ goes to REST v2)")
     body = json.loads(a[2]) if len(a) > 2 and a[2] else None
-    out = json.dumps(api(a[0].upper(), a[1], body), indent=2)
+    path, root = a[1].lstrip("/"), V1
+    if path.startswith(V2 + "/"):
+        path, root = path[len(V2) + 1:], V2
+    out = json.dumps(api(a[0].upper(), path, body, root=root), indent=2)
     # No silent truncation — a raw fetch returns the whole resource. Set CONFLUENCE_RAW_MAX=<N>
     # only to deliberately cap output; unset/0 means full output.
     cap = int(os.environ.get("CONFLUENCE_RAW_MAX", "0") or "0")
@@ -282,10 +333,41 @@ def c_children(a):
     a, limit = _take_max(a, os.environ.get("CONFLUENCE_MAX", "50"))
     if not a:
         die("usage: confluence children <id> [--max N]")
-    res = api("GET", f"content/{a[0]}/child/page?limit={limit}").get("results", [])
+    if CLOUD:
+        # /pages/{id}/children is deprecated in v2; direct-children also lists folders, whiteboards,
+        # databases and embeds, so keep the pages (what the v1 call returned).
+        res = [x for x in _v2_list(f"pages/{urllib.parse.quote(a[0], safe='')}/direct-children"
+                                   f"?limit={min(limit, 250)}")
+               if x.get("type", "page") == "page"][:limit]
+    else:
+        res = api("GET", f"content/{a[0]}/child/page?limit={limit}").get("results", [])
     print(f"children: {len(res)}")
     for x in res:
         print(f'  {x.get("id")}  {x.get("title","")}')
+
+
+def _comments_v2(page_id, cap):
+    # Cloud: footer and inline comments are separate v2 lists, and an author is an account id.
+    pid = urllib.parse.quote(page_id, safe="")
+    got = []
+    for kind in ("footer-comments", "inline-comments"):
+        got.extend(_v2_list(f"pages/{pid}/{kind}?body-format=storage&limit=100"))
+    got.sort(key=lambda x: str((x.get("version") or {}).get("createdAt") or ""))
+    ids = sorted({str((x.get("version") or {}).get("authorId") or "") for x in got} - {""})
+    names = {}
+    for i in range(0, len(ids), 100):
+        # A lookup, not a change; when it is refused the account id is printed instead of the name.
+        d = api("POST", "users-bulk", {"accountIds": ids[i:i + 100]}, root=V2, soft=True) or {}
+        for u in d.get("results") or []:
+            if isinstance(u, dict) and u.get("accountId"):
+                names[u["accountId"]] = u.get("displayName") or u.get("publicName") or u["accountId"]
+    print(f"comments: {len(got)}")
+    for x in got:
+        ver = x.get("version") or {}
+        who = names.get(ver.get("authorId"), ver.get("authorId") or "")
+        when = (ver.get("createdAt") or "")[:16].replace("T", " ")
+        print(f'\n[{when}] {who}:')
+        print(_text(((x.get("body") or {}).get("storage") or {}).get("value", ""), cap))
 
 
 def c_comments(a):
@@ -293,6 +375,8 @@ def c_comments(a):
     if not a:
         die("usage: confluence comments <id>")
     cap = int(os.environ.get("CONFLUENCE_BODY_MAX", "0") or "0")
+    if CLOUD:
+        return _comments_v2(a[0], cap)
     got, start, page_size = [], 0, 100
     while True:
         d = api("GET", f"content/{a[0]}/child/comment?expand=body.storage,version"
@@ -321,7 +405,7 @@ def main():
     if not av or av[0] in ("help", "-h", "--help"):
         print(__doc__)
         print("commands: whoami | get <id> [body|storage] | search <CQL> [--max N] | children <id> [--max N] | "
-              "comments <id> | raw <METHOD> <path> [json-body]", file=sys.stderr)
+              "comments <id> | raw <METHOD> <path> [json-body]  (Cloud v2: raw GET api/v2/pages/<id>)", file=sys.stderr)
         return
     fn = CMDS.get(av[0])
     if not fn:

@@ -1,0 +1,138 @@
+{
+  "must_requirement_uncovered": {
+    "exit": 2,
+    "expect": ["coverage: must requirement R2 is covered by no step"],
+    "patch": [{"path": ["steps", 1, "covers"], "set": ["R1"]}, {"path": ["steps", 2, "covers"], "set": ["R1", "R3.1"]}]
+  },
+  "change_step_covers_nothing": {
+    "exit": 2,
+    "expect": ["step T2: a change step must cover at least one requirement"],
+    "patch": [{"path": ["steps", 1, "covers"], "set": []}]
+  },
+  "change_step_without_covers_field": {
+    "exit": 2,
+    "expect": ["step T1: a change step must cover at least one requirement"],
+    "patch": [{"path": ["steps", 0, "covers"], "delete": true}]
+  },
+  "covers_unknown_id": {
+    "exit": 2,
+    "expect": ["step T1: covers R9, which is not a requirement or criterion id in the spec"],
+    "patch": [{"path": ["steps", 0, "covers"], "set": ["R1.1", "R9"]}]
+  },
+  "covers_unknown_criterion": {
+    "exit": 2,
+    "expect": ["step T1: covers R1.7, which is not a requirement or criterion id in the spec"],
+    "patch": [{"path": ["steps", 0, "covers"], "set": ["R1.7"]}]
+  },
+  "covers_removed_requirement": {
+    "exit": 2,
+    "expect": ["step T1: covers R4, which the spec marks as removed"],
+    "patch": [{"path": ["steps", 0, "covers"], "set": ["R1.1", "R4"]}]
+  },
+  "covers_not_an_id": {
+    "exit": 2,
+    "expect": ["step T1: covers must be a list of requirement ids"],
+    "patch": [{"path": ["steps", 0, "covers"], "set": ["first requirement"]}]
+  },
+  "spec_requirement_changed": {
+    "exit": 2,
+    "expect": ["spec: the spec's requirements changed since planning", "changed R2.1", "plan-render stamp"],
+    "spec": [["at most 1,000 rows", "at most 500 rows"]]
+  },
+  "spec_requirement_added_and_removed": {
+    "exit": 2,
+    "expect": ["spec: the spec's requirements changed since planning", "added R6", "removed R5.1"],
+    "spec": [["  - R5.1 THE SYSTEM SHALL accept a byte order mark option.", "- R6 (should) Tabs are accepted as a separator."]]
+  },
+  "spec_hash_without_line_digests": {
+    "exit": 2,
+    "expect": ["spec: the spec's requirements changed since planning", "ids unknown"],
+    "patch": [{"path": ["spec_lines"], "delete": true}],
+    "spec": [["at most 1,000 rows", "at most 500 rows"]]
+  },
+  "spec_sha256_malformed": {
+    "exit": 2,
+    "expect": ["spec_sha256: must be 64 lower-case hex characters"],
+    "patch": [{"path": ["spec_sha256"], "set": "abc123"}]
+  },
+  "spec_path_escapes_the_project": {
+    "exit": 2,
+    "expect": ["spec: path '../v2-spec.md' must be relative to the project root"],
+    "patch": [{"path": ["spec"], "set": "../v2-spec.md"}]
+  },
+  "must_requirement_deferred": {
+    "exit": 2,
+    "expect": ["deferred_requirements: R1 is a must requirement and cannot be deferred"],
+    "patch": [{"path": ["deferred_requirements"], "set": [{"id": "R1", "reason": "later"}, {"id": "R5", "reason": "later"}]}]
+  },
+  "deferred_requirement_unknown": {
+    "exit": 2,
+    "expect": ["deferred_requirements: R8 is not a requirement id in the spec"],
+    "patch": [{"path": ["deferred_requirements"], "set": [{"id": "R8", "reason": "later"}, {"id": "R5", "reason": "later"}]}]
+  },
+  "deferred_requirement_without_reason": {
+    "exit": 2,
+    "expect": ["deferred_requirements: must be a list of {id: \"R<n>\", reason: non-empty string}"],
+    "patch": [{"path": ["deferred_requirements"], "set": [{"id": "R5", "reason": " "}]}]
+  },
+  "spec_requirement_without_priority": {
+    "exit": 2,
+    "expect": ["spec: R3 has no (must) or (should) after its id"],
+    "patch": [{"path": ["spec_sha256"], "delete": true}, {"path": ["spec_lines"], "delete": true}],
+    "spec": [["- R3 (should) The stream", "- R3 The stream"]]
+  },
+  "spec_duplicate_id": {
+    "exit": 2,
+    "expect": ["spec: requirement id R2.1 appears more than once"],
+    "patch": [{"path": ["spec_sha256"], "delete": true}, {"path": ["spec_lines"], "delete": true}],
+    "spec": [["  - R3.1 WHEN a stream starts", "  - R2.1 WHEN a stream starts"]]
+  },
+  "spec_without_requirement_lines": {
+    "exit": 2,
+    "expect": ["spec: no requirement lines"],
+    "spec": [["## Requirements", "## What it does"]]
+  },
+  "should_requirement_uncovered_warns": {
+    "exit": 0,
+    "expect": ["warning: coverage: should requirement R5 is covered by no step"],
+    "patch": [{"path": ["deferred_requirements"], "delete": true}]
+  },
+  "must_covered_only_by_a_deferred_step_warns": {
+    "exit": 0,
+    "expect": ["warning: coverage: must requirement R2 is covered only by deferred steps (T2)"],
+    "patch": [{"path": ["steps", 1, "review", "status"], "set": "deferred"}, {"path": ["steps", 2, "covers"], "set": ["R1", "R3.1"]},
+              {"path": ["steps", 2, "depends_on"], "set": ["T1"]}]
+  },
+  "spec_file_missing_warns": {
+    "exit": 0,
+    "expect": ["warning: spec: 'v2-spec.md' was not found", "the spec hash were not checked"],
+    "spec_missing": true
+  },
+  "spec_sha256_absent_warns": {
+    "exit": 0,
+    "expect": ["warning: spec_sha256: absent"],
+    "patch": [{"path": ["spec_sha256"], "delete": true}, {"path": ["spec_lines"], "delete": true}]
+  },
+  "criterion_not_ears_warns": {
+    "exit": 0,
+    "expect": ["warning: spec: criterion R3.1 matches no EARS pattern"],
+    "patch": [{"path": ["spec_sha256"], "delete": true}, {"path": ["spec_lines"], "delete": true}],
+    "spec": [["  - R3.1 WHEN a stream starts THE SYSTEM SHALL write", "  - R3.1 The stream should write"]]
+  },
+  "must_without_criterion_warns": {
+    "exit": 0,
+    "expect": ["warning: spec: must requirement R2 has no acceptance criterion"],
+    "patch": [{"path": ["spec_sha256"], "delete": true}, {"path": ["spec_lines"], "delete": true}, {"path": ["steps", 2, "covers"], "set": ["R1", "R3.1"]}],
+    "spec": [["  - R2.1 WHILE a query is streaming THE SYSTEM SHALL hold at most 1,000 rows in memory.\n", ""]]
+  },
+  "status_edit_keeps_the_hash": {
+    "exit": 0,
+    "expect": [],
+    "spec": [["**Status:** approved", "**Status:** shipped"], ["## Assumptions\n- none", "## Assumptions\n- Rows are UTF-8: the table's collation says so."]]
+  },
+  "whitespace_and_list_marker_keep_the_hash": {
+    "exit": 0,
+    "expect": [],
+    "spec": [["- R2 (must) Memory does not grow", "*   R2   (must)  Memory does  not grow"], ["  - R2.1 WHILE", "\t- R2.1   WHILE"]]
+  }
+}

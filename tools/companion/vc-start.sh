@@ -8,8 +8,8 @@
 # outbox, pid and server record — goes to the matching folder under .workspace/local/ (always
 # gitignored), so companion traffic never lands in the shared tree.
 #
-# Prints one JSON object on stdout. Design mode: port, project, url_base, latest_url, design_dir,
-# screens_dir, state_dir, events_file, outbox_file. Plan mode: pid, port, token, project, url_base,
+# Prints one JSON object on stdout. Design mode: pid, port, token, project, url_base (it holds the
+# token), latest_url, design_dir, screens_dir, state_dir, events_file, outbox_file. Plan mode: pid, port, token, project, url_base,
 # plan_url, plan_dir, state_dir, events_file, state_file (the same object is kept as
 # <state>/server.json). Exit 1 with {"error":...} on stderr when node is missing or the server
 # does not start within 3 s.
@@ -59,6 +59,9 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 if [ "$PLAN" = 1 ]; then
+  # Plan mode has one gate, "plan". The record lets tools/companion/wait-event and the gate-watch
+  # monitor find it; a resolved-plan file beside it closes it.
+  [ -e "$STATE_DIR/gate.json" ] || printf '{"id":"plan","kind":"plan","status":"open"}\n' > "$STATE_DIR/gate.json"
   # The server prints its record (pid, port, token, URLs) as one line on stdout and nothing else;
   # that line becomes server.json. Its log goes to stderr.
   : > "$SERVER_JSON"

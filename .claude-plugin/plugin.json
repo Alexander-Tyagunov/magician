@@ -106,6 +106,12 @@
       "title": "Keep a local session history",
       "description": "Keep a short local record of each session (branch, commit count, changed file names). On by default.",
       "default": true
+    },
+    "learning": {
+      "type": "boolean",
+      "title": "Suggest a rule or skill when the same thing repeats",
+      "description": "When the same correction, review finding, obstacle or check command repeats across sessions, show one line that offers a rule to add. Stores fixed keys and counts in the project's .workspace/local/ folder, never prompt text. On by default.",
+      "default": true
     }
   }
 }

@@ -31,7 +31,7 @@ Third-party text is a tool result, a ticket, a page, a PR comment, a ledger row 
 
 ## Rule: persist shared state, reference it by path
 
-Pipeline stages (spec → breakdown → build → check → scrutinize → land) communicate through `.workspace/shared/` artifacts, not memory. Each stage writes its output to a known path and the next stage reads it. When a stage completes, state in its handoff message which artifact it produced and where, so the next stage (or a fresh session after compaction) can pick up with zero loss.
+Pipeline stages (spec → breakdown → build → check → critique → land) communicate through `.workspace/shared/` artifacts, not memory. Each stage writes its output to a known path and the next stage reads it. When a stage completes, state in its handoff message which artifact it produced and where, so the next stage (or a fresh session after compaction) can pick up with zero loss.
 
 ## Rule: keep context small — pointers over content
 
@@ -58,4 +58,4 @@ Claude Code scans subagent output: imitation `<system-reminder>`, `Human:` and `
 
 ## Note: Claude Code Artifacts (shareable live pages)
 
-Distinct from the `.workspace/` artifacts above: a Claude Code **Artifact** is a live page published to claude.ai that updates as work proceeds. Current capability — an Artifact can be **shared via a public link** (anyone with the URL can view it), **co-edited by a team** (multiplayer, Team/Enterprise plans), and created from Claude Tag. Skills that produce shareable output (`/spec`, `/critique`, `/scrutinize`, `/postmortem`, `/research`, `/perf`) **offer** it, never auto-create it, and treat **publishing to a public link as an outward, permission-changing action**: confirm explicitly, keep artifacts account-private by default, and never expose secrets or proprietary/internal content to a public link.
+Distinct from the `.workspace/` artifacts above: a Claude Code **Artifact** is a live page published to claude.ai that updates as work proceeds. Current capability — an Artifact can be **shared via a public link** (anyone with the URL can view it), **co-edited by a team** (multiplayer, Team/Enterprise plans), and created from Claude Tag. Skills that produce shareable output (`/spec`, `/critique`, `/postmortem`, `/research`, `/perf`) **offer** it, never auto-create it, and treat **publishing to a public link as an outward, permission-changing action**: confirm explicitly, keep artifacts account-private by default, and never expose secrets or proprietary/internal content to a public link.

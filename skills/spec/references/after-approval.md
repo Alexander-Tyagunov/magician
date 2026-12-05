@@ -6,6 +6,7 @@ Read this for step 6 of `/spec`. The approvals are done; nothing here asks the u
 
 The spec file was approved at the decision gate. Do not ask about it again.
 
+- Set the spec's `**Status:**` line to `approved`. A plan depends only on the requirement lines, so this edit leaves a plan valid.
 - When a mockup was approved, fill the spec's **Design Artifacts** section: the approved HTML and CSS pair in `<design-dir>/screens/v<n>/`, the architecture file when one exists, and the screenshot paths. The approved mockup is the implementation target. During the build, UI tasks read the approved HTML for layout, typography and components, and report any deviation in the spec's `**Deviations:**` line.
 - Grade the spec against the rubric once more and fix what the mockup step changed.
 - Stop the companion when it runs: `${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>`.

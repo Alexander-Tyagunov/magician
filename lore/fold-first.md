@@ -20,8 +20,8 @@ A change is small when it touches 3 files or fewer and 300 changed lines or fewe
 - A diff pasted in the conversation: count its `+++` file headers and its `+` and `-` lines.
 
 A small change runs inline:
-- **`/critique` and `/scrutinize`:** run each chosen lens in the main loop. Read `${CLAUDE_PLUGIN_ROOT}/agents/<lens>.md` as a checklist. Use its Review Checklist, its recall rule and its Output Format. Skip its spawn-only sections (Context you receive, Memory). Write down the findings of one lens before you start the next. Make no `Agent` call and no patch file.
-- **`/build` and `/weave`:** a plan or batch whose whole change is small runs task by task with `/tdd` in the main loop.
+- **`/critique`:** run each chosen lens in the main loop. Read `${CLAUDE_PLUGIN_ROOT}/agents/<lens>.md` as a checklist. Use its Review Checklist, its recall rule and its Output Format. Skip its spawn-only sections (Context you receive, Memory). Write down the findings of one lens before you start the next. Make no `Agent` call and no patch file.
+- **`/build`:** a plan or batch whose whole change is small runs task by task with `/tdd` in the main loop.
 
 A High-tier change dispatches its lenses fresh at any size ([`lore/review.md`](review.md)): the size rule does not apply to it.
 

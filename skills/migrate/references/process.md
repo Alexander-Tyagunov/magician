@@ -8,7 +8,7 @@ Contents: when to use · route · Phase A comprehend · Phase B contract · Phas
 
 Trigger phrases: "port / re-implement / recreate / clone / replicate this feature or flow into another app", "copy this feature from that URL or app into ours", "swap / replace / migrate the vendor / 3rd-party / provider behind this feature but keep the UX", "change how this feature talks to its vendor", "figure out how this feature works then rebuild it", "go to this page, walk the flow, and recommend improvements". Not for a feature that does not exist yet (`/spec`) or a plain bug (`/diagnose`).
 
-`/migrate` composes `/research`, `/spec`, `/breakdown`, `/jira`, `/weave`, `/perf`, `/check`, `/security-scan`, `/critique`, `/scrutinize`, `/land` and `kg`. It does not reinvent them.
+`/migrate` composes `/research`, `/spec`, `/breakdown`, `/jira`, `/build`, `/perf`, `/check`, `/security-scan`, `/critique`, `/land` and `kg`. It does not reinvent them.
 
 ## Route
 
@@ -56,9 +56,9 @@ No code until the user approves the parity contract. The gate, its options and w
 Read [`delivery.md`](delivery.md), then the mode delta ([`port-mode.md`](port-mode.md) or [`integrate-mode.md`](integrate-mode.md)). In short:
 
 1. **Design (when the UX changes).** `/spec` gets the dossier and contract PATHS. The contract is the approved spec, so `/spec` asks no design question again: it states the direction, builds one mockup and shows its mockup gate.
-2. **Plan.** `/breakdown` gets the dossier and parity-contract PATHS and returns a TDD task plan. Its plan approval is the only plan gate and carries the branch line. An approved plan is not approved again by `/weave` or `/build`.
+2. **Plan.** `/breakdown` gets the dossier and parity-contract PATHS and returns a TDD task plan. Its plan approval is the only plan gate and carries the branch line. An approved plan is not approved again by `/build`.
 3. **Tickets (on request).** `/jira` creates the epic and stories, linked to any existing epic. The batch is shown whole and confirmed once.
-4. **Build.** `/weave` as ONE native Workflow. When tickets exist, the **created stories become `args.units`** (id = ticket key, goal = story, acceptance = story AC, scope and impact from `kg`). This is what makes "epic → implement all of it" real. Otherwise the units come from the `/breakdown` plan.
+4. **Build.** `/build` as ONE native Workflow. When tickets exist, the **created stories become `args.units`** (id = ticket key, goal = story, acceptance = story AC, scope and impact from `kg`). This is what makes "epic → implement all of it" real. Otherwise the units come from the `/breakdown` plan.
    - The Workflow runs the standard guardrails **plus an evaluator-optimizer parity loop**. After each build, a fresh-model evaluator diffs the candidate against the **behavioral** golden (never the environmental one) and the perf and cost budgets. The loop repeats until it passes, bounded by a round cap and a budget floor.
    - An INTEGRATE cutover uses the strangler facade, a feature flag, a parallel run (return the old path, so the UX is unchanged) and a canary. Keep the old path.
 5. **Long unattended run (optional).** `/goal` takes the parity contract as the completion condition. `/loop [interval]` paces batch and CI polling. Print test, perf and parity **evidence to the transcript**, so the tool-less `/goal` evaluator can see it. `/loop` polls on an interval, so expect some latency between a result and the next tick.
@@ -73,13 +73,13 @@ Each gateway reuses an existing skill.
 
 | # | Gateway | Bar | Skill |
 |---|---|---|---|
-| G1 | **Parity** | characterization + contract + **behavioral** golden pass; parallel-run mismatch ≤ threshold (environmental diffs excluded) | `/check`, `/tdd`, the `/weave` parity loop |
+| G1 | **Parity** | characterization + contract + **behavioral** golden pass; parallel-run mismatch ≤ threshold (environmental diffs excluded) | `/check`, `/tdd`, the `/build` parity loop |
 | G2 | **Performance** | new path within budget (p95, payload, TTI); CI fails if exceeded | `/perf` (baseline-first) |
 | G3 | **Cost** | vendor per-call × projected volume delta computed, and approved with the contract; agent-run token cost noted | `/research` research + the contract |
 | G4 | **Security** | new creds/secrets, PII crossing the boundary, input validation at the seam; **no captured payload/secret leaked into research** | `/security-scan` |
-| G5 | **A11y + UX parity** | redesign: WCAG unchanged-or-better; vendor swap: UX provably identical | `/spec`, `/scrutinize` |
-| G6 | **Rollback / kill-switch** | feature flag + old path retained; documented revert; strangler facade not yet removed | `/weave` + `/land` |
-| G7 | **Sanity / full verify** | build green, full suite, multi-lens + adversarial review with `kg` blast-radius | `/check`, `/critique`, `/scrutinize` |
+| G5 | **A11y + UX parity** | redesign: WCAG unchanged-or-better; vendor swap: UX provably identical | `/spec`, `/critique` |
+| G6 | **Rollback / kill-switch** | feature flag + old path retained; documented revert; strangler facade not yet removed | `/build` + `/land` |
+| G7 | **Sanity / full verify** | build green, full suite, multi-lens + adversarial review with `kg` blast-radius | `/check`, `/critique --fix` |
 | G8 | **Toggle-debt hygiene** | a removal task filed for every release flag; no orphaned toggles | `/jira` |
 
 G1 + G7 are non-negotiable in every mode. G2–G5 gate change quality (skip only if provably N/A, and say so). G6/G8 gate operability for INTEGRATE cutovers.

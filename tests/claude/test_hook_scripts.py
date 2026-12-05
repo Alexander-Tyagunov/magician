@@ -1433,5 +1433,150 @@ class CloudSessionTests(_SandboxCase):
         self.assertNotIn("Cloud session", json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"])
 
 
+class LearningSignalHookTests(_SandboxCase):
+    """6.0 (amendment A9): the hooks write learning signals as fixed keys and counts only. A row is
+    {key, kind, session, day}; no hook stores prompt text, and the "learning" option turns each off."""
+
+    SIGNALS = (".workspace", "local", "memory", "signals.jsonl")
+    ROW_KEYS = {"key", "kind", "session", "day"}
+
+    def _rows(self, root: Path) -> list:
+        f = root.joinpath(*self.SIGNALS)
+        return [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+    # ---- Stop: one row per session ----
+    def test_stop_counts_a_session_once(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        for _ in range(3):
+            proc = self.sb.run("chronicle-stop.sh", {"session_id": "sess-1", "cwd": str(self.sb.work)})
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.sb.run("chronicle-stop.sh", {"session_id": "sess-2", "cwd": str(self.sb.work),
+                                          "last_assistant_message": "REPLY-MARKER"})
+        rows = self._rows(self.sb.work)
+        self.assertEqual([(r["key"], r["kind"], r["session"]) for r in rows],
+                         [("session", "session", "sess-1"), ("session", "session", "sess-2")])
+        for r in rows:
+            self.assertEqual(set(r), self.ROW_KEYS)
+            self.assertRegex(r["day"], r"^\d{4}-\d\d-\d\d$")
+        self.assertNotIn("REPLY-MARKER", _all_text(self.sb.work))
+
+    def test_stop_respects_each_switch_and_needs_a_workspace(self) -> None:
+        proc = self.sb.run("chronicle-stop.sh", {"session_id": "s", "cwd": str(self.sb.work)})
+        self.assertEqual(proc.returncode, 0)
+        self.assertFalse((self.sb.work / ".workspace").exists(), "the hook created .workspace")
+        (self.sb.work / ".workspace").mkdir()
+        for value in ("false", "0", "off"):
+            self.sb.run("chronicle-stop.sh", {"session_id": "s", "cwd": str(self.sb.work)},
+                        CLAUDE_PLUGIN_OPTION_LEARNING=value)
+        self.assertEqual(self._rows(self.sb.work), [], "learning off: no row")
+        self.assertTrue((self.sb.data / "chronicle").is_dir(), "session history is a separate switch")
+        before = _tree(self.sb.data)
+        self.sb.run("chronicle-stop.sh", {"session_id": "t", "cwd": str(self.sb.work)},
+                    CLAUDE_PLUGIN_OPTION_SESSION_HISTORY="false")
+        self.assertEqual(_tree(self.sb.data), before, "history off: the plugin data folder is untouched")
+        self.assertEqual([r["session"] for r in self._rows(self.sb.work)], ["t"], "and learning still counts")
+        self.sb.run("chronicle-stop.sh", {"session_id": "u", "cwd": str(self.sb.work)},
+                    CLAUDE_PLUGIN_OPTION_SESSION_HISTORY="false", CLAUDE_PLUGIN_OPTION_LEARNING="false")
+        self.assertEqual(len(self._rows(self.sb.work)), 1)
+
+    def test_stop_does_not_write_through_a_link(self) -> None:
+        (self.sb.work / ".workspace" / "local" / "memory").mkdir(parents=True)
+        target = self.sb.base / "elsewhere.jsonl"
+        target.write_text("", encoding="utf-8")
+        self.sb.work.joinpath(*self.SIGNALS).symlink_to(target)
+        self.sb.run("chronicle-stop.sh", {"session_id": "s", "cwd": str(self.sb.work)})
+        self.assertEqual(target.read_text(encoding="utf-8"), "")
+
+    # ---- SubagentStop: a hashed key, never the text ----
+    def _agent(self, text: str, sid: str = "s1", agent: str = "magician:reviewer", **env: str) -> None:
+        t = self.sb.base / "agent.jsonl"
+        t.write_text(json.dumps({"type": "assistant", "text": text}) + "\n", encoding="utf-8")
+        proc = self.sb.run("subagent-stop.sh", {"hook_event_name": "SubagentStop", "agent_type": agent,
+                                                "transcript_path": str(t), "session_id": sid,
+                                                "cwd": str(self.sb.work)}, **env)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+
+    def test_blocked_run_adds_a_key_that_holds_no_text(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        self._agent("STATUS: BLOCKED - Staging DB refused connection 3 on port 5432", "s1")
+        self._agent("STATUS: BLOCKED - staging db refused connection 17 on port 6543", "s2")   # same signature
+        self._agent("STATUS: DEGRADED: no network", "s2", agent="magician:sentinel")
+        self._agent("STATUS: DONE - all good", "s3")
+        rows = self._rows(self.sb.work)
+        self.assertEqual(len(rows), 3, "a clean run is no signal")
+        for r in rows:
+            self.assertEqual(set(r), self.ROW_KEYS)
+            self.assertEqual(r["kind"], "obstacle")
+            self.assertRegex(r["key"], r"^obstacle:magician:(reviewer|sentinel):(blocked|degraded):[0-9a-f]{8}$")
+        self.assertEqual(rows[0]["key"], rows[1]["key"], "digits and letter case do not change the signature")
+        self.assertNotEqual(rows[0]["key"], rows[2]["key"])
+        self.assertEqual([r["session"] for r in rows], ["s1", "s2", "s2"])
+        text = self.sb.work.joinpath(*self.SIGNALS).read_text(encoding="utf-8").lower()
+        for leaked in ("staging", "refused", "network", "5432"):
+            self.assertNotIn(leaked, text)
+        sig = re.sub(rb"[0-9]+", b"#", b"staging db refused connection 3 on port 5432")[:80]
+        want = hashlib.md5(b"magician:reviewer BLOCKED: " + sig).hexdigest()[:8]
+        self.assertTrue(rows[0]["key"].endswith(":" + want), "tools/ctx recomputes the same hash from obstacles.jsonl")
+
+    def test_subagent_signal_respects_the_switch_and_the_session_id(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        self._agent("STATUS: BLOCKED db down", "s1", CLAUDE_PLUGIN_OPTION_LEARNING="false")
+        self._agent("STATUS: BLOCKED db down", "../../x")
+        self._agent("STATUS: BLOCKED db down", "")
+        self.assertEqual(self._rows(self.sb.work), [])
+        log = (self.sb.work / ".workspace" / "local" / "obstacles.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(log.count("BLOCKED"), 3, "the obstacle log itself is unchanged by the switch")
+
+    # ---- UserPromptSubmit: a pointer, nothing stored ----
+    CORRECTION = "I told you twice already, write the failing test before the code THE-PROMPT-MARKER"
+
+    def _prompt(self, prompt: str, **env: str) -> str:
+        proc = self.sb.run("pattern-detect.sh", {"session_id": "p1", "hook_event_name": "UserPromptSubmit",
+                                                 "prompt": prompt, "cwd": str(self.sb.work)}, **env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        if not proc.stdout:
+            return ""
+        ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIsNone(IMPERATIVE.search(ctx), ctx)
+        return ctx
+
+    def test_correction_shaped_prompt_gets_one_pointer_and_stores_nothing(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        before = (self.sb.snapshot(), _tree(self.sb.work))
+        for prompt in (self.CORRECTION, "you keep adding comments to every function in this file",
+                       "as i said before, no new dependencies in this package please",
+                       "stop renaming my variables when you touch a file", "how many times do we have to go over this"):
+            with self.subTest(prompt=prompt[:30]):
+                ctx = self._prompt(prompt)
+                self.assertEqual(ctx.count("Magician:"), 1)
+                self.assertIn("ctx signal correction <slug>", ctx)
+                self.assertIn("it stores no prompt text", ctx)
+                self.assertLessEqual(len(ctx), 500)
+                self.assertNotIn("THE-PROMPT-MARKER", ctx)
+        self.assertEqual((self.sb.snapshot(), _tree(self.sb.work)), before, "the prompt hook wrote a file")
+        self.assertEqual(self._rows(self.sb.work), [], "only the model, through ctx, records a correction")
+
+    def test_correction_pointer_names_exactly_the_ctx_vocabulary(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        ctx = self._prompt(self.CORRECTION)
+        listed = set(re.search(r"one fixed word \(([^)]*)\)", ctx).group(1).split(", "))
+        out = subprocess.run([shutil.which("python3") or "python3", str(ROOT / "tools" / "ctx"), "signal", "--list"],
+                             capture_output=True, text=True, timeout=30, env={"PATH": _PATH, "HOME": str(self.sb.home)})
+        vocab = set(re.search(r"(?m)^correction: (.*)$", out.stdout).group(1).split(", "))
+        self.assertEqual(listed, vocab)
+
+    def test_no_pointer_without_a_workspace_with_learning_off_or_beside_a_skill_hint(self) -> None:
+        self.assertEqual(self._prompt(self.CORRECTION), "", "no .workspace folder: nothing to record into")
+        (self.sb.work / ".workspace").mkdir()
+        for value in ("false", "0", "off", "False"):
+            self.assertEqual(self._prompt(self.CORRECTION, CLAUDE_PLUGIN_OPTION_LEARNING=value), "")
+        ctx = self._prompt("i told you to review the changes in this pull request before we merge")
+        self.assertIn("magician:critique", ctx)
+        self.assertNotIn("ctx signal", ctx, "at most one hint per prompt")
+        for plain in ("please add a retry to the upload client and cover it with a test",
+                      "run the tests again and show me the output", "/tdd i told you to write the test first"):
+            self.assertNotIn("ctx signal", self._prompt(plain), plain)
+
+
 if __name__ == "__main__":
     unittest.main()

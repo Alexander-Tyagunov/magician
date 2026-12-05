@@ -597,16 +597,34 @@ class BrowserRuleTests(unittest.TestCase):
                     self.assertEqual(self.errors, [])
 
     def test_20_first_viewport_shows_the_step(self) -> None:
+        """At 1440x900 the first viewport holds the title, the review state, the step table from its
+        first row, and the start of the selected step's intent and files. 5.1 asked only for the intent;
+        6.0 made the table the default view, so the first row is required too."""
+        box = "(s => { const e = document.querySelector(s); if (!e || !e.getClientRects().length) return null; const r = e.getBoundingClientRect(); return [r.top, r.bottom, r.height]; })"
         page = self.open(self.plan_html)
-        self.assertLess(page.evaluate("document.querySelector('#detailbody h2 + p').getBoundingClientRect().top"), 900,
-                        "the context summary starts in the first viewport")
+        for sel in ("#title", "#planstatus", "#steptable thead", "#steprows tr", "#detailbody h2 + p"):
+            got = page.evaluate(f"{box}({sel!r})")
+            self.assertIsNotNone(got, f"{sel} is not rendered in the default view")
+            self.assertGreater(got[2], 0, sel)
+            self.assertLess(got[1], 900, f"{sel} ends below the first viewport")
+        self.assertLess(page.evaluate(f"{box}('#steprows tr')")[0], 300, "title, state and controls take under a third of the viewport")
+        self.assertIsNone(page.evaluate(f"{box}('#timeline')"), "the wave timeline belongs to Present mode")
+        self.assertIsNone(page.evaluate(f"{box}('#play')"), "so does the transport")
+        rows = page.evaluate("Array.from(document.querySelectorAll('#steprows tr')).map(r => r.getBoundingClientRect().bottom)")
+        self.assertEqual(len(rows), 7)
+        self.assertLess(max(rows), 900, "every row of the seven-step example is in the first viewport")
         page.keyboard.press("ArrowRight")
-        box = page.evaluate("(() => { const r = document.querySelector('#detailbody h2 + p').getBoundingClientRect(); return [r.top, r.height]; })()")
-        self.assertLess(box[0], 900, "the first step's intent starts in the first viewport at 1440x900")
-        self.assertGreater(box[1], 0)
-        self.assertLess(page.evaluate("document.querySelector('#timeline').getBoundingClientRect().bottom"), 300,
-                        "title, state, controls and waves take under a third of the viewport")
+        self.assertEqual(page.get_attribute("#steprows tr", "aria-selected"), "true", "the first step is the selected row")
+        intent = page.evaluate(f"{box}('#detailbody h2 + p')")
+        self.assertLess(intent[1], 900, "the first step's intent is in the first viewport at 1440x900")
+        self.assertGreater(intent[2], 0)
+        files = page.evaluate(f"{box}('#detailbody .kv')")
+        self.assertLess(files[0], 860, "the files list starts in the first viewport")
+        self.assertIn("Create", page.text_content("#detailbody .kv dt:nth-of-type(2)"))
+        approve = page.evaluate(f"{box}('#detailbody [data-act=\"approve\"]')")
+        self.assertLess(approve[1], 900, "the review buttons are in the first viewport")
         page.close()
+        self.assertEqual(self.errors, [])
 
     def test_no_horizontal_overflow_and_no_text_under_12px(self) -> None:
         for path in (self.plan_html, self.decision_html):
@@ -617,6 +635,13 @@ class BrowserRuleTests(unittest.TestCase):
                     page.close()
                     self.assertLessEqual(got["overflow"], 0, "the page scrolls sideways")
                     self.assertGreaterEqual(got["smallest"], 12)
+                    if path is self.plan_html:
+                        page = self.open(path, width, height)
+                        page.click("#present")
+                        got = page.evaluate(ACCENT_JS)
+                        page.close()
+                        self.assertLessEqual(got["overflow"], 0, "Present mode scrolls sideways")
+                        self.assertGreaterEqual(got["smallest"], 12)
 
     def test_dark_follows_the_system_and_data_theme_overrides_it(self) -> None:
         bg = "getComputedStyle(document.body).backgroundColor"

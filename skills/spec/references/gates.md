@@ -29,12 +29,12 @@ A dispatched run has no user. Return `NEEDS_CONTEXT: <the questions>` and stop.
 
 ## Decision gate
 
-One approval covers the approach, the architecture and the acceptance criteria. It is the spec approval.
+One approval covers the approach, the architecture, and the requirements with their acceptance criteria. It is the spec approval. The spec file is the PRD; its sections, ids and criterion patterns are in spec-format.md.
 
 **1. Write the spec file** at `.workspace/shared/specs/YYYY-MM-DD-<feature>.md`.
 
-- **M: the Design brief.** Goal; the approaches table; the recommended approach's architecture in a few lines and one sketch; acceptance criteria as checkable bullets; the Assumptions list. One screen of text.
-- **L: the Spec.** It opens with the same approaches table and architecture, then requirements, components, error handling, testing strategy and the Assumptions list.
+- **M: the Design brief.** Goal, problem and non-goals; the approaches table; the recommended approach's architecture in a few lines and one sketch; requirements `R1…` with EARS acceptance criteria; the Assumptions list; risks. At most 60 lines, one screen of text.
+- **L: the Spec.** It holds the same approaches table and architecture, with the problem, goals and non-goals, users and stories, requirements with criteria, components, error handling, testing strategy, rollout, the Assumptions list, risks and the success metric.
 - **Assumptions, both sizes.** Every product default you chose without asking is one line, with the fact it rests on. This list replaces the questions you did not ask, so leave nothing out of it.
 
 **2. Build the approaches table.** 2–3 approaches that differ in a real way. Criteria in rows, approaches in columns, the recommended approach in the first column. Above the table, one sentence: which one you recommend and why. Use numbers with units for effort and size ("about 2 days", "4 files").
@@ -64,6 +64,8 @@ End the turn at the call. On the next turn, read the answer. On the companion, a
 - **The recommended approach, or a free-form "yes":** approved. Go on.
 - **Another approach:** redraw the sketch for it, rewrite the affected sections of the spec file, show it and ask again with that approach first. Write a revision as `approaches-v2.html`. Never overwrite a screen.
 - **Free text:** it is a change request, also when it overturns an assumption. Apply it, show the result, ask again.
+
+After the approval, requirement ids do not move. A later change to a requirement line reopens this gate for the changed ids only: show the old and the new line, and ask once. It is the same approval of a changed object, not a new gate.
 
 Do not ask about the spec again after this approval, here or in `/deliver`.
 

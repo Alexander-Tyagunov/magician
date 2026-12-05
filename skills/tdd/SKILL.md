@@ -76,4 +76,4 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 - Freeform: "TDD complete: <n> behaviors, <n> tests green." Standalone, run the full suite once after the last behavior and add its result.
 - Task mode: "Task N complete (<commit>). <done> of <total> tasks done."
 
-The signal is the task state. Under a parent skill (`/build`, `/deliver`, `/scrutinize`) the parent picks the next task or step. Print no next command.
+The signal is the task state. Under a parent skill (`/build`, `/deliver`, `/critique`) the parent picks the next task or step. Print no next command.

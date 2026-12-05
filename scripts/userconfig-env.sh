@@ -13,6 +13,8 @@
 #     dir: the folder is mode 0700 and each file 0600, readable by this user only. The helpers
 #     read the file themselves. The token is plain text in that file. When an option is empty,
 #     or holds a control character, its file is emptied, so a removed token does not linger.
+#   * When the "learning" option is false it adds MAGICIAN_LEARNING=off, so the ctx command writes
+#     no signal and proposes nothing in this session.
 #   * It never prints a value: stdout stays empty; stderr names a skipped option, never its value.
 #   * Values are single-quoted with embedded ' written as '\'' so the file never expands anything.
 #   * It only appends and never rewrites (SessionStart hooks run in parallel), and it skips lines
@@ -109,6 +111,9 @@ magician_bridge_userconfig() (
   emit_quoted CLAUDE_PLUGIN_OPTION_CONFLUENCE_EMAIL "${CLAUDE_PLUGIN_OPTION_CONFLUENCE_EMAIL:-}" "$again"
   keep_token CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN "${CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN:-}" confluence.token
   emit_quoted MAGICIAN_DATA "${CLAUDE_PLUGIN_DATA:-}" "the CLIs fall back to their default data dir"
+  case "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" in
+    false|False|FALSE|0|no|off) emit "export MAGICIAN_LEARNING=off" ;;
+  esac
   emit "export MAGICIAN_USERCONFIG_BRIDGE=1"
   exit 0
 )

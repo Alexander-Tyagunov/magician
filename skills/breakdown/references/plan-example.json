@@ -1,10 +1,12 @@
 {
-  "schema": "magician.plan/1",
+  "schema": "magician.plan/2",
   "feature": "csv-export",
   "title": "CSV export on the reports page",
   "version": 1,
   "status": "in_review",
   "spec": ".workspace/shared/specs/2026-11-01-csv-export.md",
+  "spec_sha256": "a378556fe7cc030ceb8b27cffc8eefb58786dee4ed9cf9e231f763edfbffc04e",
+  "spec_lines": {"R1": "424e9945d68a", "R1.1": "0e484c41b06e", "R1.2": "f8a5fbfc3a21", "R1.3": "e3b727407a13", "R2": "c69f3682b82c", "R2.1": "b231bae7fab7", "R3": "025a2845c837", "R3.1": "8ddfeb4ce3ea"},
   "research": [".workspace/shared/research/2026-10-30-csv-streaming.md"],
   "constraints": [
     "Node 20+",
@@ -50,6 +52,7 @@
       "intent": "A pure function that turns one report row into one RFC 4180 CSV line: quotes fields containing commas, quotes or newlines, doubles inner quotes, and renders null as an empty field. Everything downstream streams through it, so it is proven first and alone.",
       "parallel": true,
       "depends_on": [],
+      "covers": ["R1.2"],
       "files": {
         "create": ["src/reports/csv/format.ts"],
         "modify": [],
@@ -79,6 +82,7 @@
       "intent": "Add a query that yields report rows for a filter in pages of at most 1,000, ordered by id, so the exporter can stream without loading the whole result. Reuses the existing filter-to-SQL builder.",
       "parallel": true,
       "depends_on": [],
+      "covers": ["R2.1"],
       "files": {
         "create": [],
         "modify": ["src/reports/query.ts"],
@@ -109,6 +113,7 @@
       "intent": "Compose the formatter and the paged query into a readable stream: header line first, then one formatted line per row, page by page. Memory stays bounded by one page, which is the constraint the spec sets.",
       "parallel": false,
       "depends_on": ["T1", "T2"],
+      "covers": ["R1.1", "R2.1"],
       "files": {
         "create": ["src/reports/csv/stream.ts"],
         "modify": [],
@@ -144,6 +149,7 @@
       "intent": "Add an Export CSV button to the reports page toolbar, disabled while the table is empty, that opens the export URL for the current filter in a new tab. The URL builder is tested; the endpoint arrives in T5.",
       "parallel": true,
       "depends_on": [],
+      "covers": ["R3.1"],
       "files": {
         "create": ["src/app/reports/ExportButton.tsx"],
         "modify": ["src/app/reports/Toolbar.tsx"],
@@ -173,6 +179,7 @@
       "intent": "A route that validates the filter query, sets text/csv and a Content-Disposition attachment header, and pipes the CSV stream to the response. Reuses the existing filter parser and auth guard of the Reports API.",
       "parallel": false,
       "depends_on": ["T3"],
+      "covers": ["R1.1", "R1.3"],
       "files": {
         "create": ["src/app/api/reports/export/route.ts"],
         "modify": [],
@@ -202,6 +209,7 @@
       "intent": "Render ExportButton in the reports toolbar with the live filter and row count, so the download reflects what the user sees. Integration step: it touches the page and depends on both the button and the endpoint.",
       "parallel": false,
       "depends_on": ["T4", "T5"],
+      "covers": ["R3"],
       "files": {
         "create": [],
         "modify": ["src/app/reports/page.tsx"],
@@ -231,6 +239,7 @@
       "intent": "Run the whole suite, the type-check, lint and the build, and prove the memory constraint end to end with a 50,000-row export under the test harness's heap limit.",
       "parallel": false,
       "depends_on": ["T5", "T6"],
+      "covers": ["R1", "R2.1"],
       "files": {
         "create": ["tests/reports/csv/export.memory.test.ts"],
         "modify": [],

@@ -295,8 +295,9 @@ class FlowStandardTests(unittest.TestCase):
     change touched. lore/gates.md and lore/questions.md are the rules; tests/claude/test_questions.py
     lints the questions themselves."""
 
-    def test_all_twenty_five_skills_are_checked(self) -> None:
-        self.assertEqual(len(skill_files()), 25, "update this count with the skill list")
+    def test_all_twenty_three_skills_are_checked(self) -> None:
+        # 25 until 6.0 merged scrutinize into critique and weave into build.
+        self.assertEqual(len(skill_files()), 23, "update this count with the skill list")
 
     def test_every_skill_has_one_autonomy_paragraph_in_the_short_form(self) -> None:
         """F22, rule 18: `Gates: <list>. Everything else runs without asking.` in 40 words or fewer.

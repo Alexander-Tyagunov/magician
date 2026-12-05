@@ -1,4 +1,4 @@
-Review dialect: the shared rules for `/critique`, `/scrutinize` and every lens agent. It follows the pipeline Anthropic describes for Claude Code's own review. `REVIEW.md` overrides the defaults here: the root file on the default branch, plus one in any folder above a changed file. `/setup` scaffolds it from `skills/critique/references/review-md-template.md`.
+Review dialect: the shared rules for `/critique` and every lens agent. It follows the pipeline Anthropic describes for Claude Code's own review. `REVIEW.md` overrides the defaults here: the root file on the default branch, plus one in any folder above a changed file. `/setup` scaffolds it from `skills/critique/references/review-md-template.md`.
 
 Findings:
 - A finding is a bug or a violation of a rule in `CLAUDE.md` or `REVIEW.md`. Cleanup (reuse, simplification, efficiency) is not a finding; it is `/simplify` territory. Count the candidates in one closing line.

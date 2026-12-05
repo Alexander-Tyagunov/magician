@@ -9,7 +9,7 @@ Prerequisite: Phase B is approved (SKILL.md HARD-GATE 3). All writes are gated (
 object is approved twice: the contract is the design approval, `/breakdown` holds the one plan
 approval, `/land` holds the one outward approval.
 
-Contents: C1 design · C2 plan · C3 tickets · C4 build via /weave and the parity loop · C5 long unattended runs.
+Contents: C1 design · C2 plan · C3 tickets · C4 build as one Workflow and the parity loop · C5 long unattended runs.
 
 ---
 
@@ -25,7 +25,7 @@ UX — there is nothing to redesign, and G5 will require the UX to stay identica
 
 Invoke **`/breakdown`** with the **dossier + parity-contract paths** as the spec/requirements input.
 It produces a TDD task plan (PARALLEL/SEQUENTIAL map) in `.workspace/shared/plans/`. Its plan approval
-is the only plan gate and carries the branch line; `/weave` starts an approved plan without a second go. This
+is the only plan gate and carries the branch line; `/build` starts an approved plan without a second go. This
 decomposition is what seeds C3's stories and C4's units — it is **not** discarded when tickets are
 created; the plan tasks *become* the tickets. (For a small PORT with no tickets, the plan
 plan is consumed directly as the units in C4.)
@@ -37,30 +37,30 @@ implement all of it"), invoke **`/jira`**: an **epic** + **stories**, each story
 existing epic the user names). `/jira` owns its write gate (the batch is shown whole and confirmed
 once) and its own opt-out. Create tickets only when the request asks for them.
 
-## C4 — Build via /weave  (the engine + the parity loop)
+## C4 — Build as one Workflow  (the engine + the parity loop)
 
-Invoke **`/weave`** to build the change as ONE native `Workflow` — it already carries the guardrails
+Invoke **`/build`** to build the change as ONE native `Workflow` — it already carries the guardrails
 (TDD per unit, `kg` grounding, check, multi-lens review + adversarial verify, write gates, no
 context loss) and a terminating evaluator-optimizer remediate loop. `/migrate` adds two things:
 
 **1. Tickets → units (makes "epic → implement all of it" real).** When C3 created stories, populate
-`args.units` **from those stories** — `/weave` already pulls ticket detail via `magician:jira`:
+`args.units` **from those stories** — `/build` already pulls ticket detail via `magician:jira`:
 
 ```
 unit.id = ticket key · unit.goal = the story · unit.accept = the story's AC
 ```
 
-Pass only the seam `/weave` can't derive from a ticket; **don't pre-compute `kg` scope/blast here** —
-`/weave`'s Phase 0 already grounds every unit with `kg query`/`kg blast` for its files + blast radius,
+Pass only the seam `/build` can't derive from a ticket; **don't pre-compute `kg` scope/blast here** —
+`/build`'s Phase 0 already grounds every unit with `kg query`/`kg blast` for its files + blast radius,
 so leave that to it (one place owning the kg contract). When there are no tickets, units come from the
 `/breakdown` plan instead.
 
-**2. The parity loop (evaluator-optimizer).** In addition to `/weave`'s review/remediate loop, the
+**2. The parity loop (evaluator-optimizer).** In addition to `/build`'s review/remediate loop, the
 build must satisfy the parity contract. Have the optimizer build, then a **fresh-model evaluator**
 diff the candidate against the **behavioral** golden (`<f>-golden/behavioral/` — **never**
 environmental) plus the perf/cost budgets, and loop until it passes — bounded by a round cap +
-`budget.remaining()` floor so it always terminates. Concretely, extend the weave template
-([../../weave/references/template.md](../../weave/references/template.md)) with a parity stage per unit:
+`budget.remaining()` floor so it always terminates. Concretely, extend the Workflow template
+([../../build/references/template.md](../../build/references/template.md)) with a parity stage per unit:
 
 - optimizer: implement/adjust the unit (TDD, one commit).
 - evaluator (fresh agent, `schema`): given the behavioral golden fixtures + the budgets, return
@@ -70,7 +70,7 @@ environmental) plus the perf/cost budgets, and loop until it passes — bounded 
   units (don't let an unfixed unit vanish into a false "clean").
 
 Runnable shape — **inline the concrete golden path + budgets you already hold from Phase B**; do NOT
-make the weave worker re-open the parity file (that would be lower-level rework, HARD-GATE 1):
+make the build worker re-open the parity file (that would be lower-level rework, HARD-GATE 1):
 
 ```javascript
 const PARITY = { type:'object', additionalProperties:false, properties:{

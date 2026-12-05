@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""magician run-state — the record of one delivery run, so a stage change needs no question and a
+resume needs no memory (lore/progression.md).
+
+  run-state start --request "<text>" --size XS|S|M|L --stages "spec,breakdown,build,check,land" [--id <id>]
+  run-state stage <name> [--result "<text>"] [--artifact <kind>=<path>]...
+        with --result: <name> is finished; the next stage becomes current; prints the status line
+        `Stage n/N <name>: <result> → <next>` (print it to the user as it is)
+        without:       <name> becomes the current stage; prints nothing
+  run-state gate <name> --object "<what was approved>" [--choice <c>] [--source page|chat]
+  run-state done [--result "<text>"]
+  run-state show [--json | --line]
+        the resume summary, 12 lines at most; --line prints one line, or nothing when no run is open
+
+The file is .workspace/local/run.json under the working folder (MAGICIAN_RUN_STATE or --file names
+another). Writes are atomic (temp file, then rename). Python standard library only. Text given on
+the command line is stored as data: control characters removed, length capped, never run.
+Exit codes: 0 ok, 1 no run or a refused change, 2 usage.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import re
+import secrets
+import sys
+import tempfile
+
+SIZES = ("XS", "S", "M", "L")
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+STRIP = re.compile("[\u0000-\u001f\u007f-\u009f­؜᠎​-‏ -‮⁠-⁩﻿]")
+MAX_STAGES = 12
+MAX_GATES = 12
+MAX_ARTIFACTS = 12
+STALE_HOURS = 72
+
+
+def clean(text: str, cap: int) -> str:
+    return " ".join(STRIP.sub(" ", str(text)).split())[:cap]
+
+
+def now() -> str:
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def state_path(args) -> str:
+    return args.file or os.environ.get("MAGICIAN_RUN_STATE") or os.path.join(".workspace", "local", "run.json")
+
+
+def load(path: str):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("stages"), list) or not data["stages"]:
+        return None
+    return data
+
+
+def save(path: str, data: dict) -> None:
+    data["updated"] = now()
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".run.", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def die(msg: str, code: int = 1) -> None:
+    sys.stderr.write(f"run-state: {msg}\n")
+    sys.exit(code)
+
+
+def need(path: str) -> dict:
+    data = load(path)
+    if data is None:
+        die(f"no run in {path}; start one with `run-state start`")
+    return data
+
+
+def position(data: dict):
+    """(n, N, name) of the current stage; n is N + 1 and the name "done" when the run is finished."""
+    names = [s["name"] for s in data["stages"]]
+    cur = data.get("stage")
+    if data.get("status") == "done" or cur not in names:
+        return len(names) + 1, len(names), "done"
+    return names.index(cur) + 1, len(names), cur
+
+
+def cmd_start(args) -> None:
+    path = state_path(args)
+    names = [n.strip() for n in args.stages.split(",") if n.strip()]
+    if not names or len(names) > MAX_STAGES:
+        die(f"--stages needs 1 to {MAX_STAGES} names", 2)
+    if len(set(names)) != len(names):
+        die("--stages has a name twice", 2)
+    for n in names:
+        if not NAME.match(n):
+            die(f"stage name {n!r}: lower-case letters, digits and hyphens, at most 32", 2)
+    old = load(path)
+    if old is not None and old.get("status") != "done" and not args.force:
+        n, total, name = position(old)
+        die(f"a run is open ({old.get('run_id')}, stage {n}/{total} {name}); finish it with `run-state done` "
+            f"or replace it with --force")
+    run_id = args.id or "r-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M") + "-" + secrets.token_hex(2)
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", run_id):
+        die("--id: letters, digits, . _ - only", 2)
+    data = {
+        "run_id": run_id,
+        "request": clean(args.request, 200),
+        "size": args.size,
+        "status": "running",
+        "stage": names[0],
+        "stages": [{"name": n, "status": "running" if i == 0 else "pending", "result": None} for i, n in enumerate(names)],
+        "gates": [],
+        "artifacts": {},
+        "last_status": None,
+        "started": now(),
+    }
+    save(path, data)
+    print(f"run {run_id} started: {args.size}, {len(names)} stages, at {names[0]}")
+
+
+def add_artifacts(data: dict, items) -> None:
+    for item in items or []:
+        if "=" not in item:
+            die(f"--artifact {item!r}: write <kind>=<path>", 2)
+        kind, value = item.split("=", 1)
+        kind = clean(kind, 32)
+        if not re.match(r"^[a-z][a-z0-9-]*$", kind):
+            die(f"--artifact kind {kind!r}: lower-case letters, digits and hyphens", 2)
+        data.setdefault("artifacts", {})[kind] = clean(value, 300)
+    while len(data.get("artifacts", {})) > MAX_ARTIFACTS:
+        data["artifacts"].pop(next(iter(data["artifacts"])))
+
+
+def cmd_stage(args) -> None:
+    path = state_path(args)
+    data = need(path)
+    names = [s["name"] for s in data["stages"]]
+    if args.name not in names:
+        die(f"{args.name!r} is not a stage of this run ({', '.join(names)})")
+    i = names.index(args.name)
+    add_artifacts(data, args.artifact)
+    if args.result is None:
+        for s in data["stages"]:
+            if s["status"] == "running":
+                s["status"] = "pending" if s["result"] is None else "done"
+        data["stages"][i]["status"] = "running"
+        data["stage"] = args.name
+        data["status"] = "running"
+        save(path, data)
+        return
+    result = clean(args.result, 160)
+    if not result:
+        die("--result is empty", 2)
+    data["stages"][i].update(status="done", result=result, finished=now())
+    nxt = names[i + 1] if i + 1 < len(names) else "done"
+    if nxt == "done":
+        data["status"] = "done"
+        data["stage"] = None
+    else:
+        data["stages"][i + 1]["status"] = "running"
+        data["stage"] = nxt
+        data["status"] = "running"
+    line = f"Stage {i + 1}/{len(names)} {args.name}: {result} → {nxt}"
+    data["last_status"] = line
+    save(path, data)
+    print(line)
+
+
+def cmd_gate(args) -> None:
+    path = state_path(args)
+    data = need(path)
+    name = clean(args.name, 40)
+    if not name:
+        die("gate name is empty", 2)
+    if any(g.get("name") == name for g in data.get("gates", [])):
+        die(f"gate {name!r} is already recorded as passed: one approval per object (lore/gates.md)")
+    data.setdefault("gates", []).append({
+        "name": name, "object": clean(args.object, 160), "choice": clean(args.choice or "approve", 80),
+        "source": args.source, "stage": data.get("stage"), "time": now(),
+    })
+    data["gates"] = data["gates"][-MAX_GATES:]
+    save(path, data)
+    print(f"gate {name} passed ({args.source}): {clean(args.object, 160)}")
+
+
+def cmd_done(args) -> None:
+    path = state_path(args)
+    data = need(path)
+    for s in data["stages"]:
+        if s["status"] == "running":
+            s["status"] = "done"
+            s.setdefault("finished", now())
+    data["status"] = "done"
+    data["stage"] = None
+    if args.result:
+        data["last_status"] = clean(args.result, 200)
+    save(path, data)
+    print(f"run {data.get('run_id')} done")
+
+
+def one_line(data: dict) -> str:
+    n, total, name = position(data)
+    return (f"Magician run {data.get('run_id')} is open: stage {n}/{total} {name}, size {data.get('size')}, "
+            f"request \"{clean(data.get('request', ''), 80)}\". `run-state show` prints where it stands.")
+
+
+def is_stale(data: dict) -> bool:
+    try:
+        t = datetime.datetime.strptime(str(data.get("updated")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+    except ValueError:
+        return True
+    return (datetime.datetime.now(datetime.timezone.utc) - t).total_seconds() > STALE_HOURS * 3600
+
+
+def cmd_show(args) -> None:
+    path = state_path(args)
+    data = load(path)
+    if args.line:
+        # For hooks: silent unless a run is open and was touched in the last 72 hours.
+        if data is not None and data.get("status") != "done" and not is_stale(data):
+            print(one_line(data))
+        return
+    if data is None:
+        die(f"no run in {path}")
+    if args.json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    n, total, name = position(data)
+    done = [s["name"] for s in data["stages"] if s["status"] == "done"]
+    left = [s["name"] for s in data["stages"] if s["status"] != "done" and s["name"] != name]
+    lines = [f"Run {data.get('run_id')} ({data.get('size')}): {clean(data.get('request', ''), 120)}"]
+    if name == "done":
+        lines.append(f"Finished: all {total} stages are done")
+    else:
+        lines.append(f"Current: stage {n}/{total} {name}")
+    lines.append("Done: " + (", ".join(done) if done else "none"))
+    if left:
+        lines.append("Left: " + ", ".join(left))
+    gates = data.get("gates") or []
+    if gates:
+        lines.append("Gates passed: " + "; ".join(
+            f"{g.get('name')} ({g.get('object')}; {g.get('source')}, {str(g.get('time', ''))[11:16]} UTC)" for g in gates[-4:]))
+    else:
+        lines.append("Gates passed: none")
+    arts = list((data.get("artifacts") or {}).items())
+    for kind, value in arts[-3:]:
+        lines.append(f"Artifact {kind}: {value}")
+    if len(arts) > 3:
+        lines.append(f"Artifacts not shown: {len(arts) - 3} (see --json)")
+    if data.get("last_status"):
+        lines.append("Last: " + str(data["last_status"]))
+    if name != "done":
+        lines.append(f"Next: continue {name} in this turn. A passed gate is not asked again.")
+    lines.append(f"Updated: {data.get('updated')}")
+    print("\n".join(lines[:12]))
+
+
+def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--file", help="state file (default .workspace/local/run.json)")
+    ap = argparse.ArgumentParser(prog="run-state", description="Record and read the state of one delivery run.")
+    sub = ap.add_subparsers(dest="cmd")
+    p = sub.add_parser("start", parents=[common])
+    p.add_argument("--request", required=True)
+    p.add_argument("--size", required=True, choices=SIZES)
+    p.add_argument("--stages", required=True)
+    p.add_argument("--id")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(fn=cmd_start)
+    p = sub.add_parser("stage", parents=[common])
+    p.add_argument("name")
+    p.add_argument("--result")
+    p.add_argument("--artifact", action="append")
+    p.set_defaults(fn=cmd_stage)
+    p = sub.add_parser("gate", parents=[common])
+    p.add_argument("name")
+    p.add_argument("--object", required=True)
+    p.add_argument("--choice")
+    p.add_argument("--source", choices=("page", "chat"), default="chat")
+    p.set_defaults(fn=cmd_gate)
+    p = sub.add_parser("done", parents=[common])
+    p.add_argument("--result")
+    p.set_defaults(fn=cmd_done)
+    p = sub.add_parser("show", parents=[common])
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--line", action="store_true")
+    p.set_defaults(fn=cmd_show)
+    args = ap.parse_args()
+    if not args.cmd:
+        ap.print_usage(sys.stderr)
+        sys.exit(2)
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

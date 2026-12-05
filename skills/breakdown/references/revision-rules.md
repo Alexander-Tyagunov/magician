@@ -51,8 +51,16 @@ reply — "this changes N steps (T7, T9, T10, T12) — request a re-plan from th
 `revising`. The reviewer decides whether to re-plan; you never rewrite half a plan behind one
 button.
 
-Never change in a step revision: `schema`, `feature`, `spec`, `constraints`, the wave order of
-untouched steps, `review.status` of untouched steps, `history[]` of untouched steps.
+Never change in a step revision: `schema`, `feature`, `spec`, `spec_sha256`, `spec_lines`,
+`constraints`, the wave order of untouched steps, `review.status` of untouched steps, `history[]` of untouched steps.
+
+**A request that changes a requirement is not a plan revision.** The requirement text lives in the
+spec, and the plan holds a hash of it (`spec_sha256`). When a request adds, removes or rewrites what
+must be true ("also export Excel", "drop the row limit"), leave the plan and the spec untouched and
+reply with a `plan.error`-style message: "this changes requirement R2 — the spec approval reopens
+for it". The spec skill's decision gate handles the changed ids; then re-plan the steps that cover
+them and run `plan-render stamp <plan-dir>/plan.json`. Never run `stamp` to silence a hash
+mismatch: it records that the user approved the changed requirements.
 
 ## What a revision does, in order
 
@@ -60,7 +68,9 @@ untouched steps, `review.status` of untouched steps, `history[]` of untouched st
 2. Re-read the spec section the step cites and the current step object. Do not re-read the whole
    spec or re-plan.
 3. Rewrite the step: `intent`, `files`, `red`, `green`, `verify`, `risk`, `effort`, `touches`,
-   `diff_sketch` as the request needs. Keep `id`, `wave`, `kind`. Apply the same right-sizing and
+   `covers`, `diff_sketch` as the request needs. Keep `id`, `wave`, `kind`. `covers` changes only
+   when the step's work changes: every `must` requirement stays covered by some step, or the render
+   in step 5 refuses the plan. Apply the same right-sizing and
    parallelism rules as a fresh step; if the step must move to another wave, that counts as a
    dependents change.
 4. `version += 1`. Append `{v, changed: [field, …], summary, diff?}` to the touched steps'
@@ -83,4 +93,4 @@ leave the plan as it is.
 - `plan.approved` freezes the plan: apply the `steps` map, set `status = "approved"`, render once.
   Deferred steps stay in `plan.json` and `plan.md` ("Deferred — not executed this run");
   `/build` and `plan.workflow.js` exclude them. An approved plan is not approved again:
-  `/build` and `/weave` read `status: approved` and start.
+  `/build` reads `status: approved` and starts.

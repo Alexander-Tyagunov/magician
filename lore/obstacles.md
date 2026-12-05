@@ -58,5 +58,5 @@ A skill that dispatches workers (an orchestrator) owns the other half. As worker
 ## Rule: keep the section right-sized to the skill
 
 - **Producer** (does real work and can be dispatched): the producer block above.
-- **Consumer** (dispatches/consumes workers): the consumer protocol; the five that both run as a stage and consume workers (`/build`, `/weave`, `/scrutinize`, `/critique`, `/migrate`) carry both.
+- **Consumer** (dispatches/consumes workers): the consumer protocol; the three that both run as a stage and consume workers (`/build`, `/critique`, `/migrate`) carry both.
 - **Terminal / utility** (user-invoked and reports to the human, or a thin config/persistence helper — `/setup`, `/postmortem`, `/status-bar`, `/worktree`, `/remember`): a one-line Obstacles note stating it surfaces obstacles in prose to the human and emits no upward block. Honesty over ceremony.

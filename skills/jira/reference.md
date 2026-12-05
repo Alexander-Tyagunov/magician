@@ -11,7 +11,8 @@ The REST paths below are exactly what **`jira raw <METHOD> <path> [json-body]`**
 ## Reads & JQL
 
 - **Single issue**: `jira get <KEY>` returns metadata **plus the full description** (ADF or wiki, rendered to readable text; cap with `JIRA_DESC_MAX`). **Comments**: `jira comments <KEY>` paginates the dedicated `issue/{key}/comment` endpoint so it returns **all** comments with full bodies (cap each with `JIRA_COMMENT_MAX`) — better than the embedded `comment` field, which can omit older comments on long threads. Raw form: `GET issue/{key}?fields=*all`.
-- **Search (JQL)**: `jira search "<JQL>" --max N` (default 50). Raw form: `GET search?jql=<urlencoded>&maxResults=50&fields=summary,status,assignee,updated`. Always pass `maxResults` and an `ORDER BY`, and URL-encode the JQL.
+- **Search (JQL)**: `jira search "<JQL>" --max N` (default 50). Raw form on Server/DC: `GET search?jql=<urlencoded>&maxResults=50&fields=summary,status,assignee,updated`. Always pass `maxResults` and an `ORDER BY`, and URL-encode the JQL.
+  - **Cloud** removed `search`. The CLI calls `GET rest/api/3/search/jql` there (raw form: the same query plus `nextPageToken` for the next page; without `fields` it returns ids only). The JQL needs a filter: a query of only `ORDER BY` gets HTTP 400. The reply has no exact total, so `total: 50+` means more issues match than `--max` allowed.
   - My open work — `assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC`
   - Recent in a project — `project = <KEY> AND updated >= -7d ORDER BY updated DESC`
   - Text — `project = <KEY> AND text ~ "<term>" ORDER BY updated DESC`

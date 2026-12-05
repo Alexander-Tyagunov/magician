@@ -1,6 +1,6 @@
 # REVIEW.md template
 
-`/setup` copies everything below the marker line into `REVIEW.md` at the repository root and asks the user to fill the placeholders in angle brackets. `/critique` and `/scrutinize` read `REVIEW.md` before any dispatch, and its values override the defaults in `lore/review.md`. Keep the file short: the whole file goes into every lens prompt.
+`/setup` copies everything below the marker line into `REVIEW.md` at the repository root and asks the user to fill the placeholders in angle brackets. `/critique` reads `REVIEW.md` before any dispatch, and its values override the defaults in `lore/review.md`. Keep the file short: the whole file goes into every lens prompt.
 
 The section order is fixed, because the review skills look for the headings by name. Code owners edit the values, not the headings.
 

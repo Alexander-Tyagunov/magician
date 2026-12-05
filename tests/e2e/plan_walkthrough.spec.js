@@ -38,13 +38,21 @@ async function staticPass(browser, tmp) {
   await page.goto('file://' + html);
   check('transport resolves to static', (await page.evaluate(() => window.__magicianPage.link())) === 'static');
   check('step 0 is the context', (await page.textContent('#progress')).startsWith('Step 0 / 12'));
+  check('step table: one row per step', (await page.$$('#steprows tr')).length === 12);
+  check('the overview row is selected at load', (await page.getAttribute('#steptable tr[data-i="0"]', 'aria-selected')) === 'true');
+  check('default view: no transport, no timeline', !(await page.isVisible('#play')) && !(await page.isVisible('#timeline')) && (await page.isVisible('#present')));
   await page.keyboard.press('ArrowRight');
   check('→ moves to T1', (await page.textContent('#progress')).includes('T1'));
+  check('the T1 row is the selected one', JSON.stringify(await page.$$eval('#steptable tr[aria-selected="true"]', r => r.map(x => x.dataset.step))) === '["T1"]');
+  await page.keyboard.press('j'); await page.keyboard.press('j'); await page.keyboard.press('k');
+  check('J and K move the selection', (await page.textContent('#progress')).includes('T2'));
+  await page.keyboard.press('k');
   await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowLeft');
   check('← moves back', (await page.textContent('#progress')).includes('Step 1 /'));
   check('card not busy', (await page.getAttribute('#detail', 'aria-busy')) === 'false');
   await page.keyboard.press('a');
   check('A approves the step (tally)', (await page.textContent('#tally')).includes('1 approved'));
+  check('the table row shows the mark', (await page.textContent('#steprows tr[data-step="T1"] td:nth-child(6)')) === 'approved');
   check('approve button pressed state', (await page.getAttribute('[data-act="approve"]', 'aria-pressed')) === 'true');
   await page.keyboard.press('c');
   check('C opens the change sheet', await page.isVisible('#sheet'));
@@ -52,10 +60,19 @@ async function staticPass(browser, tmp) {
   await page.fill('#cr', 'use a managed Redis instead of self-hosted');
   await page.keyboard.press('Enter');
   check('Enter sends; sheet closes', !(await page.isVisible('#sheet')));
+  // the chat line is written when the browser refuses the clipboard, which is asynchronous: wait for it
+  await waitFor(() => page.$$eval('#helperlog .msg', els => els.some(e => e.textContent.includes('T1: use a managed Redis'))), 3000);
   const log = await page.$$eval('#helperlog .msg', els => els.map(e => e.textContent));
   check('helper transcript holds the request', log.some(t => t.includes('[T1] use a managed Redis')), JSON.stringify(log.slice(-3)));
   check('chat line composed (T1: …)', log.some(t => t.includes('T1: use a managed Redis')), JSON.stringify(log.slice(-3)));
   check('step is NOT marked revising on a static page', !(await page.textContent('#tally')).includes('revising'));
+  // mouse checks come after the clipboard-refusal checks above: a click gives the page user activation
+  await page.click('#steprows tr[data-step="T5"]');
+  check('a click on a row selects it and shows its detail', (await page.textContent('#detailbody .stepmeta')).startsWith('T5,') && (await page.getAttribute('#steprows tr[data-step="T5"]', 'aria-selected')) === 'true');
+  await page.keyboard.press('ArrowUp');
+  check('Up moves in the table', (await page.textContent('#progress')).includes('T4'));
+  await page.click('#steprows tr[data-step="T1"]');
+  await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press('h');
   check('H opens the helper', !(await page.getAttribute('#helper', 'hidden')));
   check('helper status says static', (await page.textContent('#helperstatus')).startsWith('Static'));
@@ -73,8 +90,15 @@ async function staticPass(browser, tmp) {
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press(' ');
   check('Space plays', (await page.getAttribute('#play', 'aria-pressed')) === 'true');
+  check('Space opened Present mode: transport and timeline visible, table hidden', (await page.isVisible('#play')) && (await page.isVisible('#timeline')) && !(await page.isVisible('#steptable')));
   await page.keyboard.press(' ');
   check('Space pauses', (await page.getAttribute('#play', 'aria-pressed')) === 'false');
+  await page.keyboard.press('Escape');
+  check('Esc leaves Present mode', (await page.isVisible('#steptable')) && !(await page.isVisible('#play')) && (await page.getAttribute('#present', 'aria-pressed')) === 'false');
+  await page.click('#present'); await page.click('#play');
+  check('Present button, then #play by click', (await page.getAttribute('#play', 'aria-pressed')) === 'true');
+  await page.click('#present');
+  check('Close presentation stops Play', (await page.getAttribute('#play', 'aria-pressed')) === 'false' && (await page.textContent('#present')) === 'Present');
   // tab order: skip link first (fresh document position)
   await page.reload();
   await page.keyboard.press('Tab');
@@ -153,8 +177,43 @@ async function livePass(browser, tmp) {
     const ap = approved ? JSON.parse(fs.readFileSync(eventsFile, 'utf8').trim().split('\n').find(l => l.includes('plan.approved'))) : {};
     check('plan.approved carries v2 and the per-step map', ap.v === 2 && ap.steps && Object.keys(ap.steps).length === 12 && ap.steps.T3 === 'approved', JSON.stringify(ap).slice(0, 200));
     check('header shows approved', (await page.textContent('#planstatus')) === 'approved');
+    check('status line: Sent to Claude, continuing', await waitFor(async () => (await page.textContent('#sendnote')) === 'Sent to Claude, continuing'));
+    check('step buttons are disabled once the plan is answered', await waitFor(() => page.isDisabled('[data-act="approve"]')) && await page.isDisabled('[data-act="change"]') && await page.isDisabled('#approveplan'));
+    const sent = fs.readFileSync(eventsFile, 'utf8');
+    check('the nonce is sent and never stored', !sent.includes('"nonce"') && typeof (await page.evaluate(() => window.__MAGICIAN_LIVE.nonce)) === 'string');
     check('no page errors', errors.length === 0, errors.join(' | '));
     console.log('  events.jsonl types: ' + fs.readFileSync(eventsFile, 'utf8').trim().split('\n').map(l => JSON.parse(l).type).join(', '));
+    await page.close();
+  } finally {
+    try { execFileSync('bash', [VC_STOP, planDir], { stdio: 'ignore' }); } catch (_) { try { process.kill(info.pid); } catch (__) {} }
+  }
+}
+
+// A plan answered in the terminal first: the click on the page gets 409 and says where the answer came from.
+async function answeredPass(browser, tmp) {
+  console.log('Part 2b — live page, answered in the terminal first');
+  const WAIT = path.join(ROOT, 'tools', 'companion', 'wait-event');
+  if (!fs.existsSync(VC_START) || !fs.existsSync(WAIT)) { console.log('  skip: companion or wait-event not present'); return; }
+  if (spawnSync('node', ['--version']).status !== 0) { console.log('  skip: node not present'); return; }
+  const planDir = path.join(tmp, 'plans', '2026-12-05-answered');
+  fs.mkdirSync(planDir, { recursive: true });
+  fs.copyFileSync(FIXTURE, path.join(planDir, 'plan.json'));
+  execFileSync('python3', [TOOL, 'all', path.join(planDir, 'plan.json')], { cwd: planDir });
+  let info;
+  try { info = JSON.parse(execFileSync('bash', [VC_START, planDir, 'e2e2', '--plan'], { encoding: 'utf8' })); }
+  catch (e) { console.log('  skip: companion did not start — ' + (e.stderr || e.message)); return; }
+  try {
+    const page = await browser.newPage();
+    await page.goto(info.plan_url);
+    check('transport resolves to local', (await page.evaluate(() => window.__magicianPage.link())) === 'local');
+    const r = spawnSync('node', [WAIT, 'resolve', path.dirname(info.state_file), '--gate', 'plan', '--choice', 'approve'], { encoding: 'utf8' });
+    check('wait-event resolve answers the plan gate', r.status === 0, (r.stdout || '') + (r.stderr || ''));
+    await page.click('#approveplan');
+    if (await page.isVisible('#sheet')) await page.click('#sheet-ok');
+    check('409: Already answered in the terminal', await waitFor(async () => (await page.textContent('#sendnote')) === 'Already answered in the terminal'), await page.textContent('#sendnote'));
+    await page.keyboard.press('ArrowRight');
+    check('review controls are disabled', await page.isDisabled('[data-act="approve"]') && await page.isDisabled('[data-act="change"]') && await page.isDisabled('[data-act="edit"]') && await page.isDisabled('#approveplan') && await page.isDisabled('#helpersend'));
+    check('no plan.approved from the page in events.jsonl', !fs.existsSync(info.events_file) || !fs.readFileSync(info.events_file, 'utf8').includes('"plan.approved"'));
     await page.close();
   } finally {
     try { execFileSync('bash', [VC_STOP, planDir], { stdio: 'ignore' }); } catch (_) { try { process.kill(info.pid); } catch (__) {} }
@@ -184,6 +243,7 @@ async function artifactPass(browser, tmp) {
   check('starts pending, resolves to artifact', await waitFor(() => page.evaluate(() => window.__magicianPage.link() === 'artifact')));
   check('helper status says Artifact', (await page.textContent('#helperstatus')).startsWith('Artifact'));
   check('subscribed once to state/current and plan/current', await page.evaluate(() => (window.__mock.subs['state/current'] || []).length === 1 && (window.__mock.subs['plan/current'] || []).length === 1));
+  check('a /1 plan has no coverage panel', (await page.$('#coverage')) === null);
   await page.keyboard.press('ArrowRight'); await page.keyboard.press('a');
   check('step.review written as one events document', await waitFor(() => page.evaluate(() => window.__mock.events.length === 1 && window.__mock.events[0].type === 'step.review' && window.__mock.events[0].step === 'T1' && typeof window.__mock.events[0].ts === 'string')));
   await page.keyboard.press('ArrowRight');
@@ -216,7 +276,7 @@ async function artifactPass(browser, tmp) {
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-e2e-'));
   const browser = await chromium.launch();
-  try { await staticPass(browser, tmp); await artifactPass(browser, tmp); await livePass(browser, tmp); }
+  try { await staticPass(browser, tmp); await artifactPass(browser, tmp); await livePass(browser, tmp); await answeredPass(browser, tmp); }
   catch (e) { failed++; console.log('  ERROR ' + (e.stack || e)); }
   finally { await browser.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
   console.log(`\n${passed} passed, ${failed} failed`);

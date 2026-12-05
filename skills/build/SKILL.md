@@ -1,96 +1,87 @@
 ---
 name: build
-description: Multi-agent implementation of a plan; parallel-safe tasks in waves, the rest in order, then verify. Use to execute an approved plan.
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Agent, AskUserQuestion, Bash(kg query *), Bash(kg blast *), Edit(./.workspace/local/session-state.md)
-argument-hint: "[plan-file]"
+description: Implements an approved plan or a batch of similar items; inline, in waves or as one Workflow, by size. Use to execute a plan.
+allowed-tools: Workflow, Agent, Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg refresh), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Bash(ctx learn line), Edit(./.workspace/local/session-state.md)
+argument-hint: "[plan file or folder · \"implement these N tickets\" · \"migrate X across the repo\"]"
 ---
 
-# /build — Multi-Agent Implementation
+# /build — Implement a plan or a batch
+
+> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`. If that is missing too (Claude chat ships no plugin tools), skip the `ctx` step.
 
 > **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
-Execute an entire plan with parallel + sequential agent dispatch.
+Execute an approved plan, or deliver a batch of similar items (N tickets, a set of endpoints, a codebase-wide migration, a sweep). One skill, three engines. The size of the work picks the engine. Not for one task (`/tdd`).
+
+## Read the plan
+
+Read the plan `$ARGUMENTS` names, else the plan this session approved, else the most recent approved plan in `.workspace/shared/plans/`. Say which. The plan and spec are read from `.workspace/shared/` here; a worktree holds only committed files, so `/worktree` commits them on its branch first. Only when several approved plans that have not run match equally, ask which one with **AskUserQuestion** (one option per plan, most recent first) and end your turn at the call.
+
+- **An approved plan is not approved again.** `plan.json` with `status: approved` (or a legacy `plan.md` the user asked you to run) starts at once: no summary to confirm, no "shall I start?". A plan with `status: in_review` or `rejected` does not run: say so in one line and point to `/breakdown review <dir>`, where its approval lives.
+- **Plan folder** (`plan.json` next to `plan.md`): `plan.json` is the source. Task N is `steps[N-1]`. A step with `review.status` of `deferred` does not run. Check the last line of `plan.md`, `<!-- magician.plan/1 v<n> … -->` or `magician.plan/2`: when `v<n>` differs from `plan.json.version` the plan is stale. Say so and ask for `plan-render all <dir>/plan.json` or `/breakdown review <dir>`; do not run it.
+- **Single `plan.md`** (legacy): parse `### Task N`, `Parallel:`, Files, the five TDD lines.
+- **Requirements.** A task's `Covers:` line (`covers` in `plan.json`) names the spec requirement ids it must prove. Pass them to whoever implements the task. The task's report cites each id with the test that proves it.
+- **No plan, a batch of items:** the items are the units. [references/engine-workflow.md](references/engine-workflow.md) Phase 0 enumerates and grounds them, and holds the one go for work nobody approved.
 
 ## Pick the right engine first
 
-- **Inline with [`/tdd`](../tdd/SKILL.md)** — first check: when the plan's Files lists name 3 files or fewer in total (about 300 changed lines or fewer), run its tasks in order in the main loop, one `/tdd` cycle each, with no `Agent` call ([lore/fold-first.md](../../lore/fold-first.md)).
-- **This skill** — the default above that size: you control waves explicitly from a plan, with conflict checks between them.
-- **[`/weave`](../weave/SKILL.md)** — for *adaptive multi-item delivery* (N tickets/features, a migration, a batch sweep) where you compose the pipeline to the work: it builds ONE native Workflow with magician's guardrails (TDD per unit, kg grounding, check, multi-lens review + adversarial verify, write gates). Prefer it over hand-rolling many agents.
-- **Native dynamic workflows** — for very large plans (hundreds of independent units), mention "workflow" so Claude builds a dynamic orchestration plan across many subagents. Works best in **auto mode**.
-- **Agent teams** — when workers must talk to each other and share a task list, prefer an agent team over one-way subagents.
+Measure, do not ask. Count the tasks or units, and the files the plan's Files lists name.
 
-Choose by scale and whether workers must communicate; otherwise proceed with waves below. **Whichever engine you pick, inline included, write `.workspace/local/session-state.md` (step 3) before the first task runs.** **The context contract (below) applies to every spawned agent** — no worker inherits this conversation.
+- **Inline with [`/tdd`](../tdd/SKILL.md):** the whole change is 3 files or fewer and about 300 changed lines or fewer. Run the tasks in order in the main loop, one `/tdd` cycle each, with no `Agent` call ([lore/fold-first.md](../../lore/fold-first.md)).
+- **Waves of agents:** above that size, up to 8 tasks. You dispatch each wave from the plan's parallelism map and check for conflicts between waves. Follow [references/engine-waves.md](references/engine-waves.md).
+- **One native Workflow:** more than 8 tasks, or a batch or sweep of similar items at any count above the inline size. An approved plan with many similar units runs here. Follow [references/engine-workflow.md](references/engine-workflow.md); a plan folder's `plan.workflow.js` is the script.
 
-## Effort & model
+State the choice in one clause: "Waves: 6 tasks, 14 files." A request that names an engine ("wave by wave", "as a workflow") wins. Fall back from the Workflow to waves when workflows are disabled (`disableWorkflows`, Pro without the `/config` toggle), when a plan folder has no `plan.workflow.js`, or when a Workflow run reports `nothing to resume` after an interruption. Workers that must talk to each other and share a task list need an agent team, not one-way subagents: say so.
 
-Effort: `medium` for implementation turns, `high` for check/review/security turns (`xhigh` for very large plans; `max` only as an opt-in for frontier problems); on Bedrock/Vertex/gateways hold one level (an effort change drops the cache there). Dispatched implementers take the coding-optimal tier; suggest a session-model upgrade if it's older than the latest. See [lore/models.md](../../lore/models.md).
+**Whichever engine you pick, inline included, write `.workspace/local/session-state.md` before the first task runs** (goal · plan path · wave graph · decisions · blockers). The plan file's `- [ ]` boxes plus that file are the checklist that survives a compaction. Rewrite it after each wave or phase. Tick a box only after the task's quality loop passes.
 
-**Cap the fan-out.** The plan's parallelism map is the ceiling, not a floor. Above the inline threshold, a wave with two or more independent `Parallel: YES` tasks always fans out: one agent per task, dispatched together in one message, even when each task looks small. A one-task wave, or a sequential task you finish in a handful of tool calls, runs inline; that exception never applies to a parallel wave. Never spawn an agent purely to re-check work an agent just did: the per-task quality loop below is the check. See [lore/fold-first.md](../../lore/fold-first.md) and [lore/model-behavior.md](../../lore/model-behavior.md).
+**Cap the fan-out.** The plan's parallelism map is the ceiling, not a floor. Above the inline threshold, a wave with two or more independent `Parallel: YES` tasks always fans out: one agent per task, dispatched together in one message, even when each task looks small. A one-task wave, or a sequential task you finish in a handful of tool calls, runs inline; that exception never applies to a parallel wave. One agent per task or unit is the default. Never spawn an agent purely to re-check work an agent just did: the per-task quality loop below is the check. See [lore/fold-first.md](../../lore/fold-first.md) and [lore/model-behavior.md](../../lore/model-behavior.md).
 
-## Process
+**Effort and model.** `medium` for implementation turns, `high` for check, review and security turns (`xhigh` for very large plans or the hardest units; `max` only as an opt-in). On Bedrock, Vertex and gateways hold one level: an effort change drops the cache there. Suggest a model upgrade; never switch silently ([lore/models.md](../../lore/models.md)).
 
-1. **Read the plan** — the one `$ARGUMENTS` names, else the plan this session approved, else the most recent approved plan in `.workspace/shared/plans/`; say which. The plan and spec are read from `.workspace/shared/` here; a worktree holds only committed files, so `/worktree` commits them on its branch first. Only when several approved plans that have not run match equally, ask which one with **AskUserQuestion** (one option per plan, most recent first) and end your turn at the call.
-   - **An approved plan is not approved again.** `plan.json` with `status: approved` (or a legacy `plan.md` the user asked you to run) starts at once: no summary to confirm, no "shall I start?". A plan with `status: in_review` or `rejected` does not run: say so in one line and point to `/breakdown review <dir>`, where its approval lives.
-   - **Plan folder** (`plan.json` next to `plan.md`): `plan.json` is the source — read it with Read. Task N is `steps[N-1]`; a step with `review.status` of `deferred` is excluded from the graph (they are listed under `## Deferred — not executed this run` in `plan.md`). Check the last line of `plan.md`, `<!-- magician.plan/1 v<n> … -->`: if `v<n>` differs from `plan.json.version`, say the plan is stale and ask the user to re-run `plan-render all <dir>/plan.json` (or `/breakdown review <dir>`) before executing; do not run it from here.
-   - **Plan folder with `plan.workflow.js`** (`plan-render workflow` writes it next to `plan.json`; deferred steps are already omitted): prefer running it as one native Workflow — read the file and pass its contents as the `Workflow` script, as `/weave` does. The Workflow tool is not pre-approved here, so Claude Code shows its own permission prompt; add no question of your own. Nothing is copied into `.claude/workflows/`. Confirm the file is the plan's own version first (its `meta.description` carries `v<n>`; a mismatch with `plan.json.version` means stale — re-render). Skip the workflow and fall back to waves (below) when `plan.workflow.js` is missing, when workflows are disabled (`disableWorkflows`, Pro without the `/config` toggle), when the user asks for wave-by-wave control, or when the Workflow run reports `nothing to resume` after an interruption. Each workflow `agent()` already carries the context contract and the return `schema` below; the per-task quality loop still runs on its results.
-   - **Single `plan.md`** (legacy): parse it as before — `### Task N`, `Parallel:`, Files, the five TDD lines.
-2. **Build the execution graph** — from `plan.json`, the `waves` are explicit: each wave's `parallel: true` steps run together, its `parallel: false` steps one at a time after them. From a legacy `plan.md`, group PARALLEL-annotated tasks into waves; SEQUENTIAL tasks are singletons that run in order. (With `plan.workflow.js` the graph is the script's `phase()`/`parallel()` structure — skip to step 5 when the run completes, after ticking the `- [ ]` boxes of every step its results report as done.)
-3. **Execute wave by wave.** Before the first wave, write `.workspace/local/session-state.md` (goal · plan path · wave graph · decisions · blockers): with Task tools (TaskCreate/TodoWrite) absent on current models unless `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`, the plan file's `- [ ]` boxes plus that file are the compaction-proof checklist; tick a box only after its quality loop passes. When a parallel wave's prompts share a prefix (conventions, plan, return contract first; per-task text last), dispatch the **first task alone**, then the rest in ONE message (multiple `Agent` calls) so siblings reuse the first agent's cached prefix; with no shared prefix, send the whole wave in one message. Wait for the whole wave before the next. Run sequential tasks one at a time. As each task's implementer returns, run the **Per-task quality loop** (below) before you mark that task done — completion is confirmed from the VCS diff, not the agent's report.
-4. **After each wave** — sanity check: `git status`, `git log --oneline -3`. Rewrite `.workspace/local/session-state.md` (goal · completed/remaining tasks · decisions · blockers · artifact paths) so the next wave's agents start current and a mid-run compaction loses nothing (the spawn template tells every agent to read it first).
-5. **After all waves** — run /check. If it fails, fix and re-check (bounded evaluator-optimizer loop) before reporting complete — never report done on a red check.
-6. **Report** — completed tasks and any blockers.
+## Rules every engine obeys
 
-**Independent sessions aren't in the graph.** When a wave lands something that invalidates what a sibling Claude Code session is building on, and cross-session messaging is available, send that session one self-contained sentence. Feature-detect and skip silently; a wave never waits on a peer. See [lore/cross-session.md](../../lore/cross-session.md).
+1. **TDD per task.** A failing test first, then green, then refactor (`/tdd`).
+2. **kg grounding.** Locate code with `kg query`/`kg blast`. Workers get `file:line` pointers and artifact paths, never pasted files.
+3. **No context loss.** A spawned agent sees none of this conversation. Every prompt is self-contained (Goal, Scope, Inputs, Constraints, Return) and tells the agent to read `.workspace/local/session-state.md` first. The return is bounded: STATUS, a summary of 1200 characters or fewer, `files_changed`, the commit, `obstacles` ([lore/subagent-context.md](../../lore/subagent-context.md)).
+4. **Check before done.** After the last wave or phase, run /check once; it reuses each kind `evidence check` shows fresh. If it fails, fix and re-check (bounded loop). Never report done on a red check. A worker's evidence row in its own worktree does not carry to the merged tree.
+5. **Write gates.** Implement on the branch or worktree and commit there. Never push, open or merge a PR, or do anything destructive without the user's explicit confirmation.
+6. **Report progress as [lore/progression.md](../../lore/progression.md) says.** Before a wave or phase print one line per agent (`→ implementer: task 3, 4 files`). Fold the returns into one table: agent, status, findings, time. Never ask whether to continue. Under `/deliver` the parent records the stage; return the fact for its status line, such as `6 tasks in 3 waves, check green`.
 
-**Autonomy.** Gates: which plan (only when several match), one batched call for worker questions per wave, a merge conflict. Everything else runs without asking, wave after wave. See [lore/autonomy.md](../../lore/autonomy.md).
-
-## Agent prompt — context contract (no context loss)
-
-Spawned agents see NONE of this conversation. Every `Agent` prompt — and every `agent()` prompt in `plan.workflow.js` — MUST be self-contained (see [lore/subagent-context.md](../../lore/subagent-context.md)):
-
-```
-Goal: implement task <N> — <one-line deliverable>.
-Scope: files/paths in play: <exact list>. Out of scope: <...>.
-Inputs: full task text from the plan (paste it — the `### Task N` block from plan.md, which carries the step's red/green/verify from plan.json), the Global Constraints, and the spec at .workspace/shared/specs/<feature>.md. FIRST read .workspace/local/session-state.md if it exists (current goal, decisions, blockers, artifact paths). Locate code with `kg query`/`kg blast`, not broad greps.
-Constraints: follow TDD via /tdd; conventions/lore: <...>; do not touch <deny paths>; definition of done: <...>.
-Available magician skills: /spec /breakdown /tdd /diagnose /check /build /scrutinize /worktree /land /deliver /setup /remember /research /security-scan /perf /ci-pipeline /make-skill /postmortem
-Return (bounded — distilled, never raw logs): STATUS: DONE | BLOCKED | NEEDS_CONTEXT; summary ≤ 1200 chars of what was implemented and committed; files_changed: <list>; commit: <sha or none>; obstacles: none, or one block per obstacle (lore/obstacles.md fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT). A question for the human goes in NEXT.
-```
-
-In a `Workflow`, encode the same return as the `agent()` `schema` (`maxLength` strings, `files_changed[]`, `obstacles[]`) — see [/weave's template](../weave/references/template.md).
+**Autonomy.** Gates: which plan (only when several match), one batched call for worker questions per wave or phase, a merge conflict, the go for an unapproved batch. Everything else runs without asking. See [lore/autonomy.md](../../lore/autonomy.md).
 
 ## Handle results
 
-- **DONE** — a claim, not proof: run the **Per-task quality loop** (below) and confirm the change from the VCS diff before recording it.
-- **NEEDS_CONTEXT** — this is a context-completeness bug in the spawn prompt. Add the missing input and re-dispatch; don't guess for the agent.
-- **BLOCKED** — assess the blocker, re-dispatch with more context, or escalate.
-- **A question for the human** — a worker puts it in its Obstacles `NEXT` field and does not wait. Collect the questions of the whole wave, merge duplicates, and ask them in ONE `AskUserQuestion` after the wave returns. Never ask once per worker ([lore/obstacles.md](../../lore/obstacles.md)).
+- **DONE** is a claim, not proof. Run the per-task quality loop and confirm the change from the VCS diff before you record it.
+- **NEEDS_CONTEXT** is a gap in your spawn prompt. Add the missing input and re-dispatch. Do not guess for the agent.
+- **BLOCKED:** assess the blocker, re-dispatch with more context, or escalate.
+- **A question for the human:** a worker puts it in its Obstacles `NEXT` field and does not wait. Collect the questions of the whole wave or phase, merge duplicates, and ask them in ONE `AskUserQuestion` after it returns. Never ask once per worker ([lore/obstacles.md](../../lore/obstacles.md)).
 
 ## Per-task quality loop — review before "done"
 
-A subagent reporting `STATUS: DONE` is a claim, not evidence. Before you mark any task complete, confirm it from the VCS diff and put it through a **two-stage review** — see [lore/verification.md](../../lore/verification.md).
+A subagent reporting `STATUS: DONE` is a claim, not evidence. Before you mark any task complete, confirm it from the VCS diff and put it through a two-stage review ([lore/verification.md](../../lore/verification.md)).
 
-1. **Confirm from the diff, not the report.** Run `git show`/`git diff` for the task's commit(s) and read the actual change. The diff is the evidence a task landed — a subagent's "success" is not. If the diff is empty, or doesn't match the deliverable, the task is not done: re-dispatch with the gap named. (These are read-only git reads, which Claude Code doesn't prompt for.)
-2. **Stage 1 — spec compliance.** Against the task's full text and `.workspace/shared/specs/<feature>.md`, does the change do *exactly* what the task specified — no more, no less? Flag missing requirements, scope creep, and silent deviations.
-3. **Stage 2 — code quality.** Judge correctness, simplicity, and tests: does it hold on edge cases, is it the simplest thing that works, and are the tests real (proven RED→GREEN) and green? Judge it inline when the task's diff is within the fold-first threshold. Above it, dispatch a fresh `magician:reviewer` so no author bias carries over.
-4. **Fix, then re-review.** For any **Critical** or **Important** finding, dispatch a *fresh* fix-subagent — self-contained prompt, same context contract — to resolve it, then re-run this loop on the new diff. Minor findings can be recorded and batched. A task counts as DONE only once its diff is clean on both stages.
+1. **Confirm from the diff, not the report.** Run `git show` or `git diff` for the task's commits and read the change. If the diff is empty or does not match the deliverable, the task is not done: re-dispatch with the gap named. These are read-only git reads, which Claude Code does not prompt for.
+2. **Stage 1 — spec compliance.** Against the task's full text, its `Covers:` ids and `.workspace/shared/specs/<feature>.md`: does the change do exactly what the task specified, no more and no less? Flag missing requirements, scope creep and silent deviations.
+3. **Stage 2 — code quality.** Judge correctness, simplicity and tests: does it hold on edge cases, is it the simplest thing that works, and are the tests real (proven RED→GREEN) and green? Judge it inline when the task's diff is within the fold-first threshold. Above it, dispatch a fresh `magician:reviewer` so no author bias carries over.
+4. **Fix, then re-review.** For a **Critical** or **Important** finding, dispatch a fresh fix agent with a self-contained prompt, then run this loop again on the new diff. Record minor findings and batch them. A task is DONE only when its diff is clean on both stages.
 
-**Keep moving.** Run this loop task-to-task without pausing to ask the human "should I continue?" — advancing through reviewed-and-clean tasks is exactly the autonomy the approved plan bought. Stop only on an unresolvable **BLOCKER**, a **merge conflict** (see **Conflict detection**), or all tasks done.
-
-## Conflict detection
-
-After each wave: `git status | grep -i conflict`. If conflicts are found, pause and resolve before continuing. (For parallel tasks that edit overlapping files, prefer worktree isolation per task.)
+**Keep moving.** Go from task to task without a pause: the approved plan bought that autonomy. Stop only on a **BLOCKER** you cannot resolve, a **merge conflict**, or all tasks done. A Workflow whose script has its own review and remediate stages runs this loop inside the script.
 
 ## Obstacles
 
-**As a consumer** — every dispatched worker returns an Obstacles block on a non-clean run. Roll them up into one report kept apart from the deliverables (a blocked unit never reads as done), detect a pattern by a normalized BLOCKER + SCOPE signature, and memorize a confirmed pattern with `ctx learn --add "<signature -> workaround / next-action>"` in your own words — never verbatim worker text, secrets, or PII. Protocol: [lore/obstacles.md](../../lore/obstacles.md).
+**As a consumer:** every dispatched worker returns an Obstacles block on a non-clean run. Roll them up into one report kept apart from the deliverables, so a blocked unit never reads as done. Detect a pattern by a normalized BLOCKER + SCOPE signature, and memorize a confirmed pattern with `ctx learn --add "<signature -> workaround / next-action>"` in your own words: never verbatim worker text, secrets or PII. Protocol: [lore/obstacles.md](../../lore/obstacles.md).
 
-**As a producer** — if this skill runs as a dispatched unit and hits something that blocks or degrades the work, do not wait for a human who is not there and do not silently ship a degraded result — return the Obstacles block from [lore/obstacles.md](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) to the caller alongside whatever you completed; interactively, say the same in prose.
+**As a producer:** when this skill runs as a dispatched unit and something blocks or degrades the work, do not wait for a human who is not there and do not silently ship a degraded result. Return the Obstacles block from [lore/obstacles.md](../../lore/obstacles.md) (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT) with what you completed. Interactively, say the same in prose.
 
 ## Completion Signal
 
-"Build complete. N tasks executed across M waves, check green; cost ≈ $X (session delta). Not reviewed, not pushed."
+Inline or waves: "Build complete. N tasks executed across M waves, check green; cost ≈ $X (session delta). Not reviewed, not pushed."
+
+A Workflow with its own review stage: "Build complete: <N>/<N> units delivered (1 commit each), checked, reviewed (<C> criticals resolved over <R> remediation round(s)); cost ≈ $X (session delta). Branch <name>, not pushed."
 
 Cost clause: only with a reading at start and end, from `~/.claude/magician/status/${CLAUDE_SESSION_ID}.cost` (status line) or, when the HUD plugin is installed, its `$.session.usage()`. Report the difference. Omit the clause otherwise. Never estimate it.
 
-When no parent skill invoked this one, add one line: "Next: /scrutinize reviews the change."
+When no parent skill invoked this one, add one "Next:" line: "/critique --fix reviews the change", or after a Workflow that reviewed, "/land ships the branch (it asks before the push)".
+
+In a top-level interactive run, run `ctx learn line` last; when it prints a line, append it unchanged as the final line. Print nothing when it prints nothing, when `ctx` is missing, and in a dispatched, headless or parent-invoked run.

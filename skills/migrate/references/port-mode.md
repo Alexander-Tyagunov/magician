@@ -10,7 +10,7 @@ conserving its behavior, not its environment.
 Point `kg` at the **target** repo (`kg check` there; with no index, search with `grep` and say in one line that `kg init` would help; then `kg query`/`kg neighbors` for the
 insertion area). Map the **target seam**: where the feature plugs in (routes/screens, data layer,
 config, auth), what already exists to reuse, and what conventions the target imposes (stack, patterns,
-design tokens). Record it in `<change_plan_seed><weave_shape>` and the parity contract's `<boundary>`.
+design tokens). Record it in `<change_plan_seed><build_shape>` and the parity contract's `<boundary>`.
 
 ## B2 (PORT) — upgrade decision (a recommendation in the contract)
 
@@ -39,7 +39,7 @@ State this split in `<parity_contract>` so the loop terminates.
 
 Follow [delivery.md](delivery.md): `/spec` if the port needs its own UI (else reuse the target's
 design system; only its mockup gate shows), `/breakdown` (its plan approval carries the branch line),
-`/jira` on request, then `/weave` with the parity loop. There is no
+`/jira` on request, then `/build` with the parity loop. There is no
 strangler/cutover here (nothing to replace in the target) — but G6 rollback still applies: the ported
 feature ships behind a flag so it can be disabled cleanly.
 

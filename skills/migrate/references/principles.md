@@ -52,7 +52,7 @@ each Anthropic agent pattern to where it genuinely fits (*Building effective age
 - **Routing** → the mode, taken from the request.
 - **Prompt-chaining with gates** → the phase pipeline (the contract gate ends the turn).
 - **Parallelization / sectioning** → the Phase-A comprehension fan-out (Tier A/B only).
-- **Orchestrator-workers** → `/weave` delivery.
+- **Orchestrator-workers** → `/build` delivery.
 - **Evaluator-optimizer** → the parity loop and the review/remediate loop.
 
 Don't fan out when a sequential single context is cheaper and loses nothing (small features).

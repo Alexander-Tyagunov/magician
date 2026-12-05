@@ -58,7 +58,7 @@ produce the whole delivery.
    interface, new-provider adapter, parallel-run harness, flag + config, cutover, old-path removal
    follow-up), linked to any existing epic.
 4. **Design** (C1, if any UI shifts): `/spec` — usually none for a pure backend swap (UX preserved).
-5. **Build** (C4): `/weave` with the created **stories as `args.units`**; the parity loop diffs the new
+5. **Build** (C4): `/build` with the created **stories as `args.units`**; the parity loop diffs the new
    adapter's rendered messages against the golden; the ACL keeps send sites unchanged.
 6. **Cutover**: flag + parallel-run (shadow-send to a sink, compare) + canary.
 7. **Gateways** (Phase D): parity, perf, **cost** (provider pricing delta), **security** (new creds /

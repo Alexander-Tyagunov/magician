@@ -48,12 +48,12 @@ Model and effort: the latest model; `medium` for implementation turns, `high` fo
 
 ### Phase 3: Build
 
-10. Run `/build` on the approved plan. It does not ask for the plan again, and it picks the engine by size: inline `/tdd` cycles, waves, or the plan's Workflow. For an L run with many similar units, use `/weave` on the plan folder. `/tdd` discipline (TDD) holds throughout. For a long unattended run, pair with `/goal`.
+10. Run `/build` on the approved plan. It does not ask for the plan again, and it picks the engine by size: inline `/tdd` cycles, waves, or the plan's Workflow. A plan above 8 tasks, or one with many similar units, runs as the plan's Workflow. `/tdd` discipline (TDD) holds throughout. For a long unattended run, pair with `/goal`.
 
 ### Phase 4: Verify and review
 
 11. Run `/check`: tests, types, lint, build, with evidence.
-12. Run `/scrutinize`. It fixes Critical and Important findings and reports after. When it changed code, run `/check` again.
+12. Run `/critique --fix`. It fixes Critical and Important findings and reports after. When it changed code, run `/check` again.
 
 ### Phase 5: Ship
 

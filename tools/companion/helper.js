@@ -1,16 +1,24 @@
 (function () {
   "use strict";
 
+  // Roles. "chrome": the top-level page the server builds around a screen; it owns the connection,
+  // the gate controls and the gate nonce. "screen": a screen file inside the chrome's sandboxed
+  // frame; it has no token, no nonce and no connection, and only tells the chrome which choice was
+  // clicked. No role: a framed page opened on its own (tests, file://), which behaves like the chrome.
+  const ROLE    = window.__VC_ROLE || "page";
   const PORT    = window.__VC_PORT;
   const VERSION = window.__VC_VERSION;
-  const PROJECT = (location.pathname.split("/")[2]) || window.__VC_PROJECT || "project";
+  const PROJECT = window.__VC_PROJECT || (location.pathname.split("/")[2]) || "project";
   const CHAT_ON = !!window.__VC_CHAT;
-  const BASE    = `/magician/${PROJECT}/v${VERSION}`;
+  const BASE    = window.__VC_BASE || `/magician/${PROJECT}/v${VERSION}`;
+  const GATE    = (window.__VC_GATE && typeof window.__VC_GATE === "object") ? window.__VC_GATE : null;
+  const RELAY   = ROLE === "screen";
   let ws;
 
-  // A screen shown as a preview inside another screen (an <iframe> in a side-by-side comparison)
-  // stays inert: no status strip, no second connection, no click events from inside the preview.
-  if (window.top !== window.self) return;
+  // A screen relays only from the chrome's own frame. A preview inside another screen (an <iframe>
+  // in a side-by-side comparison) and a screen opened in its own tab stay inert: no status strip,
+  // no connection, no click events.
+  if (RELAY ? (window.parent === window.self || window.parent !== window.top) : (window.top !== window.self)) return;
 
   // ─── styles for the parts this script adds (status strip, Ask Claude panel) ──
   // A full-document mockup brings its own custom properties, so these are namespaced --vc-*.
@@ -83,13 +91,14 @@
   }
 
   function connect() {
-    ws = new WebSocket(`ws://localhost:${PORT}/magician/${PROJECT}/v${VERSION}/`);
+    ws = new WebSocket(`ws://127.0.0.1:${PORT}${BASE}/`);
     ws.onopen  = function () { updateBar("Connected to the session", "ok"); };
     ws.onclose = function () { updateBar("Reconnecting to the session", "warn"); setTimeout(connect, 1500); };
     ws.onerror = function () { ws.close(); };
     ws.onmessage = function (e) {
       let msg; try { msg = JSON.parse(e.data); } catch { return; }
       if (msg.type === "reload") { location.reload(); return; }
+      if (msg.type === "gate") { gateChanged(msg.gate); return; }
       if (msg.type === "new_version") {
         // A real link, so it is reachable by keyboard; the URL comes from the local server.
         const bar = document.getElementById("__vc_selection");
@@ -109,7 +118,12 @@
     };
   }
 
-  function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
+  // The chrome sends to the session. A screen hands the message to the chrome, which checks that
+  // it came from its own frame and sends it on; the chrome never trusts it for more than a label.
+  function send(msg) {
+    if (RELAY) { try { window.parent.postMessage({ __vc: 1, msg: msg }, "*"); } catch (e) {} return; }
+    if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
+  }
 
   // state: "ok" | "warn" | "picked" | undefined. The words carry the meaning; colour only backs them up.
   function updateBar(text, state) {
@@ -130,7 +144,7 @@
 
   // ─── click / selection capture ──────────────────────────────────────────────
   document.addEventListener("click", function (e) {
-    if (e.target.closest && e.target.closest("#__vc_chat_panel, #__vc_chat_btn, #__vc_bar")) return; // ignore our own UI
+    if (e.target.closest && e.target.closest("#__vc_chat_panel, #__vc_chat_btn, #__vc_bar, #__vc_gate, .vc-head")) return; // ignore our own UI
     const choiceEl = e.target.closest("[data-choice]");
     if (choiceEl) {
       // A click on a <label> is followed by a synthetic click on its input, which bubbles through
@@ -161,7 +175,15 @@
     send({ type: "click", choice: el.dataset.choice, text: choiceTextOf(el), target: locate(el), timestamp: Date.now() });
   };
 
-  // ─── status strip (full-document mockups have no frame header) ───────────────
+  if (RELAY) {
+    // Tell the chrome which option the screen shows as already selected (the recommended one), so
+    // the user can send it without clicking it again. A screen has no strip, connection or panel.
+    const first = Array.from(document.querySelectorAll("[data-choice]")).find(function (el) { const c = controlOf(el); return c && c.checked && c.type === "radio"; });
+    if (first) send({ type: "click", initial: true, choice: first.dataset.choice, text: choiceTextOf(first) });
+    return;
+  }
+
+  // ─── status strip (a page without the frame header) ──────────────────────────
   if (!document.getElementById("__vc_selection")) {
     const bar = document.createElement("div");
     bar.id = "__vc_bar";
@@ -175,6 +197,121 @@
     document.body.appendChild(bar);
   }
 
+  // ─── the gate: Approve and Send feedback live here, outside the sandboxed screen ─────────────
+  let picked = null;        // { choice, text } last selected in the screen
+  let gateSent = false;
+
+  function gateNote(text, state) {
+    const n = document.getElementById("__vc_gate_note");
+    if (!n) return;
+    n.textContent = text;
+    if (state) n.setAttribute("data-state", state); else n.removeAttribute("data-state");
+  }
+  function gateEnable(on) {
+    ["__vc_gate_ok", "__vc_gate_send", "__vc_gate_text"].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) el.disabled = !on || (id === "__vc_gate_ok" && GATE && GATE.kind === "decision" && !picked);
+    });
+  }
+  function gatePost(body) {
+    body.gate = GATE.id; body.nonce = GATE.nonce;
+    return fetch(`${BASE}/event`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) {
+        if (r.status === 409) return r.json().then(function (j) { return { taken: true, source: j && j.source }; }, function () { return { taken: true }; });
+        if (r.status === 403) return { stale: true };
+        return { ok: r.ok };
+      });
+  }
+  function gateFailed() {
+    gateEnable(true);
+    gateNote("That did not reach the session. Check that Claude Code is still running, then try again, or answer in the terminal.", "warn");
+  }
+  function gateAnswer(body) {
+    gateEnable(false);
+    gateNote("Sending");
+    gatePost(body).then(function (r) {
+      if (r.taken) { gateSent = true; gateNote(r.source === "chat" ? "Already answered in the terminal" : "Already answered"); return; }
+      if (r.stale) { gateNote("This page is out of date. Reload it.", "warn"); return; }
+      if (!r.ok) { gateFailed(); return; }
+      gateSent = true;
+      gateNote(GATE.state === "paused" ? "Saved. Claude continues when the session is reopened." : "Sent to Claude, continuing", "ok");
+    }, gateFailed);
+  }
+  function gateChanged(next) {
+    if (!next) { if (GATE) location.reload(); return; }
+    if (GATE && GATE.id && next.id === GATE.id && next.state === "resolved") {
+      gateEnable(false);
+      if (!gateSent) gateNote(next.source === "chat" ? "Already answered in the terminal" : "Sent to Claude, continuing", next.source === "chat" ? undefined : "ok");
+      gateSent = true;
+      return;
+    }
+    location.reload();     // a new gate, a pause or the end: the fresh document carries the new state
+  }
+  function buildGate() {
+    const bar = document.getElementById("__vc_gate");
+    if (!bar || !GATE) return;
+    const title = document.getElementById("__vc_gate_title");
+    const ok = document.getElementById("__vc_gate_ok");
+    const form = document.getElementById("__vc_gate_form");
+    bar.hidden = false;
+    if (GATE.state === "done") {
+      form.hidden = true; ok.hidden = true;
+      gateNote("Done here. You can close this tab.");
+      return;
+    }
+    title.textContent = GATE.title || (GATE.kind === "decision" ? "Pick an option in the screen, then send it." : "Approve this screen, or describe a change.");
+    ok.textContent = GATE.kind === "decision" ? "Send choice" : "Approve";
+    if (GATE.state === "resolved") {
+      gateSent = true; gateEnable(false);
+      gateNote(GATE.source === "chat" ? "Already answered in the terminal" : "Sent to Claude, continuing", GATE.source === "chat" ? undefined : "ok");
+      return;
+    }
+    if (!GATE.nonce) { gateEnable(false); gateNote("Open this page in its own tab to answer.", "warn"); return; }
+    gateEnable(true);
+    if (GATE.state === "paused") gateNote("The session paused this review. An answer here is saved; you can also answer in the terminal.");
+    ok.addEventListener("click", function () {
+      if (GATE.kind === "decision") { if (picked) gateAnswer({ type: "decision", choice: picked.choice, text: picked.text }); }
+      else gateAnswer({ type: "approve" });
+    });
+    form.addEventListener("submit", function (e) {
+      e.preventDefault();
+      const input = document.getElementById("__vc_gate_text");
+      const text = input.value.trim(); if (!text) return;
+      gateEnable(false);
+      gateNote("Sending");
+      gatePost({ type: "feedback", text: text }).then(function (r) {
+        if (r.taken) { gateSent = true; gateNote(r.source === "chat" ? "Already answered in the terminal" : "Already answered"); return; }
+        if (r.stale) { gateNote("This page is out of date. Reload it.", "warn"); return; }
+        if (!r.ok) { gateFailed(); return; }
+        input.value = "";
+        gateEnable(true);
+        gateNote("Sent to Claude. The screen reloads when the change is ready.", "ok");
+      }, gateFailed);
+    });
+  }
+
+  // A choice clicked inside the sandboxed screen. Only the chrome's own frame is heard, the message
+  // is reduced to short strings, and it never answers the gate: the user presses the button here.
+  function short(v, n) { return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, n) : ""; }
+  window.addEventListener("message", function (e) {
+    const frame = document.getElementById("__vc_screen");
+    if (!frame || e.source !== frame.contentWindow) return;
+    const m = e.data && e.data.__vc === 1 ? e.data.msg : null;
+    if (!m || typeof m !== "object") return;
+    const t = (m.target && typeof m.target === "object") ? m.target : {};
+    const target = { selector: short(t.selector, 200), tag: short(t.tag, 20) };
+    if (m.type === "click" && typeof m.choice === "string") {
+      picked = { choice: short(m.choice, 200), text: short(m.text, 80) };
+      updateBar(`Selected: ${picked.text || picked.choice}`, "picked");
+      if (GATE && GATE.nonce && GATE.state !== "resolved" && !gateSent) gateEnable(true);
+      if (m.initial) return;
+      send({ type: "click", choice: picked.choice, text: picked.text, target: target, timestamp: Date.now() });
+    } else if (m.type === "selection") {
+      send({ type: "selection", target: target, text: short(m.text, 80), timestamp: Date.now() });
+    }
+  });
+
+  buildGate();
   connect();
 
   // ─── Ask Claude: a labelled button and a docked panel (opt-in via window.__VC_CHAT) ───

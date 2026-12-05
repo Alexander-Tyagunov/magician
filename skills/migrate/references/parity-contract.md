@@ -3,7 +3,7 @@
 The two durable artifacts `/migrate` produces. Both are XML-tagged so every downstream worker can
 parse them and so the frozen dossier is a stable, cacheable prefix. Both live under the **existing**
 `.workspace/shared/research/` directory — a dossier *is* comprehension research, so `/research`,
-`/spec`, and `/weave` already know the path (no new wiring). Hand them downstream **by path only**.
+`/spec`, and `/build` already know the path (no new wiring). Hand them downstream **by path only**.
 
 **Tags on every finding:** confidence — `[C:HIGH]` triangulated (≥2 sources) · `[C:MED]` one strong
 source · `[C:LOW]` single black-box/inferred. Source — `[S:live] [S:code] [S:doc] [S:network] [S:user]`.
@@ -44,7 +44,7 @@ source · `[C:LOW]` single black-box/inferred. Source — `[S:live] [S:code] [S:
   <change_plan_seed>
     <!-- PORT: what to recreate + upgrade opportunity + target seams -->
     <!-- INTEGRATE: the seam to change + the contract to preserve + kg blast radius -->
-    <weave_shape/> <gates/>
+    <build_shape/> <gates/>
   </change_plan_seed>
 </dossier>
 ```
@@ -64,7 +64,7 @@ list the `[C:LOW]` findings taken as assumptions.
 <parity_contract mode="port|integrate" feature="…">
   <behavioral_parity>
     <!-- golden inputs → expected output SEMANTICS. PORTABLE. Points at the behavioral/ fixtures.
-         This is exactly what the /weave evaluator loop diffs a candidate against. -->
+         This is exactly what the /build evaluator loop diffs a candidate against. -->
   </behavioral_parity>
   <environmental_baseline scope="source-only">
     <!-- domain / concrete IDs / styling that MUST differ in the target. NOT asserted on a port. -->

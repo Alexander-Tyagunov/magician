@@ -187,7 +187,7 @@ contract. With nothing open, skip the call. A dispatched run returns `NEEDS_CONT
 ## No context loss
 
 Each layer writes its own dossier section and returns a summary + path. Downstream stages
-(`/breakdown`, `/weave`, `/spec`) receive the dossier + parity **paths**, never dumps.
+(`/breakdown`, `/build`, `/spec`) receive the dossier + parity **paths**, never dumps.
 
 **Write the session-state file as a step, not a wish.** At the end of **every** phase/gate — explicitly after
 A6, at the Phase B contract approval, and after each Phase C stage — WRITE/refresh

@@ -6,6 +6,10 @@
 #     No hint when the prompt already contains a slash command. Jira / Confluence are mentioned only
 #     when the prompt itself names /jira or /confluence. A prompt that starts with a skill name
 #     magician 6.0 removed (/conjure, /magician:conjure) gets one line naming the new one.
+#     A prompt that reads like a repeated correction ("I told you", "you keep adding ...") and
+#     matches no skill gets one line naming the fixed words the ctx CLI records for it. The hook
+#     itself records nothing: whether a signal is written, and which word, is the model's call.
+#     Only in a project with a .workspace folder, and off with the "learning" plugin option.
 #   * Lazy lore: session-start.sh lists the detected stack cores it did not inject in one file per
 #     session (sessions/<id>.lore in the plugin data dir). A core is added to the context on the
 #     first prompt that names its stack (the core's name, the words of its title line and the
@@ -188,7 +192,7 @@ renamed() {  # renamed <old>: the 6.0 name of a 5.x skill, or nothing
     unravel) echo diagnose ;;      accelerate) echo perf ;;        autopsy) echo postmortem ;;
     deploy) echo ci-pipeline ;;    inscribe) echo make-skill ;;    chronicle) echo remember ;;
     transmute) echo migrate ;;     sentinel) echo security-scan ;; divine) echo critique ;;
-    orchestrate) echo build ;;
+    orchestrate) echo build ;;     weave) echo build ;;            scrutinize) echo "critique --fix" ;;
   esac
 }
 RENAME_MSG=""
@@ -225,7 +229,7 @@ t_debug() { any \
   "${B}(issues?|problems?|outage|incident|errors?|bug)${G30}(production|prod|deploy${W}*)${E}" \
   "${B}(report${W}*|there('s| is| was))${G30}(bug|defect|problem|issue|error)${E}" \
   "${B}(problem|issue)${G20}(report${W}*|happening|occurr${W}*|in prod${W}*|persist${W}*)${E}"; }
-t_weave() { any \
+t_batch() { any \
   "${B}(implement|deliver|build|ship|complete|do|finish)${G40}(all|these|every|each|the (whole )?(epic|batch|backlog|list|set))${G30}(stories|tickets|tasks|features|items|endpoints|jiras?|issues|components|modules|files)${E}" \
   "${B}(implement|deliver|build|ship)${G20}([0-9]+|several|multiple|many)${G20}(stories|tickets|tasks|features|items|endpoints|jiras?|issues|components|modules)${E}" \
   "${B}migrat${W}+${G40}(across|everywhere|all|the (whole )?(codebase|repo)|every (file|module|component))${E}" \
@@ -266,6 +270,13 @@ t_statusline() { any \
   "${B}status[[:space:]-]?(line|bar)${E}" \
   "${B}(enable|turn on|turn off|disable|show|hide|configure|set up|customi[sz]e)${G30}the bar${E}" \
   "${B}(context|tokens?)${G24}(footer|the bar)${E}"; }
+t_correction() { any \
+  "${B}i${S}+(already${S}+|just${S}+)?(told|asked)${S}+you${E}" \
+  "${B}(as|like)${S}+i${S}+(said|mentioned|told${S}+you|asked)${E}" \
+  "${B}(you|it)${S}+(keep|keeps|kept)${S}+(on${S}+)?${W}+ing${E}" \
+  "${B}(stop|quit)${S}+${W}+ing${E}" \
+  "${B}(how many times|not again|yet again|once again|every (single )?time)${E}" \
+  "${B}(you|it)${S}+(did|made|added|forgot)${G20}again${E}"; }
 t_magic() {
   case $PL in *"find out"*|*"look into"*|*"dig into"*|*"find information"*|*"tell me about"*|*"learn about"*) return 0 ;; esac
   any "${B}(research|investigate|analy[sz]e|explore|examine|assess|evaluate|discover|audit|study|survey|probe|benchmark)${E}"; }
@@ -295,8 +306,8 @@ case $LEAD in /*) MSG=$RENAME_MSG ;;                           # the prompt is a
     SKILL=migrate;  MSG="Magician: the /magician:migrate command has an AUDIT mode that walks a flow as a user, read-only, and ranks recommendations. It runs when the user types it."
   elif t_debug && ! transmute_hit; then
     SKILL=diagnose;    MSG="Magician: the magician:diagnose skill covers systematic debugging (evidence first, then a stated hypothesis, no change before evidence)."
-  elif t_weave; then
-    SKILL=weave;      MSG="Magician: the magician:weave skill covers delivering many similar items (tickets, files, features) as one guarded workflow."
+  elif t_batch; then
+    SKILL=build;      MSG="Magician: the magician:build skill covers delivering many similar items (tickets, files, features) as one guarded workflow."
   elif t_security && ! transmute_hit; then
     SKILL=security-scan;   MSG="Magician: the magician:security-scan skill covers read-only security review (OWASP Top 10, secrets, injection surfaces, dependencies)."
   elif t_perf && ! transmute_hit; then
@@ -309,6 +320,12 @@ case $LEAD in /*) MSG=$RENAME_MSG ;;                           # the prompt is a
     SKILL=status-bar; MSG="Magician: the magician:status-bar skill covers the Magician status line (enable, configure, disable)."
   elif [ "$SHORT" = 0 ] && t_magic; then
     SKILL=research;      MSG="Magician: the magician:research skill covers research and analysis requests."
+  fi
+  if [ -z "$MSG" ] && [ -d .workspace ] && t_correction; then
+    case "$(printf '%s' "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" | tr '[:upper:]' '[:lower:]')" in
+      false|0|no|off) ;;
+      *) MSG="Magician: this prompt reads like a correction the user has made before. ctx signal correction <slug> records which kind as one fixed word (tests-first, no-new-deps, naming, scope-creep, style, small-diffs, no-comments, commit-format, docs-update, error-handling, verify-before-done, ask-before-delete); it stores no prompt text, and a correction that fits none of the words is left unrecorded." ;;
+    esac
   fi ;;
 esac
 

@@ -213,7 +213,7 @@ class AgentDefinitionTests(unittest.TestCase):
         """`isolation: worktree` branches from the default branch, not the caller's HEAD, so it is
         wrong for a sequential in-place fix on a feature branch. No agent pins it in frontmatter;
         the fixer documents the per-call mode (branch from the review branch, return BRANCH) and
-        /scrutinize passes `isolation` on the call only for parallel fixes."""
+        the `/critique` fix rounds pass `isolation` on the call only for parallel fixes."""
         for path in agent_files():
             fields, _ = read_frontmatter(path)
             with self.subTest(agent=path.stem):
@@ -222,9 +222,9 @@ class AgentDefinitionTests(unittest.TestCase):
         self.assertIn('isolation: "worktree"', body)
         self.assertIn("git checkout -b fix/<finding-id> <review-branch>", body)
         self.assertRegex(body, r"(?m)^BRANCH: in-place \| fix/<finding-id>$")
-        scrutinize = (SKILLS / "scrutinize" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn('isolation: "worktree"', scrutinize)
-        self.assertIn("runs in place", scrutinize)
+        fix = (SKILLS / "critique" / "references" / "fix.md").read_text(encoding="utf-8")
+        self.assertIn('isolation: "worktree"', fix)
+        self.assertIn("runs in place", fix)
 
     def test_model_is_a_valid_value(self) -> None:
         for path in agent_files():
@@ -272,11 +272,14 @@ class AgentDefinitionTests(unittest.TestCase):
         self.assertFalse(dangling,
                          f"skills reference non-existent magician:<name> dispatch targets: {dangling}")
 
-        scrutinize = SKILLS / "scrutinize" / "SKILL.md"
-        self.assertTrue(scrutinize.exists(), "parallel-review skill 'scrutinize' is missing")
-        dispatched = {n for n in ref.findall(scrutinize.read_text(encoding="utf-8")) if n in agents}
-        self.assertTrue({"reviewer", "sentinel", "simplifier"} <= dispatched,
-                        f"scrutinize must dispatch the review-lens agents via Task; found {dispatched}")
+        review = SKILLS / "critique" / "SKILL.md"
+        self.assertTrue(review.exists(), "the review skill 'critique' is missing")
+        dispatched = {n for n in ref.findall(review.read_text(encoding="utf-8")) if n in agents}
+        self.assertTrue({"reviewer", "sentinel", "simplifier", "guardian", "verifier"} <= dispatched,
+                        f"critique must dispatch the review-lens agents; found {dispatched}")
+        fix = (SKILLS / "critique" / "references" / "fix.md").read_text(encoding="utf-8")
+        self.assertTrue({"fixer", "gatekeeper"} <= {n for n in ref.findall(fix) if n in agents},
+                        "the fix rounds dispatch the fixer and the gatekeeper")
 
 
 if __name__ == "__main__":

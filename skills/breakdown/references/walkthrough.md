@@ -13,31 +13,45 @@ identical and lints both pages).
 
 ```
 Header    title; one sentence: "Plan version 1, 7 steps in 3 waves, 3 can run in parallel, about
-          2.3 hours. Review state: in review; 7 pending."
+          2.3 hours. Review state: in review; 7 pending."; one status line after a click that the
+          session acts on ("Sent to Claude, continuing")
           [Ask Claude] [Show plan document] [Reject plan] [Approve plan]
-Controls  [Previous] [Next]  Step i / n, T<id> <layer>      [Play] [Restart] [Speed 1x]
-          [Expand all steps] [Keys and theme]
-Timeline  | Context | W1 Foundations | W2 Core | W3 Wire and verify |
-Map       one row per layer, separated by a hairline, with the layer name as a text label; components
-          as outlined boxes, edges as arrows; the current step's `touches` boxes get a 2 px accent
-          outline; a component with exists: false has a dashed outline and "+" before its name; legend
-Detail    one line of plain text (id, kind, layer, parallel or sequential), title, intent, files
-          (create / modify / test), RED test and its run command, GREEN sketch (monospace), verify
-          commands, risk, effort, depends on, review buttons
-Side      the contextual panel (below)
+Controls  [Previous] [Next]  Step i / n, T<id> <layer>      [Present] [Expand all steps] [Keys and theme]
+Steps     left column: a table with one row per step (id, title, wave, kind, risk, review state, and
+          for a `magician.plan/2` plan the requirement ids it covers) under an Overview row (Step 0).
+          The selected row has `aria-selected="true"` and an accent rule on its left edge
+Detail    right column, for the selected row: one line of plain text (id, kind, layer, wave, parallel
+          or sequential), title, intent, review buttons, then covers (`/2`), files (create / modify /
+          test), Red test and its run command, Green sketch (monospace), verify commands, risk and
+          rollback, effort, depends on, touches, and "What changed from v1 to v2" after a revision
+Coverage  `/2` plans only, under the step table: "Requirement coverage", one row per requirement with
+          the steps that cover it and the criteria they cite. A requirement without an active step
+          starts with the word "Warning:" (no step, not planned with its reason, or only deferred steps)
+Figures   under the step table: the figures for the selected step (below)
+Map       full width under both columns: one row per layer, separated by a hairline, with the layer
+          name as a text label; components as outlined boxes, edges as arrows; the selected step's
+          `touches` boxes get a 2 px accent outline; a component with exists: false has a dashed
+          outline and "+" before its name; legend
 All steps every step in order, read-only; hidden until "Expand all steps", always shown in print
 Footer    sources S1…Sn; transport note; version history (v1, v2, …)
 ```
 
-The page stacks to one column below 1008 px. Every control is reachable by keyboard and has a
-visible focus ring. Buttons are 32 px high with 8 px gaps, and 44 px under a coarse pointer; the
-wave tabs are 44 px. The step title and the player status are live regions; the map has a text
-description for screen readers. Nothing moves on load. With `prefers-reduced-motion` the dwell
-progress line and the revising spinner are off; Play still waits the dwell before advancing.
+The step table is the way to read and review a plan: at 1440×900 the first viewport holds the title,
+the review state, the table and the start of the selected step's intent and files. Select a row with
+a click, with `J` / `K` or Left / Right from anywhere, or with Up / Down while the table has focus;
+Enter moves focus to the detail. The table scrolls inside its card when a plan has more rows than
+fit, with the column heads kept in view.
+
+The two columns stack to one below 1008 px, in the order table, detail, coverage, figures, map; below
+720 px the table keeps the id, title, risk and review columns only. Every control is reachable by
+keyboard and has a visible focus ring. Buttons are 32 px high with 8 px gaps, and 44 px under a
+coarse pointer; the wave tabs are 44 px. The step title and the progress text are live regions; the
+map has a text description for screen readers. Nothing moves on load.
 
 Only two things are drawn as marks (a word in the state colour inside a thin outline): the review
 state (`pending`, `approved`, `changed, review again`, `deferred`, `edited by you`, `revising`) and
-the risk level. Ids, kinds, layers and waves are plain text. No text is smaller than 12 px.
+the risk level, both in the detail. In the table the same two are a coloured word (`changed`,
+`edited`), and ids, kinds, layers and waves are plain text. No text is smaller than 12 px.
 
 ## Print
 
@@ -45,26 +59,31 @@ Printing (or "Save as PDF") needs no preparation: the controls, the Ask Claude p
 single-step card are hidden, and every step is printed in order with its review state, on a white
 background, with no step split across pages where it fits.
 
-## Player
+## Present mode
 
-**Step 0 — Context** shows `context.summary`, the stack, the Global Constraints, the architecture
-map with every existing component in neutral, and the blast radius from `kg blast`. **Next** and
-**Previous** are the way to read the plan. **Play** is for presenting it: it walks the steps in
-`plan.md` order, the touched boxes take the accent outline, the timeline cursor
-moves across waves, the detail panel shows the step. Dwell is adaptive: 4 s plus 0.5 s per 40 words
-of the detail panel, clamped to 4–10 s at 1×, halved at 2×, doubled at 0.5×; a thin progress line
-on the current wave tab shows the remaining dwell. Deferred steps carry the "deferred" mark
-and are skipped by Play (Next and Previous still reach them).
+**Present** (or `P`) switches the page to a stepped walkthrough for showing the plan to other
+people: the step table and the coverage panel give way to the wave timeline, the map moves to the
+top, and **Play**, **Restart** and **Speed** appear next to Previous and Next. **Close
+presentation**, `P` or Esc returns to the review view; the selected step stays selected.
 
-## Side panel
+**Step 0, the overview,** shows `context.summary`, the stack, the Global Constraints, the
+architecture map with every existing component in neutral, and the blast radius from `kg blast`.
+**Play** walks the steps in `plan.md` order: the touched boxes take the accent outline, the timeline
+cursor moves across waves, the detail shows the step. Space starts Play from either view (it opens
+Present mode first) and pauses it. Dwell is adaptive: 4 s plus 0.5 s per 40 words of the detail,
+clamped to 4–10 s at 1×, halved at 2×, doubled at 0.5×; a thin progress line on the current wave tab
+shows the remaining dwell. Deferred steps carry the "deferred" mark and are skipped by Play (Next and
+Previous still reach them). With `prefers-reduced-motion` the dwell progress line and the revising
+spinner are off; Play still waits the dwell before advancing.
 
-| Step | Side panel shows |
+## Figures panel
+
+| Step | Figures panel shows |
 |---|---|
 | Context (Step 0) | Blast radius by directory, then the plan-level figures below |
 | any step with `diff_sketch` | The sketch, with `-`/`+` lines coloured |
 | `verify` kind, or `tests` layer | One sentence on the test cycle (failing test, pass, simplify) |
 | any step with `infographic` | The step's own figures (a table under four values, else bar / line / pie) |
-| any step with a `history[]` entry carrying `diff` | A "what changed" block |
 | every step | The critical-path Gantt with the current step highlighted |
 
 Empty state: "This step has no figures to show."
@@ -95,7 +114,7 @@ colour, at most 6 per chart.
 
 | Transport | When | Events go | State comes from |
 |---|---|---|---|
-| **local** | the companion served the page and injected `window.__MAGICIAN_LIVE = {v, token, base}` | `POST <base>/events` (JSON ≤ 8 KB) | `GET <base>/state` polled (ETag / 304) every 2 s while a step is revising, 10 s otherwise; `EventSource(<base>/events-stream)` when available; `GET <base>/plan.json` on a new version |
+| **local** | the companion served the page and injected `window.__MAGICIAN_LIVE = {v, token, base, gate, nonce}` | `POST <base>/events` (JSON ≤ 8 KB) | `GET <base>/state` polled (ETag / 304) every 2 s while a step is revising, 10 s otherwise; `EventSource(<base>/events-stream)` when available; `GET <base>/plan.json` on a new version |
 | **artifact** | no `__MAGICIAN_LIVE`, and `window.claude.use` exists (the page runs as a Claude Artifact) | `db.collection("events").add({…event, ts})` — one document per event | `db.doc("state/current").onSnapshot` (same shape as `state.json`) and `db.doc("plan/current").onSnapshot` (the plan JSON) |
 | **static** | neither, or `--static` | nowhere — every send composes a chat line (`T7: …`, `plan: …`) and copies it | nothing; marks stay in the tab |
 
@@ -146,7 +165,7 @@ panel's status line reads "Static: this page cannot reach the session. Reply in 
   holds — one level of nesting, sorted field names, exactly the order `plan-render diff` prints, minus
   `review.*` — and replaces the step objects in place: a changed step gets a **v<n>** badge
   (`data-badge="version"`), `review.status = changed` (the "changed, review again" mark and a note with a left rule) and a
-  **What changed from v1 to v2** block in the side panel: a field / before / after table plus the
+  **What changed from v1 to v2** block at the end of the step detail: a field / before / after table plus the
   `history[].summary` and `diff` the skill wrote. Steps the state lists in `changed` are marked the same
   way. The page jumps to the step it was waiting on. Local marks on unchanged steps survive. The page
   never reloads; the plan document dialog notes that it still shows the originally rendered version.
@@ -157,6 +176,13 @@ panel's status line reads "Static: this page cannot reach the session. Reply in 
 - **Approve plan** (header): always enabled while `status` is `draft`/`in_review` and no revision is
   in flight (a confirm sheet lists unreviewed steps); sends `plan.approved {v, steps: {T1: approved, …,
   T4: deferred}}` with every step's final status. **Reject plan** sends `plan.rejected {v, reason}`.
+- **After a click.** The local transport sends `nonce: LIVE.nonce` with every event. When the companion
+  accepts an approval, a rejection, a change request or an edit, the header status line reads "Sent to
+  Claude, continuing"; after an approval or a rejection the step buttons are disabled, because the gate
+  is answered. `409` means the plan was answered first somewhere else: the line reads "Already answered
+  in the terminal" (`source: chat`) or "Already answered", and every review control is disabled. `403`
+  reads "This page is out of date. Reload it." When the event stream closes after an approval the line
+  reads "Done here. You can close this tab."
 - **Ask Claude panel** (`H`): the status line starts with "Live:" or "Artifact:"; scope **This step** sends `step.change_request`, **Whole plan** sends
   `plan.change_request {text, v}`. `state.hint` (Claude's suggestion, shown once per distinct text),
   `state.notice` (system line) and every `state.messages[]` entry (Claude's replies, shown once per
@@ -234,8 +260,12 @@ starts a new line, Esc closes and returns focus to the button.
 
 | Key | Action |
 |---|---|
-| Space | Play / Pause |
+| J / K | Next / Previous step |
 | Left / Right | Previous / Next step |
+| Up / Down, Home / End | Move the selection while the step table has focus |
+| Enter (on a table row) | Move focus to the step detail |
+| P | Present mode on / off |
+| Space | Present and Play / Pause |
 | R | Restart from Step 0 |
 | S | Cycle speed: 1x, 2x, 0.5x |
 | A | Approve the current step |
@@ -244,16 +274,16 @@ starts a new line, Esc closes and returns focus to the button.
 | D | Defer / un-defer the current step |
 | H | Toggle the Ask Claude panel |
 | ? | Keys and theme panel |
-| Esc | Close the open sheet, dialog or panel |
+| Esc | Close the open sheet, dialog or panel, or Present mode |
 | Enter / Shift+Enter | Send / newline inside a sheet |
 
 Shortcuts are ignored while a text field, button or link has focus (so Space and Enter act on the
 control), and while a step is revising or the view is read-only.
 
-Tab order: header actions → controls → timeline (arrow keys move the cursor) → map (nodes are
-buttons; Enter opens the first step that touches the node) → detail → side panel → footer. A
-"Skip to step detail" link is first in the tab order. Live regions: the step title, the player
-status, the revising ring, the toast and `#livenote` (session notices).
+Tab order: header actions → controls → (Present mode: timeline) → step table (one stop: the selected
+row) → detail → map (nodes are buttons; Enter opens the first step that touches the node) → footer. A
+"Skip to step detail" link is first in the tab order. Live regions: the step title, the progress
+text, the status line after a click, the revising ring, the toast and `#livenote` (session notices).
 
 ## plan.workflow.js
 
@@ -261,7 +291,7 @@ status, the revising ring, the toast and `#livenote` (session notices).
 same plan: `meta` first (name `<feature>-plan`, one phase per wave), then per wave `phase()`,
 `parallel([…])` of `agent()` calls for the parallel steps, sequential `agent()` calls in dependency
 order, `log()` lines between phases; each prompt is the Task block from `plan.md` plus the Global
-Constraints and the bounded return schema from `skills/weave/references/template.md` (summary ≤
+Constraints and the bounded return schema from `skills/build/references/template.md` (summary ≤
 1200, `files_changed[]`, `commit`, `obstacles[]` with the 8 fields). Deferred steps are omitted.
 The generator never emits `Date.now()`, `Math.random()`, `new Date()` or `import()`, checks the
 file (balanced brackets, closed strings, forbidden tokens outside strings) and runs `node --check`

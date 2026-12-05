@@ -18,7 +18,7 @@ Take a verified feature branch through to a merged PR. Push, PR and merge are ir
 Check these yourself. Do not ask the user.
 
 - `/check` passed in *this* session, with output you can read in the conversation. **Never ship on stale evidence** ([`lore/verification.md`](../../lore/verification.md)).
-- The `/scrutinize` cycle is complete, or the request says to skip review.
+- The `/critique --fix` cycle is complete, or the request says to skip review.
 
 When one is missing, run it first (step 2 covers `/check`).
 
@@ -32,9 +32,9 @@ Gates: the ship summary, once, before the first push. Everything else runs witho
 
 ### 1. Simplify pass
 
-Skip this step when `/scrutinize` ran in this session on this diff: its simplifier lens did the work.
+Skip this step when `/critique` ran in this session on this diff: its simplifier lens did the work.
 
-Check for the project's pre-commit skills: `.claude/skills/verify/SKILL.md` and `.claude/skills/simplify/SKILL.md`. Claude Code runs a non-bundled skill named `verify` or `simplify` before every commit. `/setup` writes both as short delegators to `/check` and to `/scrutinize --lens simplifier`.
+Check for the project's pre-commit skills: `.claude/skills/verify/SKILL.md` and `.claude/skills/simplify/SKILL.md`. Claude Code runs a non-bundled skill named `verify` or `simplify` before every commit. `/setup` writes both as short delegators to `/check` and to `/critique --lens simplifier`.
 
 - **Both present:** skip this step and step 2. The commit in step 4 runs them. Read their output when the commit returns, and fix any `Important` finding before the ship summary.
 - **Only `verify` present:** run the pass below, and let the commit run `verify` in place of step 2.
@@ -101,7 +101,7 @@ Run `gh pr checks <pr> --watch` with the Bash tool's background option. On a fai
 
 ### 8. Review comments
 
-When reviewers comment: `/scrutinize` processes and fixes them, `/check` runs because the tree changed, then push. The `/scrutinize` round ledger keeps a closed finding closed. The platform's own review (`/code-review`, the `@claude review` GitHub flow) is an alternative: [`lore/deep/review.md#platform-surfaces`](../../lore/deep/review.md#platform-surfaces).
+When reviewers comment: `/critique --fix` processes and fixes them, `/check` runs because the tree changed, then push. The `/critique` round ledger keeps a closed finding closed. The platform's own review (`/code-review`, the `@claude review` GitHub flow) is an alternative: [`lore/deep/review.md#platform-surfaces`](../../lore/deep/review.md#platform-surfaces).
 
 ### 9. Merge (after **Ship it**, when auto-merge is off)
 

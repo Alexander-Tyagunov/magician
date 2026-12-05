@@ -21,9 +21,11 @@ EVALS = ROOT / "evals"
 
 # Sizes of the non-router skills before batch 6. Fold-first must not grow them: detail goes to
 # lore/fold-first.md and the skills' references/.
-# Ceilings for the three skills that were already over the router cap before batch 6. Raised once,
+# Ceiling for the build skill, which was already over the router cap before batch 6. Raised once,
 # on 2026-11-02, for the rules the paid eval run showed were missing (EvalRegressionRuleTests).
-SIZE_BEFORE = {"scrutinize": 11533, "build": 14329, "weave": 12270}
+# 6.0 merged scrutinize into critique (a router, held to ROUTER_CAP) and weave into build: the two
+# old bodies are build's references/engine-*.md, and the ceiling of build did not move.
+SIZE_BEFORE = {"build": 14329}
 ROUTER_CAP = 8192
 
 
@@ -114,30 +116,61 @@ class SkillWiringTests(unittest.TestCase):
         fork = section(read("lore/deep/review.md"), "Fork or fresh")
         self.assertIn("fold-first", fork)
 
-    def test_scrutinize_measures_then_folds(self) -> None:
-        md = read("skills/scrutinize/SKILL.md")
-        p1 = section(md, "Phase 1")
-        self.assertIn("--shortstat", p1)
-        self.assertIn("lore/fold-first.md", p1)
-        self.assertIn("agents/<lens>.md", p1)
-        self.assertLess(p1.index("**Small diff"), p1.index("**Larger diff"))
-        self.assertIn("magician:gatekeeper", md, "the fresh final gate stays")
+    def test_the_fix_rounds_measure_then_fold(self) -> None:
+        """6.0: /scrutinize is `/critique --fix`. The measured small path is Phase 2 of the router,
+        the branch-diff commands are in dispatch.md, and the fix rounds keep the fresh final gate."""
+        p2 = section(read("skills/critique/SKILL.md"), "Phase 2")
+        self.assertIn("lore/fold-first.md", p2)
+        self.assertIn("agents/<lens>.md", p2)
+        self.assertLess(p2.index("**Small**"), p2.index("**Larger:**"))
+        self.assertIn("--lens <name>", p2)
+        dispatch = read("skills/critique/references/dispatch.md")
+        self.assertIn("git diff <base>...HEAD --shortstat", dispatch)
+        self.assertIn("/critique --lens simplifier", dispatch)
+        self.assertIn("magician:guardian", dispatch)
+        fix = read("skills/critique/references/fix.md")
+        self.assertIn("magician:gatekeeper", fix, "the fresh final gate stays")
+        self.assertRegex(fix, r"inline for a small diff, dispatched above the threshold")
+        self.assertFalse((SKILLS / "scrutinize").exists())
 
     def test_orchestrate_lists_inline_first_and_keeps_the_fan_out(self) -> None:
         md = read("skills/build/SKILL.md")
         engines = section(md, "Pick the right engine first")
-        first = next(l for l in engines.splitlines() if l.startswith("- "))
+        first, second, third = [l for l in engines.splitlines() if l.startswith("- ")][:3]
         self.assertIn("/tdd", first)
         self.assertIn("fold-first.md", first)
+        self.assertTrue(threshold(first))
+        self.assertRegex(second, r"up to 8 tasks[^\n]*references/engine-waves\.md")
+        self.assertRegex(third, r"more than 8 tasks, or a batch or sweep of similar items[^\n]*references/engine-workflow\.md")
+        self.assertIn("Measure, do not ask.", engines)
         cap = next(p for p in md.split("\n\n") if p.startswith("**Cap the fan-out.**"))
         self.assertIn("`Parallel: YES`", cap)
         self.assertIn("dispatched together", cap)
 
-    def test_weave_phase_zero_folds_first(self) -> None:
-        p0 = section(read("skills/weave/SKILL.md"), "Phase 0")
+    def test_the_workflow_engine_folds_first(self) -> None:
+        p0 = section(read("skills/build/references/engine-workflow.md"), "Phase 0")
         self.assertIn("**Fold first.**", p0)
         self.assertIn("lore/fold-first.md", p0)
         self.assertIn("/tdd", p0)
+        self.assertFalse((SKILLS / "weave").exists())
+
+    def test_build_is_a_thin_router_over_two_engine_references(self) -> None:
+        """6.0 amendment A6: the body is at most 6,000 estimated tokens (bytes / 4), each engine
+        reference is linked from SKILL.md (one level deep) and opens with a contents list when it
+        is over 100 lines."""
+        skill = SKILLS / "build" / "SKILL.md"
+        self.assertLessEqual(skill.stat().st_size / 4, 6000)
+        md = skill.read_text(encoding="utf-8")
+        for name in ("engine-waves.md", "engine-workflow.md", "template.md"):
+            ref = SKILLS / "build" / "references" / name
+            with self.subTest(reference=name):
+                self.assertTrue(ref.is_file())
+                text = ref.read_text(encoding="utf-8")
+                if name != "template.md":
+                    self.assertIn(f"(references/{name})", md)
+                if text.count("\n") > 100:
+                    self.assertRegex("\n".join(text.splitlines()[:6]), r"(?m)^Contents: ")
+        self.assertIn("(template.md)", read("skills/build/references/engine-workflow.md"))
 
     def test_non_router_skills_did_not_grow(self) -> None:
         for name, before in SIZE_BEFORE.items():
@@ -161,7 +194,7 @@ class FlowRuleTests(unittest.TestCase):
     F22): what is derived or defaulted is not asked, and each skill keeps the one gate in its row of
     lore/gates.md."""
 
-    SKILLS_A2 = ("diagnose", "research", "critique", "scrutinize", "security-scan", "setup", "postmortem")
+    SKILLS_A2 = ("diagnose", "research", "critique", "security-scan", "setup", "postmortem")
 
     @staticmethod
     def body(name: str) -> str:
@@ -199,13 +232,25 @@ class FlowRuleTests(unittest.TestCase):
             self.assertIn(needle, dialect)
         self.assertIn("Skill(magician:critique)", read("skills/critique/references/monitor-mode.md"))
 
-    def test_scrutinize_fixes_by_default_and_asks_only_to_close(self) -> None:
-        md = self.body("scrutinize")
-        self.assertIn("Fixing the `Important` findings is the default", section(md, "Phase 1"))
-        self.assertNotIn("AskUserQuestion", section(md, "Phase 1"))
-        self.assertEqual(md.count("AskUserQuestion"), 1)
-        close = next(p for p in md.split("\n\n") if p.startswith("**Close without a fix.**"))
+    def test_the_fix_rounds_need_no_approval_and_ask_only_to_close(self) -> None:
+        """6.0: `/critique --fix` (the old /scrutinize). The report is shown, not approved; the fix
+        rounds ask one question, to close an Important finding without a fix. The other mention of
+        the question tool in fix.md is the push HARD-GATE, a write gate."""
+        p6 = section(self.body("critique"), "Phase 6")
+        self.assertIn("Run them with `--fix`.", p6)
+        self.assertIn("never offer the fix as a question", p6)
+        self.assertIn("references/fix.md", p6)
+        fix = read("skills/critique/references/fix.md")
+        when = section(fix, "When the fixes run")
+        self.assertIn("It is shown, not approved: do not ask whether to fix.", when)
+        self.assertNotIn("AskUserQuestion", when)
+        self.assertEqual(fix.count("AskUserQuestion"), 2)
+        close = next(p for p in fix.split("\n\n") if p.startswith("**Close without a fix.**"))
         self.assertIn("AskUserQuestion", close)
+        self.assertIn("This is the only question the fix rounds ask.", fix)
+        push = fix.split("<HARD-GATE>", 1)[1].split("</HARD-GATE>", 1)[0]
+        self.assertIn("AskUserQuestion", push)
+        self.assertIn("A push publishes.", push)
 
     def test_unravel_gathers_evidence_before_the_hypothesis(self) -> None:
         md = self.body("diagnose")
@@ -259,7 +304,6 @@ class HighTierTests(unittest.TestCase):
         self.assertIn(self.RULE, read("lore/fold-first.md"))
         self.assertIn(self.RULE, section(read("skills/critique/SKILL.md"), "Phase 2"))
         self.assertIn(self.RULE, read("skills/critique/references/depth-and-research.md"))
-        self.assertIn(self.RULE, section(read("skills/scrutinize/SKILL.md"), "Phase 1"))
 
     def test_the_inline_eval_is_not_high_tier(self) -> None:
         prompt = read("evals/small-diff-stays-inline/prompt.md")
@@ -314,9 +358,9 @@ class ObstaclesAndQuestionsTests(unittest.TestCase):
     def test_worker_questions_are_batched_into_one_call(self) -> None:
         self.assertIn("`NEXT`", self.consumer)
         self.assertIn("ONE `AskUserQuestion`", self.consumer)
-        for skill in ("build", "weave"):
-            md = read(f"skills/{skill}/SKILL.md")
-            with self.subTest(skill=skill):
+        for rel in ("skills/build/SKILL.md", "skills/build/references/engine-workflow.md"):
+            md = read(rel)
+            with self.subTest(file=rel):
                 self.assertIn("NEXT", md)
                 self.assertIn("ONE `AskUserQuestion`", md)
 
@@ -337,12 +381,10 @@ class ThirdPartyTextTests(unittest.TestCase):
 
 class CostTests(unittest.TestCase):
     def test_completion_signals_carry_an_optional_cost_clause(self) -> None:
-        for skill in ("build", "weave"):
-            body = section(read(f"skills/{skill}/SKILL.md"), "Completion Signal")
-            with self.subTest(skill=skill):
-                self.assertIn("cost ≈ $X (session delta)", body)
-                self.assertIn("$.session.usage()", body)
-                self.assertRegex(body, r"Omit the clause")
+        body = section(read("skills/build/SKILL.md"), "Completion Signal")
+        self.assertEqual(body.count("cost ≈ $X (session delta)"), 2, "the wave signal and the Workflow signal")
+        self.assertIn("$.session.usage()", body)
+        self.assertRegex(body, r"Omit the clause")
 
 
 class ApprovalTests(unittest.TestCase):
@@ -389,7 +431,8 @@ class EvalRegressionRuleTests(unittest.TestCase):
 
     def test_a_fix_request_is_the_approval(self) -> None:
         # scrutinize-fixes-seeded-bug: the run stopped at the approval question and fixed nothing.
-        self.assertIn("When the request itself already says to fix", self._read("skills/scrutinize/SKILL.md"))
+        self.assertIn("When the request itself already says to fix", self._read("skills/critique/SKILL.md"))
+        self.assertIn("When the request itself already says to fix", self._read("skills/critique/references/fix.md"))
 
     def test_a_missing_input_is_needs_context(self) -> None:
         # obstacles-on-missing-input: a missing spec was reported as BLOCKED.

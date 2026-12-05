@@ -67,7 +67,7 @@ Codex and other agents read `AGENTS.md`. Claude Code reads it through the `@AGEN
 
 Skip every write below that the reply did not select.
 
-**`REVIEW.md`**: write it as [`references/file-templates.md`](references/file-templates.md#step-6-reviewmd) says, if the file does not exist. `/critique` and `/scrutinize` read it before every review.
+**`REVIEW.md`**: write it as [`references/file-templates.md`](references/file-templates.md#step-6-reviewmd) says, if the file does not exist. `/critique` reads it before every review.
 
 **`.claude/skills/verify/SKILL.md`** and **`.claude/skills/simplify/SKILL.md`**: since Claude Code 2.1.286, a non-bundled skill named `verify` or `simplify` that Claude may invoke runs before each commit. Write each selected delegator exactly as [`references/file-templates.md`](references/file-templates.md#step-6-pre-commit-skills) gives it, if the file does not exist. It must stay model-invocable (no `disable-model-invocation`), or the pre-commit run does not happen. Then tell the user the two notes in that reference.
 

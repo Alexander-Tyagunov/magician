@@ -30,7 +30,7 @@ Path: `.workspace/local/security/findings.jsonl`. It is never committed: `.works
 - Run a full scan weekly, and before each release. Run the first scan as a baseline before you act on any finding.
 - Platform option: Claude Security scheduled scans, where the organization has them, run the scan on the platform's schedule.
 - Local fallback: `/loop 1w /security-scan` in a session that stays open. Scheduled or unattended runs follow [`lore/unattended.md`](../../../lore/unattended.md).
-- A fix is a bounded patch on a branch, opened as a PR and reviewed like any other change (`/scrutinize` or `/critique`). `/security-scan` itself never changes code.
+- A fix is a bounded patch on a branch, opened as a PR and reviewed like any other change (`/critique`). `/security-scan` itself never changes code.
 
 ## Close the class, not only the instance
 

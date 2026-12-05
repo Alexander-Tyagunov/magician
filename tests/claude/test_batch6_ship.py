@@ -330,7 +330,7 @@ class TestBatch6Fixes(unittest.TestCase):
         self.assertNotIn("keep each approach in line", read("skills/spec/references/gates.md"))
 
 
-SPINE = ("deliver", "spec", "breakdown", "weave", "build", "worktree")
+SPINE = ("deliver", "spec", "breakdown", "build", "worktree")
 
 
 def body_of(name: str) -> str:
@@ -441,11 +441,12 @@ class TestSpineFlow(unittest.TestCase):
         self.assertIn("untrusted", read("skills/breakdown/references/revision-rules.md"))
 
     def test_an_approved_plan_is_not_approved_again(self) -> None:
-        weave = read("skills/weave/SKILL.md")
-        self.assertRegex(weave, r"`status: approved`, the approval already happened")
-        self.assertNotIn("Show the plan and get a go", weave)
+        workflow = read("skills/build/references/engine-workflow.md")
+        self.assertRegex(workflow, r"`status: approved`, the approval already happened")
+        self.assertNotIn("Show the plan and get a go", workflow)
         orch = read("skills/build/SKILL.md")
         self.assertIn("An approved plan is not approved again", orch)
+        self.assertNotIn("Show the plan and get a go", orch)
         worktree = read("skills/worktree/SKILL.md")
         self.assertIn("without asking", worktree)
         self.assertNotIn("Wait for their answer", worktree)
@@ -486,18 +487,19 @@ class TestSimulationFixes(unittest.TestCase):
         self.assertIn("not before the decision gate", claim)
         self.assertIn("after the approval", read("skills/spec/references/gates.md").split("## Decision record", 1)[1])
 
-    def test_weave_and_manifest_agree_on_an_approved_plan(self) -> None:  # item 2
-        weave = read("skills/weave/SKILL.md")
-        when = weave.split("## When to use", 1)[1].split("\n## ", 1)[0]
-        self.assertNotIn("existing blueprint", when)
-        self.assertRegex(when, r"approved plan with many similar units runs here")
-        self.assertRegex(read("skills/deliver/SKILL.md"), r"many similar units, use `/weave` on the plan folder")
+    def test_build_and_deliver_agree_on_an_approved_plan(self) -> None:  # item 2
+        engines = read("skills/build/SKILL.md").split("## Pick the right engine first", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("existing blueprint", engines)
+        workflow = next(l for l in engines.splitlines() if l.startswith("- **One native Workflow:**"))
+        self.assertRegex(workflow, r"approved plan with many similar units runs here")
+        self.assertRegex(read("skills/deliver/SKILL.md"),
+                         r"A plan above 8 tasks, or one with many similar units, runs as the plan's Workflow\.")
 
-    def test_scrutinize_claims_no_pre_approval_for_git_diff(self) -> None:  # item 3
-        text = read("skills/scrutinize/SKILL.md")
-        front, body = text.split("---", 2)[1:]
+    def test_critique_claims_no_pre_approval_for_git_diff(self) -> None:  # item 3
+        front = read("skills/critique/SKILL.md").split("---", 2)[1]
         self.assertNotIn("git diff", front, "read-only git needs no grant, and a redirect must not get one")
-        step = body.split("1. **Collect the scope", 1)[1].split("\n2. ", 1)[0]
+        dispatch = read("skills/critique/references/dispatch.md")
+        step = dispatch.split("**A branch diff.**", 1)[1].split("\n\n", 1)[0]
         self.assertNotIn("matches the pre-approval", step)
         self.assertRegex(step, r"`git diff` is read-only[^\n]*the redirect[^\n]*prompts")
 
@@ -508,7 +510,7 @@ class TestSimulationFixes(unittest.TestCase):
         self.assertRegex(ui, r'header: "Mockup" and options: \*\*Approve \(Recommended\)\*\* \(')
 
     def test_plan_script_review_runs_in_the_callers_review_phase(self) -> None:  # item 6
-        gate = read("skills/weave/SKILL.md").split("<HARD-GATE>", 1)[1].split("</HARD-GATE>", 1)[0]
+        gate = read("skills/build/references/engine-workflow.md").split("<HARD-GATE>", 1)[1].split("</HARD-GATE>", 1)[0]
         four = next(l for l in gate.splitlines() if l.startswith("4. "))
         self.assertRegex(four, r"`plan\.workflow\.js` has one implement agent per step[^\n]*caller's review phase")
 
@@ -598,7 +600,7 @@ class TestSurfaces(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, step9)
         self.assertNotIn("AskUserQuestion", step9)
-        for name in ("breakdown", "build", "weave"):
+        for name in ("breakdown", "build"):
             with self.subTest(skill=name):
                 text = read(f"skills/{name}/SKILL.md")
                 self.assertIn(".workspace/shared/", text)

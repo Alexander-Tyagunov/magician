@@ -7,9 +7,17 @@
 # next session reads it back, so each one is stored as plain reference text: at most 120
 # characters, with links, backquotes and control, zero-width and direction-changing characters
 # removed. Off when the user sets the "session_history" plugin option to false.
+# Learning (its own option, "learning"): in a project that has a .workspace folder, one row per
+# session goes to .workspace/local/memory/signals.jsonl, {"key":"session","kind":"session",
+# "session":<id>,"day":<date>}. It is the count of sessions the repeat rate is measured against and
+# holds nothing else.
 # Plain bash; always exits 0.
 export LC_ALL=C
-case "${CLAUDE_PLUGIN_OPTION_SESSION_HISTORY:-true}" in false|0|no|off) exit 0 ;; esac
+HISTORY=1
+case "${CLAUDE_PLUGIN_OPTION_SESSION_HISTORY:-true}" in false|0|no|off) HISTORY=0 ;; esac
+LEARNING=1
+case "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" in false|False|FALSE|0|no|off) LEARNING=0 ;; esac
+[ "$HISTORY" = 0 ] && [ "$LEARNING" = 0 ] && exit 0
 
 INPUT=$(cat 2>/dev/null) || exit 0
 DATA=${CLAUDE_PLUGIN_DATA:-}
@@ -32,6 +40,16 @@ json_escape() {
 # Work in the session's project directory when the payload names a plain existing path.
 re_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
 if [[ $INPUT =~ $re_cwd ]] && [ -d "${BASH_REMATCH[1]}" ]; then cd "${BASH_REMATCH[1]}" 2>/dev/null || exit 0; fi
+
+# ---- learning: this session counts once ----
+SIGNALS=.workspace/local/memory/signals.jsonl
+if [ "$LEARNING" = 1 ] && [ -d .workspace ] && [ ! -L .workspace ] && [ ! -L .workspace/local ] && [ ! -L "$SIGNALS" ]; then
+  ROW="{\"key\":\"session\",\"kind\":\"session\",\"session\":\"$SID\","
+  if ! grep -q -F "$ROW" "$SIGNALS" 2>/dev/null; then
+    mkdir -p .workspace/local/memory 2>/dev/null && printf '%s"day":"%s"}\n' "$ROW" "$(date -u +%Y-%m-%d)" >> "$SIGNALS" 2>/dev/null
+  fi
+fi
+[ "$HISTORY" = 1 ] || exit 0
 
 DIR="$DATA/chronicle"
 mkdir -p "$DIR" "$DATA/sessions" 2>/dev/null || exit 0

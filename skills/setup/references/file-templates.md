@@ -43,7 +43,7 @@ disableGit: false
 
 ## Step 6: REVIEW.md
 
-If `REVIEW.md` does not exist, create it from the template part of [`skills/critique/references/review-md-template.md`](../../critique/references/review-md-template.md) (everything below its marker line). Fill `<repository name>` and, from the detected stack, the obvious skip paths (lock files, generated folders, vendored code). Leave the other placeholders for the code owners and say so. `/critique` and `/scrutinize` read it before every review ([`lore/review.md`](../../../lore/review.md)). If the file exists, leave it as it is.
+If `REVIEW.md` does not exist, create it from the template part of [`skills/critique/references/review-md-template.md`](../../critique/references/review-md-template.md) (everything below its marker line). Fill `<repository name>` and, from the detected stack, the obvious skip paths (lock files, generated folders, vendored code). Leave the other placeholders for the code owners and say so. `/critique` reads it before every review ([`lore/review.md`](../../../lore/review.md)). If the file exists, leave it as it is.
 
 ## Step 6: pre-commit skills
 
@@ -67,12 +67,12 @@ If the magician plugin is not installed, run the project's own test, lint and bu
 ```markdown
 ---
 name: simplify
-description: Pre-commit simplification pass for this project. Claude Code runs it before each commit. Delegates to magician's scrutinize skill.
+description: Pre-commit simplification pass for this project. Claude Code runs it before each commit. Delegates to magician's critique skill.
 ---
 
 # simplify
 
-Run the magician `scrutinize` skill with `--lens simplifier` (`/magician:scrutinize --lens simplifier`) on the diff about to be committed.
+Run the magician `critique` skill with `--lens simplifier` (`/magician:critique --lens simplifier`) on the diff about to be committed.
 Fix any Important finding before the commit. Skip Nits.
 If the magician plugin is not installed, say so and stop.
 ```

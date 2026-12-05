@@ -65,6 +65,7 @@ header.top h1{font-size:24px;line-height:1.25;margin:0}
 .controls{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
 .controls .grow{flex:1}
 .progress{color:var(--ink-2);margin-left:var(--s2)}
+html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline{display:none}
 .timeline{display:flex;margin-top:var(--s2);border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);overflow:hidden}
 .tl{flex:1;min-height:44px;min-width:44px;border:0;border-left:1px solid var(--line);border-bottom:2px solid transparent;background:transparent;color:var(--ink-2);padding:var(--s1) var(--s3);text-align:left;cursor:pointer;position:relative;display:flex;flex-direction:column;justify-content:center}
 .tl:first-child{border-left:0}
@@ -74,8 +75,35 @@ header.top h1{font-size:24px;line-height:1.25;margin:0}
 .tl[aria-current="step"]{color:var(--ink);border-bottom-color:var(--accent)}
 .tl[aria-current="step"] .t{font-weight:600}
 .tl .bar{position:absolute;left:0;top:0;height:2px;background:var(--ink-3);width:0}
-.main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4);margin-top:var(--s4)}
+.main{display:grid;grid-template-columns:minmax(0,13fr) minmax(0,12fr);gap:var(--s4);margin-top:var(--s3);align-items:start}
+.lcol{display:flex;flex-direction:column;gap:var(--s4);min-width:0}
 .map{grid-column:1/-1}
+[data-view="present"] .steps,[data-view="present"] .coverage{display:none}
+[data-view="present"] .map{order:-1}
+[data-view="present"] .lcol{order:1}
+.steps{padding:0;overflow:hidden}
+.steps>.label{padding:var(--s2) var(--s4)}
+.stepscroll{max-height:calc(100vh - 208px);min-height:160px;overflow:auto;border-top:1px solid var(--line)}
+.steptable{border-collapse:separate;border-spacing:0;width:100%}
+.steptable th,.steptable td{padding:5px var(--s2);text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+.steptable thead th{position:sticky;top:0;background:var(--surface);font-size:13px;color:var(--ink-2)}
+.steptable th:first-child,.steptable td:first-child{padding-left:14px;border-left:2px solid transparent}
+.steptable th:last-child,.steptable td:last-child{padding-right:var(--s4)}
+.steptable tbody:last-child tr:last-child td{border-bottom:0}
+.steptable tbody tr{cursor:pointer}
+.steptable tbody tr:hover,.steptable tr[aria-selected="true"]{background:var(--sunk)}
+.steptable tr[aria-selected="true"] td:first-child{border-left-color:var(--accent)}
+.steptable tr[aria-selected="true"] .t{font-weight:600}
+.steptable tr:focus-visible{outline-offset:-2px}
+.steptable td{font-size:13px;white-space:nowrap}
+.steptable td.t{font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.steptable td.cv{white-space:normal}
+.coverage .facts th,.coverage .facts td{vertical-align:top}
+.coverage .facts th{white-space:nowrap}
+.coverage .facts td{overflow-wrap:anywhere}
+.coverage thead th{font-weight:600;color:var(--ink-2);font-size:13px;border-top:0}
+.sendnote{margin:var(--s1) 0 0;white-space:normal}
+.sendnote:empty{display:none}
 #map{overflow-x:auto;margin-top:var(--s1)}
 .map svg{display:block}
 .band{stroke:var(--line);stroke-width:1}
@@ -97,12 +125,13 @@ header.top h1{font-size:24px;line-height:1.25;margin:0}
 .stepmeta{margin:0;font-size:13px;color:var(--ink-2)}
 .detail h2,#allsteps article h2{font-size:20px;line-height:1.3;margin:var(--s1) 0 var(--s2)}
 .detail p,#allsteps p{max-width:72ch;margin:0 0 var(--s2)}
-.kv{display:grid;grid-template-columns:104px minmax(0,1fr);gap:var(--s1) var(--s4);margin:var(--s3) 0 0}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s1) var(--s4);margin:var(--s3) 0 0;padding-top:var(--s3);border-top:1px solid var(--line)}
 .kv dt{color:var(--ink-3)}
 .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .kv ul{margin:0;padding-left:1.1em}
 .dim{color:var(--ink-3)}
-.toolbar{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line);align-items:center}
+.toolbar{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3);align-items:center}
+.detail h3{margin:var(--s4) 0 var(--s2);padding-top:var(--s3);border-top:1px solid var(--line);font-size:14px;line-height:1.5}
 .toolbar .status{margin-left:auto}
 .side h3{margin:0 0 var(--s2);font-size:14px;line-height:1.5}
 .side .block+.block{margin-top:var(--s5)}
@@ -205,16 +234,21 @@ footer{margin-top:var(--s5);padding-top:var(--s3);border-top:1px solid var(--lin
 #allsteps[hidden]{display:none}
 #allsteps article{margin-top:var(--s3)}
 @media (pointer:coarse){.btn,.themepick select{min-height:44px;min-width:44px}.helper-scope label{min-height:44px}}
-@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
+@media (max-width:719px){.steptable .opt{display:none}}
+@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.lcol{display:contents}.steps{order:1}#detail{order:2}.coverage{order:3}.side{order:4}.map{order:5}.stepscroll{max-height:none}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.ring circle.arc{stroke-dasharray:160 0}}
 @media print{
-.skip,.actions,.player .controls,.help,.legend,#detail,.side,.helper,.toast,.sheet-bg,#modenote{display:none!important}
+.skip,.actions,.player .controls,.help,.legend,#detail,.side,.helper,.toast,.sheet-bg,#modenote,#sendnote,.timeline{display:none!important}
+.steps,.coverage{display:block!important}
+.lcol{display:block}
+.stepscroll{max-height:none;overflow:visible}
+.steptable thead th{position:static}
 #allsteps,#allsteps[hidden]{display:block!important}
 .wrap{max-width:none;padding:0}
 .main{display:block}
 .card{border:0;border-radius:0;padding:0}
 #allsteps article{break-inside:avoid;border-top:1px solid var(--line);padding-top:var(--s3)}
-.timeline,.map{break-inside:avoid}
+.steps,.coverage,.map{break-inside:avoid;margin-top:var(--s3)}
 a[href^="http"]::after{content:" (" attr(href) ")"}
 }
 </style>
@@ -231,6 +265,7 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
   <div>
     <h1 id="title">Release 4.18.0 — static plan walkthrough</h1>
     <p class="meta"><span id="ver"></span> <span id="counts"></span> Review state: <span class="state" id="planstatus"></span>; <span id="tally" aria-live="polite"></span>.</p>
+    <p class="sendnote state" id="sendnote" role="status" aria-live="polite"></p>
   </div>
   <div class="actions">
     <button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>
@@ -240,38 +275,45 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
   </div>
 </header>
 
-<section class="player" aria-label="Player">
+<section class="player" aria-label="View controls">
   <div class="controls">
     <button class="btn" id="prev">Previous</button>
     <button class="btn" id="next">Next</button>
+    <button class="btn ponly" id="play" aria-pressed="false">Play</button>
+    <button class="btn ponly" id="restart">Restart</button>
+    <button class="btn ponly" id="speed">Speed 1x</button>
     <span class="progress" id="progress" aria-live="polite"></span>
     <span class="grow"></span>
-    <button class="btn" id="play" aria-pressed="false">Play</button>
-    <button class="btn" id="restart">Restart</button>
-    <button class="btn" id="speed">Speed 1x</button>
+    <button class="btn" id="present" aria-pressed="false" aria-controls="timeline">Present</button>
     <button class="btn" id="expandall" aria-pressed="false" aria-controls="allsteps">Expand all steps</button>
     <button class="btn" id="helpbtn" aria-expanded="false" aria-controls="help">Keys and theme</button>
   </div>
   <div class="help" id="help">
-    <dl><dt><span class="kbd">Left</span> <span class="kbd">Right</span></dt><dd>Previous or next step</dd><dt><span class="kbd">A</span></dt><dd>Approve step</dd><dt><span class="kbd">C</span></dt><dd>Request change</dd><dt><span class="kbd">E</span></dt><dd>Edit step</dd><dt><span class="kbd">D</span></dt><dd>Defer step</dd><dt><span class="kbd">H</span></dt><dd>Ask Claude panel</dd><dt><span class="kbd">Space</span></dt><dd>Play or pause</dd><dt><span class="kbd">R</span></dt><dd>Restart</dd><dt><span class="kbd">S</span></dt><dd>Cycle speed</dd><dt><span class="kbd">?</span></dt><dd>This help</dd><dt><span class="kbd">Esc</span></dt><dd>Close a dialog or panel</dd></dl>
+    <dl><dt><span class="kbd">J</span> <span class="kbd">K</span></dt><dd>Next or previous step</dd><dt><span class="kbd">Left</span> <span class="kbd">Right</span></dt><dd>Previous or next step</dd><dt><span class="kbd">Up</span> <span class="kbd">Down</span></dt><dd>Move in the step table</dd><dt><span class="kbd">Enter</span></dt><dd>Go to the detail of the selected row</dd><dt><span class="kbd">A</span></dt><dd>Approve step</dd><dt><span class="kbd">C</span></dt><dd>Request change</dd><dt><span class="kbd">E</span></dt><dd>Edit step</dd><dt><span class="kbd">D</span></dt><dd>Defer step</dd><dt><span class="kbd">H</span></dt><dd>Ask Claude panel</dd><dt><span class="kbd">P</span></dt><dd>Present, step by step</dd><dt><span class="kbd">Space</span></dt><dd>Present and play, or pause</dd><dt><span class="kbd">R</span></dt><dd>Restart</dd><dt><span class="kbd">S</span></dt><dd>Cycle speed</dd><dt><span class="kbd">?</span></dt><dd>This help</dd><dt><span class="kbd">Esc</span></dt><dd>Close a dialog, a panel or the presentation</dd></dl>
     <div class="themepick"><label for="theme">Theme</label><select id="theme"><option value="auto">Follow the system</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
   </div>
   <div class="timeline" id="timeline" role="tablist" aria-label="Waves"></div>
 </section>
 
 <div class="main">
-  <section class="card map" aria-labelledby="maphead">
-    <h2 class="label" id="maphead">What the plan touches</h2>
-    <div id="map"></div>
-    <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan, marked +</span><span><i class="sw active"></i>touched by this step</span><span><i class="sw done"></i>approved</span></div>
-  </section>
+  <div class="lcol">
+    <section class="card steps" aria-labelledby="stepshead">
+      <h2 class="label" id="stepshead">Steps</h2>
+      <div class="stepscroll"><table class="steptable" id="steptable" role="grid" aria-labelledby="stepshead"></table></div>
+    </section>
+    <section class="card side" aria-label="Figures for the selected step">
+      <div id="sidebody"></div>
+    </section>
+  </div>
 
   <section class="card detail" id="detail" aria-label="Step detail" tabindex="-1">
     <div id="detailbody"></div>
   </section>
 
-  <section class="card side" aria-label="Context panel">
-    <div id="sidebody"></div>
+  <section class="card map" aria-labelledby="maphead">
+    <h2 class="label" id="maphead">What the plan touches</h2>
+    <div id="map"></div>
+    <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan, marked +</span><span><i class="sw active"></i>touched by the selected step</span><span><i class="sw done"></i>approved</span></div>
   </section>
 </div>
 
@@ -499,7 +541,8 @@ const ctx=PLAN.context||{}; const comps=[]; const edges=[]; const layers=[];
 function deriveContext(){comps.length=0; edges.length=0; layers.length=0; (ctx.components||[]).filter(c=>c&&c.id).forEach(c=>comps.push(c)); (ctx.edges||[]).map(e=>Array.isArray(e)?e:[e.from,e.to]).filter(e=>e[0]&&e[1]).forEach(e=>edges.push(e)); comps.forEach(c=>{if(!layers.includes(c.layer)) layers.push(c.layer)}); steps.forEach(s=>{if(s.layer&&!layers.includes(s.layer)) layers.push(s.layer)})}
 deriveContext();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let cur=0, playing=false, speed=1, timer=null, dwellStart=0, dwellLen=0, raf=null;
+let cur=0, playing=false, presenting=false, speed=1, timer=null, dwellStart=0, dwellLen=0, raf=null;
+const V2=PLAN.schema==='magician.plan/2';
 const items=[{kind:'context',id:'context'}].concat(steps);
 let n=items.length;
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
@@ -533,7 +576,25 @@ function renderHeader(){
   $('#helpersend').disabled=link.readOnly; $('#helpersend').textContent=isLive()?'Send':'Copy chat line';
 }
 
-/* ---------- timeline ---------- */
+/* ---------- step table: the default view. One row per step; the selected row drives the detail and the map ---------- */
+const REVIEW_WORD={pending:['','pending'],approved:['ok','approved'],deferred:['warn','deferred'],edited:['accent','edited'],changed:['warn','changed'],revising:['accent','revising']};
+function waveOf(id){const w=(PLAN.waves||[]).find(x=>(x.steps||[]).includes(id)); return w?String(w.id):''}
+function renderTable(){
+  const t=$('#steptable'); const had=t.contains(document.activeElement);
+  const row=(s,k)=>{const i=k+1, on=i===cur, lvl=s.risk.level||'low', rw=REVIEW_WORD[s.review.status]||['',s.review.status];
+    return '<tr data-i="'+i+'" data-step="'+esc(s.id)+'" aria-selected="'+on+'" tabindex="'+(on?0:-1)+'"><td class="mono">'+esc(s.id)+'</td><td class="t">'+esc(s.title)+'</td><td class="opt">'+esc(waveOf(s.id))+'</td><td class="opt">'+esc(s.kind)+'</td><td><span class="state '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span></td><td>'+(rw[0]?'<span class="state '+rw[0]+'">'+esc(rw[1])+'</span>':'<span class="dim">'+esc(rw[1])+'</span>')+'</td>'+(V2?'<td class="opt mono cv">'+(esc((s.covers||[]).join(', '))||'<span class="dim">none</span>')+'</td>':'')+'</tr>'};
+  t.innerHTML='<thead><tr><th scope="col">Step</th><th scope="col">Title</th><th scope="col" class="opt">Wave</th><th scope="col" class="opt">Kind</th><th scope="col">Risk</th><th scope="col">Review</th>'+(V2?'<th scope="col" class="opt">Covers</th>':'')+'</tr></thead>'
+    +'<tbody><tr data-i="0" aria-selected="'+(cur===0)+'" tabindex="'+(cur===0?0:-1)+'"><td class="mono">0</td><td class="t" colspan="'+(V2?6:5)+'">Overview: what exists today and what this plan changes</td></tr></tbody>'
+    +'<tbody id="steprows">'+steps.map(row).join('')+'</tbody>';
+  const sel=t.querySelector('tr[aria-selected="true"]'); const sc=t.parentNode;
+  if(sel&&sc.scrollHeight>sc.clientHeight){const top=sel.offsetTop-t.tHead.offsetHeight, bot=sel.offsetTop+sel.offsetHeight; if(top<sc.scrollTop) sc.scrollTop=top; else if(bot>sc.scrollTop+sc.clientHeight) sc.scrollTop=bot-sc.clientHeight}
+  if(had&&sel) sel.focus({preventScroll:true});
+}
+function openDetail(){const d=$('#detail'); d.focus({preventScroll:true}); if(d.getBoundingClientRect().top<0||d.getBoundingClientRect().top>innerHeight*0.6) d.scrollIntoView({block:'start'})}
+$('#steptable').onclick=e=>{const tr=e.target.closest('tr[data-i]'); if(!tr) return; go(Number(tr.dataset.i)); const d=$('#detail').getBoundingClientRect(); if(d.top>innerHeight*0.6) $('#detail').scrollIntoView({block:'start'})};
+$('#steptable').onkeydown=e=>{const k=e.key; if(e.metaKey||e.ctrlKey||e.altKey) return; if(k==='ArrowDown'){e.preventDefault();go(cur+1)} else if(k==='ArrowUp'){e.preventDefault();go(cur-1)} else if(k==='Home'){e.preventDefault();go(0)} else if(k==='End'){e.preventDefault();go(n-1)} else if(k==='Enter'){e.preventDefault();openDetail()}};
+
+/* ---------- timeline (Present mode only) ---------- */
 function renderTimeline(){
   const tl=$('#timeline'); tl.innerHTML='';
   const groups=[{id:'ctx',title:'Context',count:1,idx:[0]}].concat((PLAN.waves||[]).map(w=>({id:w.id,title:w.title||'',count:(w.steps||[]).length,idx:(w.steps||[]).map(id=>items.findIndex(i=>i.id===id)).filter(i=>i>0)})));
@@ -583,29 +644,31 @@ function elapsedText(){const ms=revising?Math.max(0,Date.now()-revising.started)
 function contextHtml(live){
   return '<p class="stepmeta">Step 0, context</p><h2'+(live?' aria-live="polite"':'')+'>What exists today, and what this plan changes</h2><p>'+esc(ctx.summary||'')+'</p>'
     +'<dl class="kv"><dt>Spec</dt><dd class="mono">'+esc(PLAN.spec||'none')+'</dd>'+(ctx.stack&&ctx.stack.length?'<dt>Stack</dt><dd>'+esc(ctx.stack.join(', '))+'</dd>':'')+'<dt>Constraints</dt><dd>'+list(PLAN.constraints||[],true)+'</dd><dt>Waves</dt><dd>'+list((PLAN.waves||[]).map(w=>w.id+' '+(w.title||'')+': '+(w.steps||[]).join(', ')),true)+'</dd></dl>'
-    +(live?'<p class="dim">Press <span class="kbd">Right</span> or Next to walk the steps. Each step has its own review buttons'+(isLive()?'; Request change sends your text to the Claude session.':'; this page is static, so Request change composes a chat line you paste into the session.')+'</p>':'');
+    +(live?'<p class="dim">Select a step in the table, or press <span class="kbd">J</span> and <span class="kbd">K</span> to move through the steps. Each step has its own review buttons'+(isLive()?'; Request change sends your text to the Claude session.':'; this page is static, so Request change composes a chat line you paste into the session.')+'</p>':'');
 }
 /* One step as HTML. live=true is the interactive card (toolbar, revising indicator); live=false is the read-only copy in "all steps" and in print. */
 function stepHtml(s,live){
-    const deps=s.depends_on.length?esc(s.depends_on.join(', ')):'none';
+    const deps=s.depends_on.length?esc(s.depends_on.join(', ')):'none'; const w=waveOf(s.id);
     const lvl=s.risk.level||'low'; const risk='<span class="state mark '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span> '+esc(s.risk.note||'');
-    const busy=live&&s.review.status==='revising'; const last=s.history[s.history.length-1]; const waiting=busy&&revising&&revising.waiting; const off=busy||link.readOnly;
-    return '<p class="stepmeta"><span class="mono">'+esc(s.id)+'</span>, '+esc(s.kind)+(s.layer?' in the '+esc(s.layer)+' layer':'')+', '+(s.parallel?'can run in parallel':'runs in sequence')+(s.v>1?', plan version '+(live?'<span class="state accent" data-badge="version">v'+esc(s.v)+'</span>':'v'+esc(s.v)):'')+(live?'':'. Review state: '+statusChip(s))+'</p>'
+    const busy=live&&s.review.status==='revising'; const last=s.history[s.history.length-1]; const waiting=busy&&revising&&revising.waiting; const off=busy||link.readOnly||link.answered;
+    return '<p class="stepmeta"><span class="mono">'+esc(s.id)+'</span>, '+esc(s.kind)+(s.layer?' in the '+esc(s.layer)+' layer':'')+(w?', wave '+esc(w):'')+', '+(s.parallel?'can run in parallel':'runs in sequence')+(s.v>1?', plan version '+(live?'<span class="state accent" data-badge="version">v'+esc(s.v)+'</span>':'v'+esc(s.v)):'')+(live?'':'. Review state: '+statusChip(s))+'</p>'
     +'<h2'+(live?' aria-live="polite"':'')+'>'+esc(s.title)+'</h2><p>'+esc(s.intent)+'</p>'
     +(busy?(waiting?'<div class="banner" role="status" aria-live="polite">Waiting for Claude — check the session (no revision for 10 min). The request for '+esc(s.id)+' was sent; the step updates here when the plan is rebuilt.</div>':'<div class="revising" role="status" aria-live="polite"><svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/><circle class="arc" cx="20" cy="20" r="16"/></svg><div><b>Claude is revising '+esc(s.id)+'</b><br><span class="mono" id="elapsed">'+elapsedText()+'</span> elapsed. The step is rewritten, then plan.md and plan.html are rendered again.</div></div>'):'')
     +(s.review.status==='changed'?'<div class="banner">Changed in v'+(last&&Number(last.v)||s.v)+': '+esc(last?(last.summary||('fields changed: '+(last.changed||[]).join(', '))):'')+' Review and approve again.</div>':'')
     +(s.review.status==='edited'?'<div class="banner edit">Reviewer edit carried verbatim into plan.md: “'+esc(s.review.edited_text||s.review.note)+'”</div>':'')
-    +'<dl class="kv"><dt>Create</dt><dd>'+list(s.files.create)+'</dd><dt>Modify</dt><dd>'+list(s.files.modify)+'</dd><dt>Tests</dt><dd>'+list(s.files.test)+'</dd>'
-    +'<dt>RED</dt><dd><div class="mono">'+esc(s.red.test||'')+'</div>'+(s.red.code?'<pre class="cmd mono">'+esc(s.red.code)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.red.run||'')+'</div></dd>'
-    +'<dt>GREEN</dt><dd>'+(s.green.sketch?'<pre class="cmd mono">'+esc(s.green.sketch)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.green.run||s.red.run||'')+'</div></dd>'
-    +'<dt>Verify</dt><dd>'+s.verify.map(v=>'<pre class="cmd mono">$ '+esc(v)+'</pre>').join('')+'</dd>'
-    +'<dt>Risk</dt><dd>'+risk+'</dd><dt>Effort</dt><dd>'+num(s.effort.minutes)+' min</dd><dt>Depends on</dt><dd>'+deps+'</dd><dt>Touches</dt><dd>'+esc(s.touches.join(', ')||'none')+'</dd></dl>'
     +(live?'<div class="toolbar" role="group" aria-label="Review '+esc(s.id)+'">'
     +'<button class="btn'+(s.review.status==='approved'?' on':'')+'" type="button" data-act="approve" aria-pressed="'+(s.review.status==='approved')+'"'+(off?' disabled':'')+'>'+(s.review.status==='approved'?'Approved':'Approve')+'</button>'
     +'<button class="btn" type="button" data-act="change"'+(off?' disabled':'')+'>Request change</button>'
     +'<button class="btn" type="button" data-act="edit"'+(off?' disabled':'')+'>Edit</button>'
     +'<button class="btn" type="button" data-act="defer"'+(off?' disabled':'')+'>'+(s.review.status==='deferred'?'Take back the deferral':'Defer')+'</button>'
-    +'<span class="status">'+statusChip(s)+'</span></div>':'');
+    +'<span class="status">'+statusChip(s)+'</span></div>':'')
+    +'<dl class="kv">'+(V2?'<dt>Covers</dt><dd>'+((s.covers||[]).length?'<span class="mono">'+esc(s.covers.join(', '))+'</span>':'<span class="dim">no requirement</span>')+'</dd>':'')
+    +'<dt>Create</dt><dd>'+list(s.files.create)+'</dd><dt>Modify</dt><dd>'+list(s.files.modify)+'</dd><dt>Tests</dt><dd>'+list(s.files.test)+'</dd>'
+    +'<dt>Red</dt><dd><div class="mono">'+esc(s.red.test||'')+'</div>'+(s.red.code?'<pre class="cmd mono">'+esc(s.red.code)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.red.run||'')+'</div></dd>'
+    +'<dt>Green</dt><dd>'+(s.green.sketch?'<pre class="cmd mono">'+esc(s.green.sketch)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.green.run||s.red.run||'')+'</div></dd>'
+    +'<dt>Verify</dt><dd>'+s.verify.map(v=>'<pre class="cmd mono">$ '+esc(v)+'</pre>').join('')+'</dd>'
+    +'<dt>Risk and rollback</dt><dd>'+risk+'</dd><dt>Effort</dt><dd>'+num(s.effort.minutes)+' min</dd><dt>Depends on</dt><dd>'+deps+'</dd><dt>Touches</dt><dd>'+esc(s.touches.join(', ')||'none')+'</dd></dl>'
+    +(live&&last&&(last.before||(typeof last.diff==='string'&&last.diff))?'<h3 class="whathead">What changed from v'+(Number(last.v)-1)+' to v'+Number(last.v)+'</h3>'+changedHtml(last):'');
 }
 function renderDetail(){
   const d=$('#detailbody'); const it=items[cur]; const card=$('#detail');
@@ -639,7 +702,6 @@ function renderSide(){
     h+=block('',chart('risk_matrix'));
   } else {
     const s=it;
-    const last=s.history[s.history.length-1]; if(last&&(last.before||(typeof last.diff==='string'&&last.diff))) h+=block('What changed from v'+(Number(last.v)-1)+' to v'+Number(last.v),changedHtml(last));
     if(s.diff_sketch) h+=block('Diff sketch',diffHtml(s.diff_sketch));
     if(s.kind==='verify'||s.layer==='tests') h+=block('Test cycle','<p class="dim">Write the failing test, make it pass, then simplify with the tests green.</p>');
     h+=block('',chart('step:'+s.id));
@@ -649,15 +711,36 @@ function renderSide(){
   sd.innerHTML=h||'<p class="dim">This plan has no figures to show.</p>';
 }
 
+/* Requirement coverage (schema /2 only): the slot below is empty for a /1 plan, so no panel is built. The table comes from the
+   chart store; a row whose requirement has no step says so in words, because a colour alone does not reach every reader. */
+function renderCoverage(){
+  let h='';
+  let sec=$('#coverage'); if(!h){if(sec) sec.remove(); return}
+  if(!sec){sec=document.createElement('section'); sec.className='card coverage'; sec.id='coverage'; sec.setAttribute('aria-label','Requirement coverage'); $('.lcol').insertBefore(sec,$('.side'))}
+  sec.innerHTML=h; const tb=sec.querySelector('table'); if(!tb) return;
+  tb.insertAdjacentHTML('afterbegin','<thead><tr><th scope="col">Requirement</th><th scope="col">Steps</th><th scope="col">Criteria cited</th></tr></thead>');
+  let open=0; const warn=m=>'<span class="state warn">Warning:</span> '+esc(m);
+  sec.querySelectorAll('tbody tr').forEach(tr=>{const td=tr.querySelector('td'); if(!td) return; const t=td.textContent.trim(); const parts=t.split(', ');
+    if(t==='no step'){open++; tr.dataset.cover='none'; td.innerHTML=warn('no step covers this requirement. Cover it, or list it in deferred_requirements with a reason.')}
+    else if(t.indexOf('not planned:')===0){open++; tr.dataset.cover='none'; td.innerHTML=warn('no step covers this requirement. Not planned: '+t.slice(12).trim())}
+    else if(parts.every(p=>/ \(deferred\)$/.test(p))){open++; tr.dataset.cover='deferred'; td.innerHTML=warn('covered only by deferred steps.')+' '+esc(t)}
+    else tr.dataset.cover='yes'});
+  const rows=sec.querySelectorAll('tbody tr').length;
+  sec.insertAdjacentHTML('beforeend','<p class="hint" id="coveragenote">'+(open?open+' of '+rows+' requirements have no active step; each is marked with the word Warning.':'Every listed requirement has at least one active step.')+'</p>');
+}
+
 /* ---------- player ---------- */
 function dwellFor(i){ if(i===0) return 6000/speed; const s=items[i]; const words=((s.intent||'')+' '+(s.red.test||'')+' '+(s.green.sketch||'')+' '+s.verify.join(' ')).split(/\s+/).length; return Math.min(10,Math.max(4,4+0.5*words/40))*1000/speed }
 function nextPlayable(i){for(let k=i+1;k<n;k++){if(items[k].review&&items[k].review.status==='deferred') continue; return k} return i}
 function go(i){cur=Math.max(0,Math.min(n-1,i)); render(); if(playing) armDwell()}
-function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; renderHeader();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
+function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; renderHeader();renderTable();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
 function armDwell(){clearTimeout(timer); cancelAnimationFrame(raf); dwellLen=dwellFor(cur); dwellStart=performance.now(); timer=setTimeout(()=>{const nx=nextPlayable(cur); if(nx>cur) go(nx); else setPlaying(false)},dwellLen); const b=document.querySelector('.tl[aria-current="step"] .bar'); if(b&&!reduced){(function tick(){const k=Math.min(1,(performance.now()-dwellStart)/dwellLen); b.style.width=(k*100)+'%'; if(k<1&&playing) raf=requestAnimationFrame(tick)})()}}
-function setPlaying(p){playing=p; $('#play').textContent=p?'Pause':'Play'; $('#play').setAttribute('aria-pressed',p); if(p){ if(cur===n-1) cur=0; render(); armDwell()} else {clearTimeout(timer); cancelAnimationFrame(raf); const b=document.querySelector('.tl .bar'); if(b) b.style.width='0'}}
+/* Present mode: the stepped walkthrough (Play, Restart, Speed and the wave timeline) over the map and one step. Off by default. */
+function setPresent(on){presenting=!!on; if(presenting) root.dataset.view='present'; else {delete root.dataset.view; if(playing) setPlaying(false)} const b=$('#present'); b.setAttribute('aria-pressed',presenting); b.textContent=presenting?'Close presentation':'Present'}
+function setPlaying(p){if(p&&!presenting) setPresent(true); playing=p; $('#play').textContent=p?'Pause':'Play'; $('#play').setAttribute('aria-pressed',p); if(p){ if(cur===n-1) cur=0; render(); armDwell()} else {clearTimeout(timer); cancelAnimationFrame(raf); const b=document.querySelector('.tl .bar'); if(b) b.style.width='0'}}
 $('#play').onclick=()=>setPlaying(!playing); $('#prev').onclick=()=>go(cur-1); $('#next').onclick=()=>go(cur+1); $('#restart').onclick=()=>{setPlaying(false);go(0)};
 $('#speed').onclick=()=>{speed=speed===1?2:speed===2?0.5:1; $('#speed').textContent='Speed '+speed+'x'; if(playing) armDwell()};
+$('#present').onclick=()=>setPresent(!presenting);
 $('#helpbtn').onclick=()=>{const h=$('#help'); const o=h.hasAttribute('open'); if(o)h.removeAttribute('open'); else h.setAttribute('open',''); $('#helpbtn').setAttribute('aria-expanded',!o)};
 /* Theme: the tokens follow prefers-color-scheme; data-theme="light"|"dark" on <html> overrides it ("auto" matches neither). */
 $('#theme').value=root.dataset.theme==='light'||root.dataset.theme==='dark'?root.dataset.theme:'auto';
@@ -689,15 +772,22 @@ function emit(ev){
   if(REVISING_TYPES.includes(ev.type)) beginRevising(ev.step||null);
   return ev;
 }
+/* What the reviewer reads after a click that the session acts on (tools/companion/PROTOCOL.md). */
+const SENT_TYPES=['plan.approved','plan.rejected','plan.change_request','step.change_request','step.edit'];
+function sendNote(text,cls){const el=$('#sendnote'); el.textContent=text; el.className='sendnote state'+(cls?' '+cls:'')}
 function sendLocal(ev,body){
+  if(LIVE&&typeof LIVE.nonce==='string') body=JSON.stringify(Object.assign({},ev,{nonce:LIVE.nonce}));
   fetch(liveUrl('events'),{method:'POST',headers:{'content-type':'application/json'},body}).then(r=>{
+    if(r.status===409) return r.json().then(j=>j&&j.source,()=>null).then(src=>{const m=src==='chat'?'Already answered in the terminal':'Already answered'; sendNote(m); toast(m); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. '+ev.type+' was not recorded, and the controls are read-only.'); startPolling(0)});
+    if(r.status===403){const m='This page is out of date. Reload it.'; sendNote(m); toast(m); helperSay('sys',m+' '+ev.type+' was not recorded.'); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); render(); return}
+    if(SENT_TYPES.includes(ev.type)&&r.ok){sendNote('Sent to Claude, continuing','ok'); if(ev.type==='plan.approved'||ev.type==='plan.rejected'){link.answered=true; render()}}
     if(!r.ok){helperSay('sys','The companion refused '+ev.type+' ('+r.status+')'); toast('The companion refused the event ('+r.status+')'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()} startPolling(0); return}
     return r.json().then(j=>{if(j&&j.id!=null) ev.server_id=j.id},()=>{}).then(()=>{if(REVISING_TYPES.includes(ev.type)) startPolling(2000)});
   },()=>{helperSay('sys','Could not reach the companion — reply in chat instead'); toast('Could not reach the companion — reply in chat instead'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function sendArtifact(ev){
   const doc=Object.assign({},ev);
-  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
+  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id; if(SENT_TYPES.includes(ev.type)) sendNote('Sent to Claude, continuing','ok')},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function dbError(e,what){
   const code=e&&typeof e.code==='string'?e.code:'unavailable';
@@ -762,7 +852,7 @@ function applyPlan(np){
   helperSay('claude','Plan v'+nv+' landed'+(changedIds.length?' — changed: '+changedIds.join(', '):' — no step changed')+(removed.length?'; removed: '+removed.join(', '):'')+'. Review the changed steps again.');
   toast('Plan v'+nv+' loaded'+(changedIds.length?' — '+changedIds.length+' step(s) changed':''));
   const note=$('#mdnote'); if(note) note.textContent='The plan document below is the v'+RENDERED_VERSION+' render; the page is at v'+nv+'. Reload the page for the rebuilt document.';
-  setPlaying(false); render();
+  setPlaying(false); render(); renderCoverage();
 }
 
 /* ---------- local transport: poll `state` (ETag), stream `events-stream`, fetch `plan.json` ---------- */
@@ -777,6 +867,7 @@ function openStream(){
   if(typeof window.EventSource!=='function') return;
   try{stream=new EventSource(liveUrl('events-stream'))}catch(e){return}
   stream.onmessage=e=>{let o; try{o=JSON.parse(e.data)}catch(_){return} handleStream(o)};
+  stream.onerror=()=>{if(link.answered&&PLAN.status==='approved'){sendNote('Done here. You can close this tab.','ok'); stream.close()}};
 }
 function handleStream(o){
   if(!o||typeof o!=='object') return;
@@ -812,7 +903,7 @@ function chatLine(scope,text){return (scope==='plan'?'plan':scope)+': '+text.rep
 /* ---------- review actions ---------- */
 function dependents(id){return steps.filter(s=>s.depends_on.includes(id)).map(s=>s.id)}
 function act(a){
-  if(cur===0) return; const s=items[cur]; if(s.review.status==='revising'||link.readOnly) return; setPlaying(false);
+  if(cur===0) return; const s=items[cur]; if(s.review.status==='revising'||link.readOnly||link.answered) return; setPlaying(false);
   if(a==='approve'){s.review.status=s.review.status==='approved'?'pending':'approved'; emit({type:'step.review',step:s.id,status:s.review.status}); render(); toast(s.id+' '+s.review.status+(isLive()?'':' (kept in this tab)')); return}
   if(a==='defer'){ if(s.review.status==='deferred'){s.review.status='pending'; emit({type:'step.review',step:s.id,status:'pending'}); render(); return}
     const deps=dependents(s.id); sheet({title:'Defer '+s.id+' to a later run?',text:(deps.length?'Dependents '+deps.join(', ')+' will be deferred too. ':'')+'The step stays in plan.md under “Deferred — not executed this run” and can be un-deferred.'+(isLive()?'':' This page is static: tell the session in chat, e.g. “'+s.id+': defer”.'),ok:'Defer',onok:()=>{[s.id,...deps].forEach(id=>{byId[id].review.status='deferred'; emit({type:'step.review',step:id,status:'deferred'})}); if(!isLive()) copyText(chatLine(s.id,'defer'+(deps.length?' (with '+deps.join(', ')+')':'')),'Chat line copied'); render()}}); return}
@@ -850,10 +941,10 @@ $('#mddlg').addEventListener('keydown',e=>{if(e.key==='Escape') $('#md-close').c
 
 /* ---------- keyboard ---------- */
 document.addEventListener('keydown',e=>{ if($('#sheet').hasAttribute('open')||$('#mddlg').hasAttribute('open')) return; const tag=e.target.tagName; if(tag==='TEXTAREA'||tag==='INPUT'||tag==='SELECT'||tag==='BUTTON'||tag==='A'||e.target.isContentEditable) return; if(e.metaKey||e.ctrlKey||e.altKey) return;
-  const k=e.key; if(k===' '){e.preventDefault();setPlaying(!playing)} else if(k==='ArrowRight'){go(cur+1)} else if(k==='ArrowLeft'){go(cur-1)} else if(k==='r'||k==='R'){$('#restart').click()} else if(k==='s'||k==='S'){$('#speed').click()} else if(k==='a'||k==='A'){act('approve')} else if(k==='c'||k==='C'){act('change')} else if(k==='e'||k==='E'){act('edit')} else if(k==='d'||k==='D'){act('defer')} else if(k==='h'||k==='H'){e.preventDefault();helperOpen($('#helper').hidden)} else if(k==='?'){$('#helpbtn').click()} });
+  const k=e.key; if(k===' '){e.preventDefault();setPlaying(!playing)} else if(k==='ArrowRight'){go(cur+1)} else if(k==='ArrowLeft'){go(cur-1)} else if(k==='j'||k==='J'){go(cur+1)} else if(k==='k'||k==='K'){go(cur-1)} else if(k==='p'||k==='P'){setPresent(!presenting)} else if(k==='Escape'){if(presenting) setPresent(false)} else if(k==='r'||k==='R'){$('#restart').click()} else if(k==='s'||k==='S'){$('#speed').click()} else if(k==='a'||k==='A'){act('approve')} else if(k==='c'||k==='C'){act('change')} else if(k==='e'||k==='E'){act('edit')} else if(k==='d'||k==='D'){act('defer')} else if(k==='h'||k==='H'){e.preventDefault();helperOpen($('#helper').hidden)} else if(k==='?'){$('#helpbtn').click()} });
 
-buildMap(); render();
-window.__magicianPage={version:()=>PLAN.version,link:()=>link.kind,log:()=>log.slice()};
+buildMap(); render(); renderCoverage();
+window.__magicianPage={version:()=>PLAN.version,link:()=>link.kind,log:()=>log.slice(),view:()=>presenting?'present':'review'};
 })();
 </script>
 </body>

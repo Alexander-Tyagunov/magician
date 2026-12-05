@@ -1,4 +1,6 @@
-# /weave — Workflow template (copy and adapt)
+# /build — Workflow template (copy and adapt)
+
+Contents: API reminders · Return budgets · Fan-out and the prompt cache · the script · Adapting it.
 
 This is the magician-grade delivery pipeline as a native `Workflow` script. Adapt the
 `UNITS` list and the prompts to the task; keep the guardrails. Pass it to the `Workflow`
@@ -13,7 +15,7 @@ Key API reminders: `meta` must be a pure literal; `agent(prompt, {label, phase, 
 
 ```javascript
 export const meta = {
-  name: 'weave-delivery',
+  name: 'build-delivery',
   description: 'Deliver N units with TDD, check, multi-lens review + adversarial verify',
   phases: [
     { title: 'Implement', detail: 'sequential TDD per unit, one commit each' },
@@ -114,7 +116,7 @@ const confirmed = await parallel(reviewed.flatMap(d =>
   )))
 
 // ── Remediate: bounded evaluator-optimizer loop — fix confirmed → re-check → re-review until clean ──
-// This is the loop /weave advertises: run it by default, don't just hand back a to-do list.
+// This is the loop /build advertises: run it by default, don't just hand back a to-do list.
 phase('Remediate')
 const MAX_ROUNDS = (args && args.maxRounds) || 3          // round cap so the loop always terminates
 const TOKEN_FLOOR = 40000                                 // stop if the shared budget is nearly spent

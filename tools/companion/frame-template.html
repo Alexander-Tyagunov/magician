@@ -61,6 +61,24 @@ hr{border:0;border-top:1px solid var(--line);margin:var(--s5) 0}
 .vc-shell{display:flex;align-items:flex-start}
 main{flex:1;min-width:0;max-width:1120px;margin:0 auto;padding:var(--s5) var(--s4) var(--s6)}
 
+/* The page around a screen: gate controls, then the screen in a sandboxed frame that fills the rest.
+   data-vc-chrome is set on that page; data-vc-embed on a fragment shown inside the frame. */
+.vc-gate{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4);padding:var(--s2) var(--s4);background:var(--surface);border-bottom:1px solid var(--line)}
+.vc-gate[hidden],.vc-gate [hidden]{display:none}
+.vc-gate-title{font-weight:600}
+.vc-gate-form{display:flex;flex:1;gap:var(--s2);min-width:240px;margin:0}
+.vc-gate-form input{flex:1;min-width:0}
+.vc-gate-note{flex-basis:100%;font-size:13px;color:var(--ink-3)}
+.vc-gate-note:empty{display:none}
+.vc-gate-note[data-state="ok"]{color:var(--ok)}
+.vc-gate-note[data-state="warn"]{color:var(--warn)}
+.vc-screen{display:block;flex:1;width:100%;min-height:0;border:0;background:var(--bg)}
+.vc-empty{max-width:1120px;margin:0 auto;padding:var(--s5) var(--s4) var(--s6)}
+[data-vc-chrome] body{display:flex;flex-direction:column;height:100vh}
+[data-vc-chrome] .vc-shell{flex:1;min-height:0;align-items:stretch}
+[data-vc-chrome] main{display:flex;flex-direction:column;max-width:none;margin:0;padding:0}
+[data-vc-embed] .vc-head{display:none}
+
 /* Controls */
 button,.button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-ctl);min-height:32px;padding:0 var(--s3);cursor:pointer;display:inline-flex;align-items:center;text-decoration:none}
 button:hover,.button:hover{background:var(--sunk)}
@@ -131,7 +149,7 @@ table.compare label:has(input:checked){color:var(--accent)}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 @media print{
-  .vc-status,#__vc_chat_btn,#__vc_chat_panel,button{display:none}
+  .vc-status,.vc-gate,#__vc_chat_btn,#__vc_chat_panel,button{display:none}
   main{max-width:none;padding:0}
   table,.diagram,.option{break-inside:avoid}
 }

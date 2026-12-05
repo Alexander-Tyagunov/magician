@@ -143,13 +143,26 @@ class ManifestIntegrityTests(unittest.TestCase):
 
     def test_marketplace_lists_the_optional_hud_second(self) -> None:
         plugins = self.marketplace["plugins"]
-        self.assertEqual([p["name"] for p in plugins], ["magician", "magician-hud"])
+        self.assertEqual([p["name"] for p in plugins], ["magician", "magician-hud", "magician-atlassian"])
         hud = plugins[1]
         self.assertEqual(hud["source"], "./extras/magician-hud")
         self.assertNotIn("version", hud)
         self.assertTrue((ROOT / "extras" / "magician-hud" / ".claude-plugin" / "plugin.json").is_file())
         for key in ("icon", "privacyPolicyUrl", "supportUrl", "documentationUrl"):
             self.assertNotIn(key, hud, "listing fields belong in plugin.json only")
+
+    def test_marketplace_lists_the_optional_atlassian_plugin_third(self) -> None:
+        entry = self.marketplace["plugins"][2]
+        self.assertEqual(entry["source"], "./extras/magician-atlassian")
+        self.assertNotIn("version", entry)
+        manifest = json.loads((ROOT / "extras" / "magician-atlassian" / ".claude-plugin" / "plugin.json")
+                              .read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], entry["name"])
+        self.assertEqual(manifest["version"], self.plugin["version"], "the add-on is released with the core")
+        self.assertEqual(entry["description"], manifest["description"])
+        for key in ("icon", "privacyPolicyUrl", "supportUrl", "documentationUrl", "mcpServers", "userConfig"):
+            self.assertNotIn(key, entry, "listing and component fields belong in plugin.json only")
+        self.assertNotIn("mcpServers", self.plugin, "the core registers no MCP server (amendment A10)")
 
     def test_declared_component_dirs_exist(self) -> None:
         """The runtime discovers agents/, skills/, and hooks/ by convention. If the manifest names a

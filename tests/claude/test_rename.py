@@ -1,6 +1,7 @@
 """The 6.0 skill rename.
 
-6.0 renamed 20 of the 25 skills and removed the old names (no alias). These tests hold the result:
+6.0 renamed 20 of the 25 skills, merged two more (scrutinize into critique, weave into build) and
+removed the old names (no alias). 23 skills are left. These tests hold the result:
 
   a  the skill folders are exactly EXPECTED_SKILLS (edit that one constant when skills merge);
   b  no old slash name is left in skills/, lore/, agents/, the hints scripts/pattern-detect.sh
@@ -36,18 +37,21 @@ RENAMED = {
     "inscribe": "make-skill", "chronicle": "remember", "transmute": "migrate",
     "statusline": "status-bar", "sentinel": "security-scan", "divine": "critique", "orchestrate": "build",
 }
-UNCHANGED = ("jira", "confluence", "knowledge-graph", "scrutinize", "weave")
+UNCHANGED = ("jira", "confluence", "knowledge-graph")
+# Merged in 6.0: old name -> (the skill that holds it now, what to type instead).
+MERGED = {"scrutinize": ("critique", "critique --fix"), "weave": ("build", "build")}
 # The one constant a later merge of skills edits.
 EXPECTED_SKILLS = frozenset(RENAMED.values()) | frozenset(UNCHANGED)
+GONE = {**RENAMED, **{old: new for old, (new, _) in MERGED.items()}}
 
-_SLASH = "|".join(sorted(n for n in RENAMED if n != "statusline"))
-_PREFIXED = "|".join(sorted(n for n in RENAMED if n != "sentinel"))
+_SLASH = "|".join(sorted(n for n in GONE if n != "statusline"))
+_PREFIXED = "|".join(sorted(n for n in GONE if n != "sentinel"))
 # `/old` as a command (not a path segment such as ${CLAUDE_PLUGIN_DATA}/chronicle/ or deploy/prod.yaml),
 # `magician:old` as a skill id, and `skills/old` as a folder.
 OLD_REFERENCE = re.compile(
     rf"(?<![\w./}}$-])/(?:{_SLASH})\b(?![\w/-]|\.\w)"
     rf"|magician:(?:{_PREFIXED})\b(?![\w-])"
-    rf"|(?<![\w.-])skills/(?:{'|'.join(sorted(RENAMED))})(?=/|\b)(?![\w-])")
+    rf"|(?<![\w.-])skills/(?:{'|'.join(sorted(GONE))})(?=/|\b)(?![\w-])")
 UPGRADING = re.compile(r"(?ms)^## Upgrading (?:to|from) [^\n]*\n.*?(?=^## |\Z)")
 
 
@@ -73,7 +77,11 @@ class SkillFolderTests(unittest.TestCase):
         self.assertEqual(len(set(RENAMED.values())), 20, "two old names map to one new name")
         found = {p.name for p in SKILLS.iterdir() if p.is_dir()}
         self.assertEqual(found, set(EXPECTED_SKILLS))
-        self.assertFalse(found & set(RENAMED), "an old skill folder is back")
+        self.assertEqual(len(found), 23)
+        self.assertFalse(found & set(GONE), "an old skill folder is back")
+        for old, (new, typed) in MERGED.items():
+            self.assertIn(new, EXPECTED_SKILLS, f"{old} merged into a skill that does not exist")
+            self.assertTrue(typed.startswith(new))
 
     def test_name_equals_folder(self) -> None:
         for folder in sorted(p for p in SKILLS.iterdir() if p.is_dir()):
@@ -84,12 +92,14 @@ class SkillFolderTests(unittest.TestCase):
 class NoOldNameTests(unittest.TestCase):
     def test_the_pattern_finds_old_references_and_skips_look_alikes(self) -> None:
         for text in ("run /conjure first", "`/magician:seal`", "(/sentinel)", "magician:divine skill",
-                     "see skills/ward/SKILL.md", "Next: /deploy."):
+                     "see skills/ward/SKILL.md", "Next: /deploy.", "Run `/scrutinize`.", "use `/weave` on the plan",
+                     "magician:weave skill", "skills/scrutinize/SKILL.md", "skills/weave/references/template.md"):
             with self.subTest(text=text):
                 self.assertTrue(old_references(text))
         for text in ("${CLAUDE_PLUGIN_DATA}/chronicle/x.json", "cat deploy/prod.yaml", "CI/deploy impact",
                      "`magician:sentinel` (security)", "the built-in /statusline command", "/spec then /land",
-                     ".claude/skills/deploy-check/SKILL.md", "scripts/chronicle-stop.sh", "/deploy.sh prod"):
+                     ".claude/skills/deploy-check/SKILL.md", "scripts/chronicle-stop.sh", "/deploy.sh prod",
+                     "/critique --fix", "| scrutinize | Close without a fix |", "interweave the two lists"):
             with self.subTest(text=text):
                 self.assertEqual(old_references(text), [])
 
@@ -106,8 +116,8 @@ class NoOldNameTests(unittest.TestCase):
         self.assertEqual(old_references(UPGRADING.sub("", readme)), [])
         m = re.search(r"(?ms)^## Upgrading to 6\.0\n(.*?)(?=^## )", readme)
         self.assertIsNotNone(m, "README has no \"Upgrading to 6.0\" section")
-        rows = dict(re.findall(r"(?m)^\| `/([a-z-]+)` \| `/([a-z-]+)` \|$", m.group(1)))
-        self.assertEqual(rows, RENAMED)
+        rows = dict(re.findall(r"(?m)^\| `/([a-z-]+)` \| `/([a-z-]+(?: --fix)?)` \|$", m.group(1)))
+        self.assertEqual(rows, {**RENAMED, **{old: typed for old, (_, typed) in MERGED.items()}})
 
     def test_pattern_detect_routes_only_to_current_skills(self) -> None:
         script = (ROOT / "scripts" / "pattern-detect.sh").read_text(encoding="utf-8")
@@ -143,6 +153,17 @@ class RenameHintTests(unittest.TestCase):
                             ("/ward task 3 of the plan", "ward")):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self.hint(prompt), f"magician 6.0 renamed /{old} to /{RENAMED[old]}")
+
+    def test_a_merged_skill_name_gets_what_to_type_instead(self) -> None:
+        self.assertEqual(self.hint("/scrutinize main"), "magician 6.0 renamed /scrutinize to /critique --fix")
+        self.assertEqual(self.hint("/magician:scrutinize"), "magician 6.0 renamed /scrutinize to /critique --fix")
+        self.assertEqual(self.hint("/weave implement these 12 tickets"), "magician 6.0 renamed /weave to /build")
+        self.assertEqual(self.hint("/magician:weave"), "magician 6.0 renamed /weave to /build")
+
+    def test_a_batch_request_is_routed_to_build(self) -> None:
+        hint = self.hint("please implement all of these tickets for the billing epic")
+        self.assertIn("magician:build", hint)
+        self.assertNotIn("weave", hint)
 
     def test_the_map_in_the_script_is_the_released_map(self) -> None:
         for old, new in RENAMED.items():

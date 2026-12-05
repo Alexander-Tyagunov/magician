@@ -142,7 +142,12 @@ class SessionStartNoteTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
         notes = {p: next((l for l in ctx.splitlines() if l.startswith(p)), "")
-                 for p in ("Cloud session", "Magician conventions", "/remember can save")}
+                 for p in ("Cloud session", "Magician conventions")}
+        # 6.0: the standing "/remember can save" hint left with the injected learnings and references;
+        # one "Project memory:" line replaces all three and appears only when a store has entries
+        # (tests/claude/test_session_start.py, ProjectMemoryLineTests).
+        self.assertNotIn("/remember can save", ctx)
+        self.assertNotIn("Project memory:", ctx, "an empty project gets no memory line")
         for prefix, line in notes.items():
             with self.subTest(note=prefix):
                 self.assertTrue(line, f"no {prefix!r} note")
@@ -387,7 +392,7 @@ class CleanRunTests(unittest.TestCase):
 
 
 class StatuslineCostTests(unittest.TestCase):
-    """M6: the status line persists the session cost it already reads, for /weave and /build."""
+    """M6: the status line persists the session cost it already reads, for /build (both engines)."""
 
     def test_cost_file_is_written_atomically_and_skills_cite_it(self) -> None:
         tool = ROOT / "tools" / "magician-statusline"
@@ -411,11 +416,10 @@ class StatuslineCostTests(unittest.TestCase):
                 self.assertTrue(bar({"session_id": "s2", "cost": {"total_cost_usd": 1}}), "fail-open")
             finally:
                 (Path(tmp) / "status").chmod(0o700)
-        for skill in ("weave", "build"):
-            body = section(read(f"skills/{skill}/SKILL.md"), "Completion Signal")
-            self.assertIn("status/${CLAUDE_SESSION_ID}.cost", body)
-            self.assertNotIn("inside a Workflow", body)
-            self.assertNotIn("in the Workflow", body)
+        body = section(read("skills/build/SKILL.md"), "Completion Signal")
+        self.assertIn("status/${CLAUDE_SESSION_ID}.cost", body)
+        self.assertNotIn("inside a Workflow", body)
+        self.assertNotIn("in the Workflow", body)
         self.assertIn(".cost", section(read(AlmanacExtrasTests.REF), "Cost attribution"))
 
 

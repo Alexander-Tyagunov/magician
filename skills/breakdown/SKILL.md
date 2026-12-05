@@ -9,9 +9,9 @@ argument-hint: "[spec-file-path] | review <plan-dir> | --page | --static | --art
 
 > **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`; if that is missing too, skip `kg blast` and leave `context.blast` out.
 
-> **Bundled command:** if `plan-render` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/plan-render`; if that is missing too (Claude chat, Cowork), write `plan.md` only, per [references/plan-format-legacy.md](references/plan-format-legacy.md), skip steps 4–5 and use the chat gate.
+> **Bundled command:** if `plan-render` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/plan-render`; if that is missing too, write `plan.md` only, per [references/plan-format-legacy.md](references/plan-format-legacy.md), skip steps 4–5 and use the chat gate.
 
-Turn an approved spec into one plan source, `plan.json`, and render from it: `plan.md` (what `/build` and `/tdd` execute), `plan.html` (the walkthrough a reviewer sees) and `plan.workflow.js` (the plan as a runnable Workflow, deferred steps omitted). `plan.md` is also the compaction-proof checklist (`- [ ]` boxes).
+Turn an approved spec into one plan source, `plan.json`, and render from it: `plan.md` (what `/build` and `/tdd` execute; also the compaction-proof `- [ ]` checklist), `plan.html` (the walkthrough a reviewer sees) and `plan.workflow.js` (a runnable Workflow, deferred steps omitted).
 
 - Schema and the `plan.md` contract: [references/plan-schema.md](references/plan-schema.md) · example: [references/plan-example.json](references/plan-example.json)
 - The page, its event protocol: [references/walkthrough.md](references/walkthrough.md)
@@ -29,8 +29,8 @@ Take the spec from `$ARGUMENTS`, else the spec this session approved, else the m
 1. **Read the spec** — every requirement, component and constraint, plus research in `.workspace/shared/research/`; if a key approach is unresearched, suggest `/research` first. When the knowledge graph is indexed, run `kg blast <path>` on each path the spec names and keep the rows for `context.blast`; otherwise leave it out — never estimate.
 2. **Map file structure, inline** — every file to create or modify, its responsibility and component. A file map needs no agent ([lore/fold-first.md](../../lore/fold-first.md)).
 3. **Decompose into tasks** — rules below.
-4. **Write `plan.json`** to `.workspace/shared/plans/<date>-<feature>/plan.json` per the schema: `constraints` copied **verbatim** from the spec; `waves` in order; one step per task with `red`, `green`, `verify`, `risk`, `effort`, `touches`; `context.components` and `edges`; `infographic` only with real numbers. `version: 1`, `status: in_review`, every `review.status: pending`. Each `verify` is the **exact commands that will be run**, taken in order from `.claude/skills/verify/SKILL.md` if present, `REVIEW.md` if present, the stack lore's commands, else the spec — never "run the tests".
-5. **Render** — `plan-render all <dir>/plan.json` (options `--theme`, `--transport local|artifact|static`; parts `check`, `md`, `html`, `workflow`, `diff`). It checks the plan and writes `plan.md`, `plan.html`, `plan.workflow.js` and a `history/` snapshot. Exit 2 lists violations: fix `plan.json`, re-run. Never hand-edit rendered files.
+4. **Write `plan.json`** to `.workspace/shared/plans/<date>-<feature>/plan.json` per the schema: `constraints` copied **verbatim** from the spec; `waves` in order; one step per task with `red`, `green`, `verify`, `risk`, `effort`, `touches`, `covers`; `context.components` and `edges`; `infographic` only with real numbers. `covers`: the spec's requirement ids the step delivers (`R1`, `R2.1`); every `must` needs a step, every `change` step an id. Omit `spec_sha256`: step 5 writes it. `version: 1`, `status: in_review`, every `review.status: pending`. `verify`: the **exact commands that will be run** — never "run the tests".
+5. **Render** — `plan-render all <dir>/plan.json`. It checks the plan and its requirement coverage, then writes the three renderings and a `history/` snapshot. Exit 2 lists violations: fix `plan.json`, re-run. Never hand-edit rendered files. If a `spec:` line says the requirements changed, reopen the `/spec` decision gate for the named ids, re-plan their steps, then run `plan-render stamp <dir>/plan.json`.
 6. **Branch line.** Read `.workspace/local/prefs.md` first. The default is a worktree `feature/<kebab-name>` named from the feature, or the current branch when prefs say no worktree (or `disableGit: true`). Put it in the gate: "Branch: worktree `feature/<name>`. Say so to stay on the current branch."
 7. **Gate: one plan approval, where the plan is shown.** Do not ask which engine runs the plan: `/build` picks it by the fold-first threshold.
    - **Walkthrough page** for an L plan (a full Spec, or `/deliver` classed the run L), a plan with more than 8 tasks, `--page`, `--artifact` or `review`. Pick the transport and run the loop per [references/live-loop.md](references/live-loop.md): the local companion when `node` is present (`${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh <dir> <project> --plan`), else an artifact page when the Artifact tool exists, else chat. Print "Plan ready: N steps in W waves. Open <plan_url>." with the branch line. **Approve plan** on the page is the approval; there is no second question in chat. A revision follows [references/revision-rules.md](references/revision-rules.md). `plan.rejected` archives the plan and returns the run to the design step. On the deadline print "Plan review paused. Reopen with /breakdown review <plan-dir>".
@@ -41,11 +41,11 @@ Take the spec from `$ARGUMENTS`, else the spec this session approved, else the m
 
 ## Task Right-Sizing
 
-A task is the **smallest unit with its own test cycle that is worth a fresh reviewer's gate** — no finer: fold setup, scaffolding and docs into the task that needs them; split only where a reviewer could accept one task and reject its neighbour. Every task ends with an **independently testable deliverable** (its `red` → `green` cycle). Effort 5–60 minutes; honest `risk.level` (`medium` for shared interfaces or data, `high` without an easy rollback).
+A task is the **smallest unit with its own test cycle that is worth a fresh reviewer's gate**: fold setup, scaffolding and docs into the task that needs them; split only where a reviewer could accept one task and reject its neighbour. Each ends with an **independently testable deliverable** (its `red` → `green` cycle). Effort 5–60 minutes; honest `risk.level` (`medium`: shared interfaces or data; `high`: no easy rollback).
 
 ## Parallelism Rules
 
-A step is `parallel: true` only if it writes no file another parallel step of its wave reads or writes and depends on nothing defined in one. Integration tasks are sequential. `plan-render check` refuses two parallel steps in one wave that modify one file. For large specs, prefer the code-optimal model and raise /effort ([lore/models.md](../../lore/models.md)).
+A step is `parallel: true` only if it writes no file another parallel step of its wave reads or writes and depends on nothing defined in one. Integration tasks are sequential. `plan-render check` refuses two parallel steps in one wave that modify one file. Large spec: code-optimal model, higher /effort ([lore/models.md](../../lore/models.md)).
 
 ## Obstacles
 

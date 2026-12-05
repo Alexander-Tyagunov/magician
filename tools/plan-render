@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """magician plan-render — one plan.json in, plan.md + plan.html out (no deps, no network).
 
-/breakdown writes plan.json (schema magician.plan/1) once; this tool validates it and renders the two
+/breakdown writes plan.json (schema magician.plan/2; magician.plan/1 still renders exactly as before)
+once; this tool validates it and renders the two
 documents every consumer reads, so a revision can never leave them out of sync:
   plan.md    the task list /build and /tdd execute (the Task Format of skills/breakdown),
              with a `<!-- magician.plan/1 v<n> sha256:<canonical json> -->` trailer;
@@ -11,6 +12,9 @@ documents every consumer reads, so a revision can never leave them out of sync:
 
 Subcommands (one clean command per call, so one `Bash(plan-render *)` allow rule covers all):
   plan-render check <plan.json>                      validate; exit 2 with one line per violation
+                                                     (schema /2: also requirement coverage against the spec)
+  plan-render stamp <plan.json>                      schema /2: write spec_sha256 and spec_lines from the
+                                                     spec's requirement lines (after the spec is re-approved)
   plan-render md    <plan.json> [-o plan.md]         render plan.md (stdout without -o)
   plan-render html  <plan.json> [-o plan.html] [--theme light|dark|auto] [--transport auto|local|artifact|static]
                                                      [--static] [--mermaid]
@@ -21,6 +25,7 @@ Subcommands (one clean command per call, so one `Bash(plan-render *)` allow rule
                                                      added / removed steps, changed plan fields
   plan-render all   <plan.json>                      check, then plan.md + plan.html + plan.workflow.js
                                                      next to the json and history/plan.v<version>.json
+                                                     (schema /2: writes spec_sha256 into plan.json when absent)
 
 Output is deterministic: the same JSON gives byte-identical plan.md, plan.html and plan.workflow.js
 (no timestamps). The page carries a Content-Security-Policy that forbids every remote load; nothing
@@ -45,6 +50,8 @@ import sys
 import tempfile
 
 SCHEMA = "magician.plan/1"
+SCHEMA_2 = "magician.plan/2"          # adds steps[].covers, spec_sha256, spec_lines, deferred_requirements
+SCHEMAS = (SCHEMA, SCHEMA_2)
 MAX_BYTES = 256 * 1024
 MAX_VERSION = 10000
 PLAN_STATUS = ("draft", "in_review", "approved", "rejected")
@@ -84,6 +91,16 @@ DESTRUCTIVE = re.compile(
     r"|\bformat\s+[a-z]:|\bfind\b.*\s-delete\b|\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|k|da)?sh\b"
     r"|\bterraform\s+destroy\b|\bkubectl\s+delete\b)")
 MAX_DIFF_LINES = 40
+# Schema /2: requirement ids come from the spec file (R1, R2 …; criteria R1.1, R1.2 …).
+REQ_ID = re.compile(r"^R[1-9]\d{0,3}(?:\.[1-9]\d{0,3})?$")
+SPEC_REQ_HEAD = re.compile(r"^##[ \t]+Requirements[ \t]*$", re.I)
+SPEC_REQ_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?((~~)?[ \t]*(R[1-9]\d{0,3}(?:\.[1-9]\d{0,3})?)(?=[\s:(~]|$).*)$")
+SPEC_PRIORITY = re.compile(r"^[ \t]*\((must|should)\)", re.I)
+# The five EARS patterns: ubiquitous, WHEN (event), WHILE (state), WHERE (optional feature), IF/THEN (unwanted).
+EARS = re.compile(r"^(?:(?:WHEN|WHILE|WHERE) \S.*? |IF \S.*? THEN )?THE SYSTEM SHALL \S")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+LINE_DIGEST = re.compile(r"^[0-9a-f]{12}$")
+MAX_SPEC_BYTES = 256 * 1024
 MAX_INFOGRAPHIC_ROWS = 6
 
 
@@ -224,8 +241,11 @@ def check(plan, raw: bytes) -> list[str]:
     if not isinstance(plan, dict):
         return out + ["root: plan.json must be a JSON object"]
     _check_text(plan, out)
-    if plan.get("schema") != SCHEMA:
-        out.append(f"schema: expected {SCHEMA!r}, got {plan.get('schema')!r}")
+    if plan.get("schema") not in SCHEMAS:
+        out.append(f"schema: expected {SCHEMA!r} or {SCHEMA_2!r}, got {plan.get('schema')!r}")
+    v2 = is_v2(plan)
+    if v2:
+        _check_trace_fields(plan, out)
     for key in ("feature", "title"):
         if not isinstance(plan.get(key), str) or not plan.get(key).strip():
             out.append(f"{key}: must be a non-empty string")
@@ -387,6 +407,14 @@ def check(plan, raw: bytes) -> list[str]:
             m = DESTRUCTIVE.search(cmd)
             if m:
                 out.append(f"{tag}: {where} holds a destructive command form {m.group(0).strip()!r}")
+        if v2:
+            cov = s.get("covers", [])
+            if not _is_str_list(cov) or not all(REQ_ID.match(c) for c in cov):
+                out.append(f"{tag}: covers must be a list of requirement ids such as \"R1\" or \"R2.1\"")
+            elif not cov and s.get("kind") == "change":
+                out.append(f"{tag}: a change step must cover at least one requirement (covers is empty)")
+            elif len(set(cov)) != len(cov):
+                out.append(f"{tag}: covers lists an id twice")
         ds = s.get("diff_sketch")
         if ds is not None and (not isinstance(ds, str) or ds.count("\n") + 1 > MAX_DIFF_LINES):
             out.append(f"{tag}: diff_sketch must be a string of at most {MAX_DIFF_LINES} lines")
@@ -497,6 +525,285 @@ def check(plan, raw: bytes) -> list[str]:
         elif len(membership[sid]) > 1:
             out.append(f"step {sid}: listed in more than one wave ({', '.join(membership[sid])})")
     return out
+
+
+# ─────────────────────── schema /2: requirement trace (spec ↔ steps) ───────────────────────
+def is_v2(plan) -> bool:
+    return isinstance(plan, dict) and plan.get("schema") == SCHEMA_2
+
+
+def schema_of(plan: dict) -> str:
+    return SCHEMA_2 if is_v2(plan) else SCHEMA
+
+
+def covers_of(s: dict) -> list[str]:
+    c = s.get("covers")
+    return [x for x in c if isinstance(x, str)] if isinstance(c, list) else []
+
+
+def req_key(rid: str) -> tuple[int, int]:
+    """Numeric order: R2 before R10, a requirement before its criteria (R1 < R1.1 < R1.2 < R2)."""
+    a, _, b = rid[1:].partition(".")
+    return (int(a), int(b) if b else 0)
+
+
+def _check_trace_fields(plan: dict, out: list[str]) -> None:
+    """The /2 fields `check` can judge without the spec file."""
+    spec = plan.get("spec")
+    if not isinstance(spec, str) or not spec.strip():
+        out.append("spec: schema magician.plan/2 needs the path of the spec the requirement ids come from")
+    elif HOME_PATH.search(spec) or BAD_PATH.search(spec):
+        out.append(f"spec: path {spec!r} must be relative to the project root (no leading /, drive letter, ~, backslash or ..)")
+    sha = plan.get("spec_sha256")
+    if sha is not None and (not isinstance(sha, str) or not SHA256_HEX.match(sha)):
+        out.append("spec_sha256: must be 64 lower-case hex characters (plan-render writes it; never type it)")
+    sl = plan.get("spec_lines")
+    if sl is not None and (not isinstance(sl, dict) or not all(
+            REQ_ID.match(k) and isinstance(v, str) and LINE_DIGEST.match(v) for k, v in sl.items())):
+        out.append("spec_lines: must map requirement ids to 12 hex characters (plan-render writes it; never type it)")
+    dr = plan.get("deferred_requirements", [])
+    if not isinstance(dr, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("id"), str) and REQ_ID.match(d["id"]) and "." not in d["id"]
+            and isinstance(d.get("reason"), str) and d["reason"].strip() for d in dr):
+        out.append("deferred_requirements: must be a list of {id: \"R<n>\", reason: non-empty string}")
+
+
+def parse_spec(text: str) -> dict:
+    """The requirement lines of a spec: the lines of its first `## Requirements` section (up to the
+    next `#` or `##` heading) that start with an id, after indentation and a list marker.
+    Returns {"lines": [(id, normalised line)] sorted by id, "reqs": {id: {priority, removed, criteria}},
+    "criteria": {id: text after the id}, "dups": [id]}. The spec is another tool's file: nothing but
+    ids and the two priority words ever leaves this function for a message."""
+    lines: list[tuple[str, str]] = []
+    reqs: dict[str, dict] = {}
+    criteria: dict[str, str] = {}
+    dups: list[str] = []
+    inside = False
+    for raw in text.replace("\r\n", "\n").split("\n"):
+        if SPEC_REQ_HEAD.match(raw):
+            if inside or lines:
+                break                              # only the first Requirements section counts
+            inside = True
+            continue
+        if inside and re.match(r"^#{1,2}[ \t]", raw):
+            break
+        if not inside:
+            continue
+        m = SPEC_REQ_LINE.match(raw)
+        if not m:
+            continue
+        rid = m.group(3)
+        norm = " ".join(m.group(1).split())
+        removed = bool(m.group(2))
+        rest = norm[norm.index(rid) + len(rid):]
+        if rid in reqs or rid in criteria:
+            dups.append(rid)
+        lines.append((rid, norm))
+        if "." in rid:
+            criteria[rid] = rest.strip().rstrip("~").strip()
+            if removed:
+                criteria[rid] = None
+        else:
+            pm = SPEC_PRIORITY.match(rest)
+            reqs[rid] = {"priority": pm.group(1).lower() if pm else None, "removed": removed}
+    lines.sort(key=lambda p: req_key(p[0]))        # stable: a duplicated id keeps file order
+    return {"lines": lines, "reqs": reqs, "criteria": criteria, "dups": sorted(set(dups), key=req_key)}
+
+
+def spec_hash(parsed: dict) -> str:
+    """sha256 over the normalised requirement lines only (joined with one newline, UTF-8), so an
+    edit to Status, the design or the assumptions does not invalidate a plan."""
+    return hashlib.sha256("\n".join(n for _, n in parsed["lines"]).encode("utf-8")).hexdigest()
+
+
+def spec_line_digests(parsed: dict) -> dict[str, str]:
+    """id → the first 12 hex characters of the sha256 of its normalised line; lets `check` name the
+    ids that changed. A duplicated id keeps its last line (the duplicate is a violation anyway)."""
+    return {rid: hashlib.sha256(n.encode("utf-8")).hexdigest()[:12] for rid, n in parsed["lines"]}
+
+
+def find_spec(plan: dict, plan_path: str) -> str | None:
+    """The spec file: `plan.spec` under the plan's folder or the nearest of the five folders above it
+    that holds it (the project root is four above a plan folder), else under the working folder.
+    None when it is not there (a plan may travel without its spec)."""
+    rel = plan.get("spec")
+    if not isinstance(rel, str) or not rel.strip() or HOME_PATH.search(rel) or BAD_PATH.search(rel):
+        return None
+    folder = os.path.dirname(os.path.abspath(plan_path))
+    roots = []
+    for _ in range(6):                             # the plan folder and at most five above it
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break                                  # never resolve against the filesystem root
+        roots.append(folder)
+        folder = parent
+    roots.append(os.getcwd())
+    for root in roots:
+        cand = os.path.join(root, rel)
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def read_spec(plan: dict, plan_path: str) -> tuple[dict | None, str]:
+    """(parsed spec, "") or (None, why it was not read)."""
+    path = find_spec(plan, plan_path)
+    rel = plan.get("spec")
+    if path is None:
+        return None, f"spec: {rel!r} was not found from the plan folder or the working folder"
+    try:
+        if os.path.getsize(path) > MAX_SPEC_BYTES:
+            return None, f"spec: {rel!r} is larger than {MAX_SPEC_BYTES} bytes"
+        with open(path, "rb") as fh:
+            return parse_spec(fh.read().decode("utf-8", "replace")), ""
+    except OSError as e:
+        return None, f"spec: {rel!r} cannot be read ({e.strerror})"
+
+
+def trace_check(plan: dict, plan_path: str) -> tuple[list[str], list[str]]:
+    """Schema /2 only: (violations, warnings) from comparing `covers` and `spec_sha256` with the spec
+    file. Without the spec file every spec-dependent rule is skipped with one warning."""
+    if not is_v2(plan):
+        return [], []
+    bad: list[str] = []
+    warn: list[str] = []
+    parsed, why = read_spec(plan, plan_path)
+    if parsed is None:
+        return bad, [why + " — requirement ids, coverage and the spec hash were not checked"]
+    reqs, criteria = parsed["reqs"], parsed["criteria"]
+    if not reqs:
+        return [f"spec: no requirement lines (\"- R1 (must) …\") under a \"## Requirements\" heading in {plan.get('spec')!r}"], warn
+    for rid in parsed["dups"]:
+        bad.append(f"spec: requirement id {rid} appears more than once")
+    live = {r for r, q in reqs.items() if not q["removed"]}
+    for rid in sorted(live, key=req_key):
+        if reqs[rid]["priority"] is None:
+            bad.append(f"spec: {rid} has no (must) or (should) after its id")
+    for cid in sorted(criteria, key=req_key):
+        parent = cid.split(".")[0]
+        if parent not in reqs:
+            bad.append(f"spec: criterion {cid} has no requirement {parent}")
+        elif criteria[cid] is not None and parent in live and not EARS.match(criteria[cid]):
+            warn.append(f"spec: criterion {cid} matches no EARS pattern (… THE SYSTEM SHALL …)")
+    for rid in sorted(live, key=req_key):
+        if reqs[rid]["priority"] == "must" and not any(
+                c.split(".")[0] == rid and criteria[c] is not None for c in criteria):
+            warn.append(f"spec: must requirement {rid} has no acceptance criterion")
+    steps = steps_of(plan)
+    covered: dict[str, list[dict]] = {}
+    for s in steps:
+        for c in covers_of(s):
+            parent = c.split(".")[0]
+            if not REQ_ID.match(c):
+                continue                               # check() already reported the shape
+            if (c not in reqs and c not in criteria) or parent not in reqs:
+                bad.append(f"step {s.get('id')}: covers {c}, which is not a requirement or criterion id in the spec")
+            elif parent not in live or (c in criteria and criteria[c] is None):
+                bad.append(f"step {s.get('id')}: covers {c}, which the spec marks as removed")
+            else:
+                covered.setdefault(parent, []).append(s)
+    deferred_reqs = {d["id"] for d in plan.get("deferred_requirements") or []
+                     if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    for rid in sorted(deferred_reqs, key=lambda r: req_key(r) if REQ_ID.match(r) else (0, 0)):
+        if rid not in live:
+            bad.append(f"deferred_requirements: {rid} is not a requirement id in the spec")
+        elif reqs[rid]["priority"] == "must":
+            bad.append(f"deferred_requirements: {rid} is a must requirement and cannot be deferred")
+    for rid in sorted(live, key=req_key):
+        by = covered.get(rid, [])
+        prio = reqs[rid]["priority"]
+        if prio == "must":
+            if not by:
+                bad.append(f"coverage: must requirement {rid} is covered by no step")
+            elif all(is_deferred(s) for s in by):
+                warn.append(f"coverage: must requirement {rid} is covered only by deferred steps "
+                            f"({', '.join(s['id'] for s in by)})")
+        elif prio == "should" and not by and rid not in deferred_reqs:
+            warn.append(f"coverage: should requirement {rid} is covered by no step — cover it or list it in "
+                        f"deferred_requirements with a reason")
+    sha = plan.get("spec_sha256")
+    if sha is None:
+        warn.append("spec_sha256: absent — `plan-render all` writes it")
+    elif isinstance(sha, str) and sha != spec_hash(parsed):
+        bad.append("spec: the spec's requirements changed since planning (spec_sha256 differs): "
+                   + _spec_changes(plan, parsed) + " — reopen the spec approval for these ids, re-plan the "
+                   "steps that cover them, then run `plan-render stamp`")
+    return bad, warn
+
+
+def _spec_changes(plan: dict, parsed: dict) -> str:
+    old = plan.get("spec_lines")
+    if not isinstance(old, dict) or not old:
+        return "ids unknown (the plan has no spec_lines)"
+    new = spec_line_digests(parsed)
+    parts = []
+    for label, ids in (("changed", [r for r in new if r in old and old[r] != new[r]]),
+                       ("added", [r for r in new if r not in old]),
+                       ("removed", [r for r in old if r not in new and isinstance(r, str) and REQ_ID.match(r)])):
+        if ids:
+            parts.append(f"{label} {', '.join(sorted(ids, key=req_key))}")
+    return "; ".join(parts) or "ids unknown (spec_lines matches; the line order or a duplicate changed)"
+
+
+def stamped(plan: dict, raw: bytes, parsed: dict) -> tuple[dict, bytes]:
+    """`plan` with spec_sha256 and spec_lines set from the spec, and the plan.json bytes that hold it.
+    The file's own formatting is kept when a line edit gives exactly the intended plan; otherwise
+    the file is rewritten with two-space indentation."""
+    sha, digests = spec_hash(parsed), spec_line_digests(parsed)
+    new: dict = {}
+    for k, v in plan.items():
+        if k in ("spec_sha256", "spec_lines"):
+            continue
+        new[k] = v
+        if k == "spec":
+            new["spec_sha256"] = sha
+            new["spec_lines"] = digests
+    new.setdefault("spec_sha256", sha)
+    new.setdefault("spec_lines", digests)
+    text = raw.decode("utf-8", "replace")
+    dj = json.dumps(digests, ensure_ascii=False)
+    cand = None
+    if "spec_sha256" not in plan and "spec_lines" not in plan:
+        m = re.search(r'(?m)^([ \t]*)"spec"[ \t]*:[ \t]*"(?:[^"\\]|\\.)*"[ \t]*(,?)[ \t]*$', text)
+        if m:
+            ind = m.group(1)
+            line = m.group(0) if m.group(2) else m.group(0).rstrip() + ","
+            add = f'\n{ind}"spec_sha256": "{sha}",\n{ind}"spec_lines": {dj}' + ("," if m.group(2) else "")
+            cand = text[:m.start()] + line + add + text[m.end():]
+    elif "spec_sha256" in plan and "spec_lines" in plan:
+        a = re.sub(r'("spec_sha256"[ \t]*:[ \t]*)"[^"]*"', lambda m: m.group(1) + '"' + sha + '"', text, count=1)
+        cand = re.sub(r'("spec_lines"[ \t]*:[ \t]*)\{[^{}]*\}', lambda m: m.group(1) + dj, a, count=1)
+    if cand is not None:
+        try:
+            if parse_plan(cand.encode("utf-8")) == new:
+                return new, cand.encode("utf-8")
+        except (ValueError, RecursionError):
+            pass
+    return new, (json.dumps(new, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def coverage_rows(plan: dict) -> list[tuple[str, str, str]]:
+    """(requirement id, tasks, criteria cited) for plan.md and the page, from plan.json alone — the
+    same JSON gives the same rows with or without the spec file at hand. One row per requirement:
+    the tasks that cover it or one of its criteria, then which criterion each of them cites."""
+    tasks: dict[str, list[str]] = {}
+    crit: dict[str, dict[str, list[str]]] = {}
+    for s in steps_of(plan):
+        name = s["id"] + (" (deferred)" if is_deferred(s) else "")
+        for c in covers_of(s):
+            if not REQ_ID.match(c):
+                continue
+            rid = c.split(".")[0]
+            if name not in tasks.setdefault(rid, []):
+                tasks[rid].append(name)
+            if c != rid:
+                crit.setdefault(rid, {}).setdefault(c, []).append(s["id"])
+    out = {rid: (", ".join(ts), "; ".join(f"{c}: {', '.join(crit[rid][c])}" for c in sorted(crit.get(rid, {}), key=req_key)))
+           for rid, ts in tasks.items()}
+    for d in plan.get("deferred_requirements") or []:
+        if isinstance(d, dict) and isinstance(d.get("id"), str) and REQ_ID.match(d["id"]) and d["id"] not in out:
+            out[d["id"]] = ("not planned: " + " ".join(str(d.get("reason", "")).split()), "")
+    return [(rid, *out[rid]) for rid in sorted(out, key=req_key)]
 
 
 def warnings_of(plan: dict) -> list[str]:
@@ -626,6 +933,7 @@ def task_block(plan: dict, s: dict) -> str:
         par += f" (depends on {dep_txt})"
     o = [f"### Task {nums[s['id']]}: {s.get('title', '')} ({s['id']})",
          f"Parallel: {par}",
+         *([f"Covers: {', '.join(covers_of(s)) or '—'}"] if is_v2(plan) else []),
          "",
          f"Wave: {s.get('wave', '')} · Kind: {s.get('kind', '')} · Layer: {s.get('layer', '')}",
          "",
@@ -741,7 +1049,14 @@ def render_md(plan: dict) -> str:
                 href = src.get("href")
                 o.append(f"- {src.get('id', '')}: " + (f"[{lab}]({href})" if href else lab))
         o.append("")
-    o.append(f"<!-- {SCHEMA} v{plan.get('version', '')} sha256:{plan_hash(plan)} -->")
+    if is_v2(plan):
+        o += ["## Requirement coverage", "",
+              "_Requirement ids are those of the spec; the text of each requirement stays there._", "",
+              "| Requirement | Tasks | Criteria cited |", "|---|---|---|"]
+        o += [f"| {rid} | {tasks.replace('|', '/')} | {crit or '—'} |" for rid, tasks, crit in coverage_rows(plan)] \
+            or ["| — | — | — |"]
+        o.append("")
+    o.append(f"<!-- {schema_of(plan)} v{plan.get('version', '')} sha256:{plan_hash(plan)} -->")
     return "\n".join(o) + "\n"
 
 
@@ -1126,7 +1441,7 @@ def chart_risk(plan: dict) -> str:
                   "Rows: risk low to high; columns: effort up to 40, 90 and over 90 minutes.", rows, ("Step", "Risk, effort"))
 
 
-def charts_html(plan: dict) -> str:
+def charts_html(plan: dict, uncovered: tuple[str, ...] = ()) -> str:
     """Every applicable chart (§5.3 rules), each as <div class="chart" data-chart=…>; the page clones
     them into the side panel. Charts render only where the plan has the data."""
     steps = steps_of(plan)
@@ -1163,7 +1478,29 @@ def charts_html(plan: dict) -> str:
                 out.append(chart_donut(key, str(info.get("title", "")), data))
             else:
                 out.append(chart_bar(key, str(info.get("title", "")), data, alt=True))
+    if is_v2(plan) and (coverage_rows(plan) or uncovered):
+        out.append(coverage_table(plan, uncovered))
     return "\n".join(out)
+
+
+def uncovered_should(trace_warnings) -> tuple[str, ...]:
+    """The ids of the `should` requirements that trace_check found without a step. Only the id leaves
+    the warning line; the page says the rest."""
+    found = (re.match(r"coverage: should requirement (R[1-9]\d{0,3}) is covered by no step", w) for w in trace_warnings)
+    return tuple(m.group(1) for m in found if m)
+
+
+def coverage_table(plan: dict, uncovered: tuple[str, ...] = ()) -> str:
+    """Requirement → tasks as a short table in the chart store (schema /2); the page shows it in the
+    "Requirement coverage" panel. A `should` requirement that no step covers and that is not listed
+    in deferred_requirements gets a row that says `no step` (known only when the spec was read)."""
+    listed = coverage_rows(plan)
+    extra = [(rid, "no step", "") for rid in uncovered if rid not in {r[0] for r in listed}]
+    rows = "".join(f"<tr><th scope=\"row\">{esc(rid)}</th><td>{esc(tasks)}</td><td>{esc(crit)}</td></tr>"
+                   for rid, tasks, crit in sorted(listed + extra, key=lambda r: req_key(r[0])))
+    return ('<div class="chart" data-chart="requirement_coverage"><table class="facts">'
+            '<caption class="label">Requirement coverage</caption>'
+            f"<tbody>{rows}</tbody></table></div>")
 
 
 # ─────────────────────────────────── diff ───────────────────────────────────────
@@ -1206,7 +1543,7 @@ def inline_json(obj) -> str:
 
 
 def render_html(plan: dict, theme: str = "auto", static: bool = False, mermaid: bool = False,
-                transport: str = "auto") -> str:
+                transport: str = "auto", uncovered: tuple[str, ...] = ()) -> str:
     md = render_md(plan)
     graph = None
     if mermaid:
@@ -1217,8 +1554,10 @@ def render_html(plan: dict, theme: str = "auto", static: bool = False, mermaid: 
     # data-theme carries the override; "auto" matches neither token override, so the page follows
     # prefers-color-scheme without any script.
     slots = {"TITLE": esc(plan.get("title", "")), "THEME": theme, "THEME_MODE": theme,
-             "REVIEW_MODE": "static" if static else transport, "CHARTS": charts_html(plan),
-             "PLAN_MD_HTML": md_html, "PLAN_MD_RAW": inline_json(md), "PLAN_JSON": inline_json(plan)}
+             "REVIEW_MODE": "static" if static else transport, "CHARTS": charts_html(plan, uncovered),
+             "PLAN_MD_HTML": md_html, "PLAN_MD_RAW": inline_json(md), "PLAN_JSON": inline_json(plan),
+             # Empty for schema /1, so a /1 page has no coverage panel; for /2 the page builds the panel from it.
+             "COVERAGE_JS": "\n    h+=block('',chart('requirement_coverage'));" if is_v2(plan) else ""}
     # One pass over the template: a placeholder-shaped string inside plan text is never re-expanded.
     return re.sub(r"@@([A-Z_]+)@@", lambda m: slots[m.group(1)], TEMPLATE)
 
@@ -1290,6 +1629,7 @@ header.top h1{font-size:24px;line-height:1.25;margin:0}
 .controls{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
 .controls .grow{flex:1}
 .progress{color:var(--ink-2);margin-left:var(--s2)}
+html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline{display:none}
 .timeline{display:flex;margin-top:var(--s2);border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);overflow:hidden}
 .tl{flex:1;min-height:44px;min-width:44px;border:0;border-left:1px solid var(--line);border-bottom:2px solid transparent;background:transparent;color:var(--ink-2);padding:var(--s1) var(--s3);text-align:left;cursor:pointer;position:relative;display:flex;flex-direction:column;justify-content:center}
 .tl:first-child{border-left:0}
@@ -1299,8 +1639,35 @@ header.top h1{font-size:24px;line-height:1.25;margin:0}
 .tl[aria-current="step"]{color:var(--ink);border-bottom-color:var(--accent)}
 .tl[aria-current="step"] .t{font-weight:600}
 .tl .bar{position:absolute;left:0;top:0;height:2px;background:var(--ink-3);width:0}
-.main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4);margin-top:var(--s4)}
+.main{display:grid;grid-template-columns:minmax(0,13fr) minmax(0,12fr);gap:var(--s4);margin-top:var(--s3);align-items:start}
+.lcol{display:flex;flex-direction:column;gap:var(--s4);min-width:0}
 .map{grid-column:1/-1}
+[data-view="present"] .steps,[data-view="present"] .coverage{display:none}
+[data-view="present"] .map{order:-1}
+[data-view="present"] .lcol{order:1}
+.steps{padding:0;overflow:hidden}
+.steps>.label{padding:var(--s2) var(--s4)}
+.stepscroll{max-height:calc(100vh - 208px);min-height:160px;overflow:auto;border-top:1px solid var(--line)}
+.steptable{border-collapse:separate;border-spacing:0;width:100%}
+.steptable th,.steptable td{padding:5px var(--s2);text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+.steptable thead th{position:sticky;top:0;background:var(--surface);font-size:13px;color:var(--ink-2)}
+.steptable th:first-child,.steptable td:first-child{padding-left:14px;border-left:2px solid transparent}
+.steptable th:last-child,.steptable td:last-child{padding-right:var(--s4)}
+.steptable tbody:last-child tr:last-child td{border-bottom:0}
+.steptable tbody tr{cursor:pointer}
+.steptable tbody tr:hover,.steptable tr[aria-selected="true"]{background:var(--sunk)}
+.steptable tr[aria-selected="true"] td:first-child{border-left-color:var(--accent)}
+.steptable tr[aria-selected="true"] .t{font-weight:600}
+.steptable tr:focus-visible{outline-offset:-2px}
+.steptable td{font-size:13px;white-space:nowrap}
+.steptable td.t{font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.steptable td.cv{white-space:normal}
+.coverage .facts th,.coverage .facts td{vertical-align:top}
+.coverage .facts th{white-space:nowrap}
+.coverage .facts td{overflow-wrap:anywhere}
+.coverage thead th{font-weight:600;color:var(--ink-2);font-size:13px;border-top:0}
+.sendnote{margin:var(--s1) 0 0;white-space:normal}
+.sendnote:empty{display:none}
 #map{overflow-x:auto;margin-top:var(--s1)}
 .map svg{display:block}
 .band{stroke:var(--line);stroke-width:1}
@@ -1322,12 +1689,13 @@ header.top h1{font-size:24px;line-height:1.25;margin:0}
 .stepmeta{margin:0;font-size:13px;color:var(--ink-2)}
 .detail h2,#allsteps article h2{font-size:20px;line-height:1.3;margin:var(--s1) 0 var(--s2)}
 .detail p,#allsteps p{max-width:72ch;margin:0 0 var(--s2)}
-.kv{display:grid;grid-template-columns:104px minmax(0,1fr);gap:var(--s1) var(--s4);margin:var(--s3) 0 0}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s1) var(--s4);margin:var(--s3) 0 0;padding-top:var(--s3);border-top:1px solid var(--line)}
 .kv dt{color:var(--ink-3)}
 .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .kv ul{margin:0;padding-left:1.1em}
 .dim{color:var(--ink-3)}
-.toolbar{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line);align-items:center}
+.toolbar{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3);align-items:center}
+.detail h3{margin:var(--s4) 0 var(--s2);padding-top:var(--s3);border-top:1px solid var(--line);font-size:14px;line-height:1.5}
 .toolbar .status{margin-left:auto}
 .side h3{margin:0 0 var(--s2);font-size:14px;line-height:1.5}
 .side .block+.block{margin-top:var(--s5)}
@@ -1430,16 +1798,21 @@ footer{margin-top:var(--s5);padding-top:var(--s3);border-top:1px solid var(--lin
 #allsteps[hidden]{display:none}
 #allsteps article{margin-top:var(--s3)}
 @media (pointer:coarse){.btn,.themepick select{min-height:44px;min-width:44px}.helper-scope label{min-height:44px}}
-@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
+@media (max-width:719px){.steptable .opt{display:none}}
+@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.lcol{display:contents}.steps{order:1}#detail{order:2}.coverage{order:3}.side{order:4}.map{order:5}.stepscroll{max-height:none}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.ring circle.arc{stroke-dasharray:160 0}}
 @media print{
-.skip,.actions,.player .controls,.help,.legend,#detail,.side,.helper,.toast,.sheet-bg,#modenote{display:none!important}
+.skip,.actions,.player .controls,.help,.legend,#detail,.side,.helper,.toast,.sheet-bg,#modenote,#sendnote,.timeline{display:none!important}
+.steps,.coverage{display:block!important}
+.lcol{display:block}
+.stepscroll{max-height:none;overflow:visible}
+.steptable thead th{position:static}
 #allsteps,#allsteps[hidden]{display:block!important}
 .wrap{max-width:none;padding:0}
 .main{display:block}
 .card{border:0;border-radius:0;padding:0}
 #allsteps article{break-inside:avoid;border-top:1px solid var(--line);padding-top:var(--s3)}
-.timeline,.map{break-inside:avoid}
+.steps,.coverage,.map{break-inside:avoid;margin-top:var(--s3)}
 a[href^="http"]::after{content:" (" attr(href) ")"}
 }
 </style>
@@ -1456,6 +1829,7 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
   <div>
     <h1 id="title">@@TITLE@@</h1>
     <p class="meta"><span id="ver"></span> <span id="counts"></span> Review state: <span class="state" id="planstatus"></span>; <span id="tally" aria-live="polite"></span>.</p>
+    <p class="sendnote state" id="sendnote" role="status" aria-live="polite"></p>
   </div>
   <div class="actions">
     <button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>
@@ -1465,38 +1839,45 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
   </div>
 </header>
 
-<section class="player" aria-label="Player">
+<section class="player" aria-label="View controls">
   <div class="controls">
     <button class="btn" id="prev">Previous</button>
     <button class="btn" id="next">Next</button>
+    <button class="btn ponly" id="play" aria-pressed="false">Play</button>
+    <button class="btn ponly" id="restart">Restart</button>
+    <button class="btn ponly" id="speed">Speed 1x</button>
     <span class="progress" id="progress" aria-live="polite"></span>
     <span class="grow"></span>
-    <button class="btn" id="play" aria-pressed="false">Play</button>
-    <button class="btn" id="restart">Restart</button>
-    <button class="btn" id="speed">Speed 1x</button>
+    <button class="btn" id="present" aria-pressed="false" aria-controls="timeline">Present</button>
     <button class="btn" id="expandall" aria-pressed="false" aria-controls="allsteps">Expand all steps</button>
     <button class="btn" id="helpbtn" aria-expanded="false" aria-controls="help">Keys and theme</button>
   </div>
   <div class="help" id="help">
-    <dl><dt><span class="kbd">Left</span> <span class="kbd">Right</span></dt><dd>Previous or next step</dd><dt><span class="kbd">A</span></dt><dd>Approve step</dd><dt><span class="kbd">C</span></dt><dd>Request change</dd><dt><span class="kbd">E</span></dt><dd>Edit step</dd><dt><span class="kbd">D</span></dt><dd>Defer step</dd><dt><span class="kbd">H</span></dt><dd>Ask Claude panel</dd><dt><span class="kbd">Space</span></dt><dd>Play or pause</dd><dt><span class="kbd">R</span></dt><dd>Restart</dd><dt><span class="kbd">S</span></dt><dd>Cycle speed</dd><dt><span class="kbd">?</span></dt><dd>This help</dd><dt><span class="kbd">Esc</span></dt><dd>Close a dialog or panel</dd></dl>
+    <dl><dt><span class="kbd">J</span> <span class="kbd">K</span></dt><dd>Next or previous step</dd><dt><span class="kbd">Left</span> <span class="kbd">Right</span></dt><dd>Previous or next step</dd><dt><span class="kbd">Up</span> <span class="kbd">Down</span></dt><dd>Move in the step table</dd><dt><span class="kbd">Enter</span></dt><dd>Go to the detail of the selected row</dd><dt><span class="kbd">A</span></dt><dd>Approve step</dd><dt><span class="kbd">C</span></dt><dd>Request change</dd><dt><span class="kbd">E</span></dt><dd>Edit step</dd><dt><span class="kbd">D</span></dt><dd>Defer step</dd><dt><span class="kbd">H</span></dt><dd>Ask Claude panel</dd><dt><span class="kbd">P</span></dt><dd>Present, step by step</dd><dt><span class="kbd">Space</span></dt><dd>Present and play, or pause</dd><dt><span class="kbd">R</span></dt><dd>Restart</dd><dt><span class="kbd">S</span></dt><dd>Cycle speed</dd><dt><span class="kbd">?</span></dt><dd>This help</dd><dt><span class="kbd">Esc</span></dt><dd>Close a dialog, a panel or the presentation</dd></dl>
     <div class="themepick"><label for="theme">Theme</label><select id="theme"><option value="auto">Follow the system</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
   </div>
   <div class="timeline" id="timeline" role="tablist" aria-label="Waves"></div>
 </section>
 
 <div class="main">
-  <section class="card map" aria-labelledby="maphead">
-    <h2 class="label" id="maphead">What the plan touches</h2>
-    <div id="map"></div>
-    <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan, marked +</span><span><i class="sw active"></i>touched by this step</span><span><i class="sw done"></i>approved</span></div>
-  </section>
+  <div class="lcol">
+    <section class="card steps" aria-labelledby="stepshead">
+      <h2 class="label" id="stepshead">Steps</h2>
+      <div class="stepscroll"><table class="steptable" id="steptable" role="grid" aria-labelledby="stepshead"></table></div>
+    </section>
+    <section class="card side" aria-label="Figures for the selected step">
+      <div id="sidebody"></div>
+    </section>
+  </div>
 
   <section class="card detail" id="detail" aria-label="Step detail" tabindex="-1">
     <div id="detailbody"></div>
   </section>
 
-  <section class="card side" aria-label="Context panel">
-    <div id="sidebody"></div>
+  <section class="card map" aria-labelledby="maphead">
+    <h2 class="label" id="maphead">What the plan touches</h2>
+    <div id="map"></div>
+    <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan, marked +</span><span><i class="sw active"></i>touched by the selected step</span><span><i class="sw done"></i>approved</span></div>
   </section>
 </div>
 
@@ -1569,7 +1950,8 @@ const ctx=PLAN.context||{}; const comps=[]; const edges=[]; const layers=[];
 function deriveContext(){comps.length=0; edges.length=0; layers.length=0; (ctx.components||[]).filter(c=>c&&c.id).forEach(c=>comps.push(c)); (ctx.edges||[]).map(e=>Array.isArray(e)?e:[e.from,e.to]).filter(e=>e[0]&&e[1]).forEach(e=>edges.push(e)); comps.forEach(c=>{if(!layers.includes(c.layer)) layers.push(c.layer)}); steps.forEach(s=>{if(s.layer&&!layers.includes(s.layer)) layers.push(s.layer)})}
 deriveContext();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let cur=0, playing=false, speed=1, timer=null, dwellStart=0, dwellLen=0, raf=null;
+let cur=0, playing=false, presenting=false, speed=1, timer=null, dwellStart=0, dwellLen=0, raf=null;
+const V2=PLAN.schema==='magician.plan/2';
 const items=[{kind:'context',id:'context'}].concat(steps);
 let n=items.length;
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
@@ -1603,7 +1985,25 @@ function renderHeader(){
   $('#helpersend').disabled=link.readOnly; $('#helpersend').textContent=isLive()?'Send':'Copy chat line';
 }
 
-/* ---------- timeline ---------- */
+/* ---------- step table: the default view. One row per step; the selected row drives the detail and the map ---------- */
+const REVIEW_WORD={pending:['','pending'],approved:['ok','approved'],deferred:['warn','deferred'],edited:['accent','edited'],changed:['warn','changed'],revising:['accent','revising']};
+function waveOf(id){const w=(PLAN.waves||[]).find(x=>(x.steps||[]).includes(id)); return w?String(w.id):''}
+function renderTable(){
+  const t=$('#steptable'); const had=t.contains(document.activeElement);
+  const row=(s,k)=>{const i=k+1, on=i===cur, lvl=s.risk.level||'low', rw=REVIEW_WORD[s.review.status]||['',s.review.status];
+    return '<tr data-i="'+i+'" data-step="'+esc(s.id)+'" aria-selected="'+on+'" tabindex="'+(on?0:-1)+'"><td class="mono">'+esc(s.id)+'</td><td class="t">'+esc(s.title)+'</td><td class="opt">'+esc(waveOf(s.id))+'</td><td class="opt">'+esc(s.kind)+'</td><td><span class="state '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span></td><td>'+(rw[0]?'<span class="state '+rw[0]+'">'+esc(rw[1])+'</span>':'<span class="dim">'+esc(rw[1])+'</span>')+'</td>'+(V2?'<td class="opt mono cv">'+(esc((s.covers||[]).join(', '))||'<span class="dim">none</span>')+'</td>':'')+'</tr>'};
+  t.innerHTML='<thead><tr><th scope="col">Step</th><th scope="col">Title</th><th scope="col" class="opt">Wave</th><th scope="col" class="opt">Kind</th><th scope="col">Risk</th><th scope="col">Review</th>'+(V2?'<th scope="col" class="opt">Covers</th>':'')+'</tr></thead>'
+    +'<tbody><tr data-i="0" aria-selected="'+(cur===0)+'" tabindex="'+(cur===0?0:-1)+'"><td class="mono">0</td><td class="t" colspan="'+(V2?6:5)+'">Overview: what exists today and what this plan changes</td></tr></tbody>'
+    +'<tbody id="steprows">'+steps.map(row).join('')+'</tbody>';
+  const sel=t.querySelector('tr[aria-selected="true"]'); const sc=t.parentNode;
+  if(sel&&sc.scrollHeight>sc.clientHeight){const top=sel.offsetTop-t.tHead.offsetHeight, bot=sel.offsetTop+sel.offsetHeight; if(top<sc.scrollTop) sc.scrollTop=top; else if(bot>sc.scrollTop+sc.clientHeight) sc.scrollTop=bot-sc.clientHeight}
+  if(had&&sel) sel.focus({preventScroll:true});
+}
+function openDetail(){const d=$('#detail'); d.focus({preventScroll:true}); if(d.getBoundingClientRect().top<0||d.getBoundingClientRect().top>innerHeight*0.6) d.scrollIntoView({block:'start'})}
+$('#steptable').onclick=e=>{const tr=e.target.closest('tr[data-i]'); if(!tr) return; go(Number(tr.dataset.i)); const d=$('#detail').getBoundingClientRect(); if(d.top>innerHeight*0.6) $('#detail').scrollIntoView({block:'start'})};
+$('#steptable').onkeydown=e=>{const k=e.key; if(e.metaKey||e.ctrlKey||e.altKey) return; if(k==='ArrowDown'){e.preventDefault();go(cur+1)} else if(k==='ArrowUp'){e.preventDefault();go(cur-1)} else if(k==='Home'){e.preventDefault();go(0)} else if(k==='End'){e.preventDefault();go(n-1)} else if(k==='Enter'){e.preventDefault();openDetail()}};
+
+/* ---------- timeline (Present mode only) ---------- */
 function renderTimeline(){
   const tl=$('#timeline'); tl.innerHTML='';
   const groups=[{id:'ctx',title:'Context',count:1,idx:[0]}].concat((PLAN.waves||[]).map(w=>({id:w.id,title:w.title||'',count:(w.steps||[]).length,idx:(w.steps||[]).map(id=>items.findIndex(i=>i.id===id)).filter(i=>i>0)})));
@@ -1653,29 +2053,31 @@ function elapsedText(){const ms=revising?Math.max(0,Date.now()-revising.started)
 function contextHtml(live){
   return '<p class="stepmeta">Step 0, context</p><h2'+(live?' aria-live="polite"':'')+'>What exists today, and what this plan changes</h2><p>'+esc(ctx.summary||'')+'</p>'
     +'<dl class="kv"><dt>Spec</dt><dd class="mono">'+esc(PLAN.spec||'none')+'</dd>'+(ctx.stack&&ctx.stack.length?'<dt>Stack</dt><dd>'+esc(ctx.stack.join(', '))+'</dd>':'')+'<dt>Constraints</dt><dd>'+list(PLAN.constraints||[],true)+'</dd><dt>Waves</dt><dd>'+list((PLAN.waves||[]).map(w=>w.id+' '+(w.title||'')+': '+(w.steps||[]).join(', ')),true)+'</dd></dl>'
-    +(live?'<p class="dim">Press <span class="kbd">Right</span> or Next to walk the steps. Each step has its own review buttons'+(isLive()?'; Request change sends your text to the Claude session.':'; this page is static, so Request change composes a chat line you paste into the session.')+'</p>':'');
+    +(live?'<p class="dim">Select a step in the table, or press <span class="kbd">J</span> and <span class="kbd">K</span> to move through the steps. Each step has its own review buttons'+(isLive()?'; Request change sends your text to the Claude session.':'; this page is static, so Request change composes a chat line you paste into the session.')+'</p>':'');
 }
 /* One step as HTML. live=true is the interactive card (toolbar, revising indicator); live=false is the read-only copy in "all steps" and in print. */
 function stepHtml(s,live){
-    const deps=s.depends_on.length?esc(s.depends_on.join(', ')):'none';
+    const deps=s.depends_on.length?esc(s.depends_on.join(', ')):'none'; const w=waveOf(s.id);
     const lvl=s.risk.level||'low'; const risk='<span class="state mark '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span> '+esc(s.risk.note||'');
-    const busy=live&&s.review.status==='revising'; const last=s.history[s.history.length-1]; const waiting=busy&&revising&&revising.waiting; const off=busy||link.readOnly;
-    return '<p class="stepmeta"><span class="mono">'+esc(s.id)+'</span>, '+esc(s.kind)+(s.layer?' in the '+esc(s.layer)+' layer':'')+', '+(s.parallel?'can run in parallel':'runs in sequence')+(s.v>1?', plan version '+(live?'<span class="state accent" data-badge="version">v'+esc(s.v)+'</span>':'v'+esc(s.v)):'')+(live?'':'. Review state: '+statusChip(s))+'</p>'
+    const busy=live&&s.review.status==='revising'; const last=s.history[s.history.length-1]; const waiting=busy&&revising&&revising.waiting; const off=busy||link.readOnly||link.answered;
+    return '<p class="stepmeta"><span class="mono">'+esc(s.id)+'</span>, '+esc(s.kind)+(s.layer?' in the '+esc(s.layer)+' layer':'')+(w?', wave '+esc(w):'')+', '+(s.parallel?'can run in parallel':'runs in sequence')+(s.v>1?', plan version '+(live?'<span class="state accent" data-badge="version">v'+esc(s.v)+'</span>':'v'+esc(s.v)):'')+(live?'':'. Review state: '+statusChip(s))+'</p>'
     +'<h2'+(live?' aria-live="polite"':'')+'>'+esc(s.title)+'</h2><p>'+esc(s.intent)+'</p>'
     +(busy?(waiting?'<div class="banner" role="status" aria-live="polite">Waiting for Claude — check the session (no revision for 10 min). The request for '+esc(s.id)+' was sent; the step updates here when the plan is rebuilt.</div>':'<div class="revising" role="status" aria-live="polite"><svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/><circle class="arc" cx="20" cy="20" r="16"/></svg><div><b>Claude is revising '+esc(s.id)+'</b><br><span class="mono" id="elapsed">'+elapsedText()+'</span> elapsed. The step is rewritten, then plan.md and plan.html are rendered again.</div></div>'):'')
     +(s.review.status==='changed'?'<div class="banner">Changed in v'+(last&&Number(last.v)||s.v)+': '+esc(last?(last.summary||('fields changed: '+(last.changed||[]).join(', '))):'')+' Review and approve again.</div>':'')
     +(s.review.status==='edited'?'<div class="banner edit">Reviewer edit carried verbatim into plan.md: “'+esc(s.review.edited_text||s.review.note)+'”</div>':'')
-    +'<dl class="kv"><dt>Create</dt><dd>'+list(s.files.create)+'</dd><dt>Modify</dt><dd>'+list(s.files.modify)+'</dd><dt>Tests</dt><dd>'+list(s.files.test)+'</dd>'
-    +'<dt>RED</dt><dd><div class="mono">'+esc(s.red.test||'')+'</div>'+(s.red.code?'<pre class="cmd mono">'+esc(s.red.code)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.red.run||'')+'</div></dd>'
-    +'<dt>GREEN</dt><dd>'+(s.green.sketch?'<pre class="cmd mono">'+esc(s.green.sketch)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.green.run||s.red.run||'')+'</div></dd>'
-    +'<dt>Verify</dt><dd>'+s.verify.map(v=>'<pre class="cmd mono">$ '+esc(v)+'</pre>').join('')+'</dd>'
-    +'<dt>Risk</dt><dd>'+risk+'</dd><dt>Effort</dt><dd>'+num(s.effort.minutes)+' min</dd><dt>Depends on</dt><dd>'+deps+'</dd><dt>Touches</dt><dd>'+esc(s.touches.join(', ')||'none')+'</dd></dl>'
     +(live?'<div class="toolbar" role="group" aria-label="Review '+esc(s.id)+'">'
     +'<button class="btn'+(s.review.status==='approved'?' on':'')+'" type="button" data-act="approve" aria-pressed="'+(s.review.status==='approved')+'"'+(off?' disabled':'')+'>'+(s.review.status==='approved'?'Approved':'Approve')+'</button>'
     +'<button class="btn" type="button" data-act="change"'+(off?' disabled':'')+'>Request change</button>'
     +'<button class="btn" type="button" data-act="edit"'+(off?' disabled':'')+'>Edit</button>'
     +'<button class="btn" type="button" data-act="defer"'+(off?' disabled':'')+'>'+(s.review.status==='deferred'?'Take back the deferral':'Defer')+'</button>'
-    +'<span class="status">'+statusChip(s)+'</span></div>':'');
+    +'<span class="status">'+statusChip(s)+'</span></div>':'')
+    +'<dl class="kv">'+(V2?'<dt>Covers</dt><dd>'+((s.covers||[]).length?'<span class="mono">'+esc(s.covers.join(', '))+'</span>':'<span class="dim">no requirement</span>')+'</dd>':'')
+    +'<dt>Create</dt><dd>'+list(s.files.create)+'</dd><dt>Modify</dt><dd>'+list(s.files.modify)+'</dd><dt>Tests</dt><dd>'+list(s.files.test)+'</dd>'
+    +'<dt>Red</dt><dd><div class="mono">'+esc(s.red.test||'')+'</div>'+(s.red.code?'<pre class="cmd mono">'+esc(s.red.code)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.red.run||'')+'</div></dd>'
+    +'<dt>Green</dt><dd>'+(s.green.sketch?'<pre class="cmd mono">'+esc(s.green.sketch)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.green.run||s.red.run||'')+'</div></dd>'
+    +'<dt>Verify</dt><dd>'+s.verify.map(v=>'<pre class="cmd mono">$ '+esc(v)+'</pre>').join('')+'</dd>'
+    +'<dt>Risk and rollback</dt><dd>'+risk+'</dd><dt>Effort</dt><dd>'+num(s.effort.minutes)+' min</dd><dt>Depends on</dt><dd>'+deps+'</dd><dt>Touches</dt><dd>'+esc(s.touches.join(', ')||'none')+'</dd></dl>'
+    +(live&&last&&(last.before||(typeof last.diff==='string'&&last.diff))?'<h3 class="whathead">What changed from v'+(Number(last.v)-1)+' to v'+Number(last.v)+'</h3>'+changedHtml(last):'');
 }
 function renderDetail(){
   const d=$('#detailbody'); const it=items[cur]; const card=$('#detail');
@@ -1709,7 +2111,6 @@ function renderSide(){
     h+=block('',chart('risk_matrix'));
   } else {
     const s=it;
-    const last=s.history[s.history.length-1]; if(last&&(last.before||(typeof last.diff==='string'&&last.diff))) h+=block('What changed from v'+(Number(last.v)-1)+' to v'+Number(last.v),changedHtml(last));
     if(s.diff_sketch) h+=block('Diff sketch',diffHtml(s.diff_sketch));
     if(s.kind==='verify'||s.layer==='tests') h+=block('Test cycle','<p class="dim">Write the failing test, make it pass, then simplify with the tests green.</p>');
     h+=block('',chart('step:'+s.id));
@@ -1719,15 +2120,36 @@ function renderSide(){
   sd.innerHTML=h||'<p class="dim">This plan has no figures to show.</p>';
 }
 
+/* Requirement coverage (schema /2 only): the slot below is empty for a /1 plan, so no panel is built. The table comes from the
+   chart store; a row whose requirement has no step says so in words, because a colour alone does not reach every reader. */
+function renderCoverage(){
+  let h='';@@COVERAGE_JS@@
+  let sec=$('#coverage'); if(!h){if(sec) sec.remove(); return}
+  if(!sec){sec=document.createElement('section'); sec.className='card coverage'; sec.id='coverage'; sec.setAttribute('aria-label','Requirement coverage'); $('.lcol').insertBefore(sec,$('.side'))}
+  sec.innerHTML=h; const tb=sec.querySelector('table'); if(!tb) return;
+  tb.insertAdjacentHTML('afterbegin','<thead><tr><th scope="col">Requirement</th><th scope="col">Steps</th><th scope="col">Criteria cited</th></tr></thead>');
+  let open=0; const warn=m=>'<span class="state warn">Warning:</span> '+esc(m);
+  sec.querySelectorAll('tbody tr').forEach(tr=>{const td=tr.querySelector('td'); if(!td) return; const t=td.textContent.trim(); const parts=t.split(', ');
+    if(t==='no step'){open++; tr.dataset.cover='none'; td.innerHTML=warn('no step covers this requirement. Cover it, or list it in deferred_requirements with a reason.')}
+    else if(t.indexOf('not planned:')===0){open++; tr.dataset.cover='none'; td.innerHTML=warn('no step covers this requirement. Not planned: '+t.slice(12).trim())}
+    else if(parts.every(p=>/ \(deferred\)$/.test(p))){open++; tr.dataset.cover='deferred'; td.innerHTML=warn('covered only by deferred steps.')+' '+esc(t)}
+    else tr.dataset.cover='yes'});
+  const rows=sec.querySelectorAll('tbody tr').length;
+  sec.insertAdjacentHTML('beforeend','<p class="hint" id="coveragenote">'+(open?open+' of '+rows+' requirements have no active step; each is marked with the word Warning.':'Every listed requirement has at least one active step.')+'</p>');
+}
+
 /* ---------- player ---------- */
 function dwellFor(i){ if(i===0) return 6000/speed; const s=items[i]; const words=((s.intent||'')+' '+(s.red.test||'')+' '+(s.green.sketch||'')+' '+s.verify.join(' ')).split(/\s+/).length; return Math.min(10,Math.max(4,4+0.5*words/40))*1000/speed }
 function nextPlayable(i){for(let k=i+1;k<n;k++){if(items[k].review&&items[k].review.status==='deferred') continue; return k} return i}
 function go(i){cur=Math.max(0,Math.min(n-1,i)); render(); if(playing) armDwell()}
-function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; renderHeader();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
+function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; renderHeader();renderTable();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
 function armDwell(){clearTimeout(timer); cancelAnimationFrame(raf); dwellLen=dwellFor(cur); dwellStart=performance.now(); timer=setTimeout(()=>{const nx=nextPlayable(cur); if(nx>cur) go(nx); else setPlaying(false)},dwellLen); const b=document.querySelector('.tl[aria-current="step"] .bar'); if(b&&!reduced){(function tick(){const k=Math.min(1,(performance.now()-dwellStart)/dwellLen); b.style.width=(k*100)+'%'; if(k<1&&playing) raf=requestAnimationFrame(tick)})()}}
-function setPlaying(p){playing=p; $('#play').textContent=p?'Pause':'Play'; $('#play').setAttribute('aria-pressed',p); if(p){ if(cur===n-1) cur=0; render(); armDwell()} else {clearTimeout(timer); cancelAnimationFrame(raf); const b=document.querySelector('.tl .bar'); if(b) b.style.width='0'}}
+/* Present mode: the stepped walkthrough (Play, Restart, Speed and the wave timeline) over the map and one step. Off by default. */
+function setPresent(on){presenting=!!on; if(presenting) root.dataset.view='present'; else {delete root.dataset.view; if(playing) setPlaying(false)} const b=$('#present'); b.setAttribute('aria-pressed',presenting); b.textContent=presenting?'Close presentation':'Present'}
+function setPlaying(p){if(p&&!presenting) setPresent(true); playing=p; $('#play').textContent=p?'Pause':'Play'; $('#play').setAttribute('aria-pressed',p); if(p){ if(cur===n-1) cur=0; render(); armDwell()} else {clearTimeout(timer); cancelAnimationFrame(raf); const b=document.querySelector('.tl .bar'); if(b) b.style.width='0'}}
 $('#play').onclick=()=>setPlaying(!playing); $('#prev').onclick=()=>go(cur-1); $('#next').onclick=()=>go(cur+1); $('#restart').onclick=()=>{setPlaying(false);go(0)};
 $('#speed').onclick=()=>{speed=speed===1?2:speed===2?0.5:1; $('#speed').textContent='Speed '+speed+'x'; if(playing) armDwell()};
+$('#present').onclick=()=>setPresent(!presenting);
 $('#helpbtn').onclick=()=>{const h=$('#help'); const o=h.hasAttribute('open'); if(o)h.removeAttribute('open'); else h.setAttribute('open',''); $('#helpbtn').setAttribute('aria-expanded',!o)};
 /* Theme: the tokens follow prefers-color-scheme; data-theme="light"|"dark" on <html> overrides it ("auto" matches neither). */
 $('#theme').value=root.dataset.theme==='light'||root.dataset.theme==='dark'?root.dataset.theme:'auto';
@@ -1759,15 +2181,22 @@ function emit(ev){
   if(REVISING_TYPES.includes(ev.type)) beginRevising(ev.step||null);
   return ev;
 }
+/* What the reviewer reads after a click that the session acts on (tools/companion/PROTOCOL.md). */
+const SENT_TYPES=['plan.approved','plan.rejected','plan.change_request','step.change_request','step.edit'];
+function sendNote(text,cls){const el=$('#sendnote'); el.textContent=text; el.className='sendnote state'+(cls?' '+cls:'')}
 function sendLocal(ev,body){
+  if(LIVE&&typeof LIVE.nonce==='string') body=JSON.stringify(Object.assign({},ev,{nonce:LIVE.nonce}));
   fetch(liveUrl('events'),{method:'POST',headers:{'content-type':'application/json'},body}).then(r=>{
+    if(r.status===409) return r.json().then(j=>j&&j.source,()=>null).then(src=>{const m=src==='chat'?'Already answered in the terminal':'Already answered'; sendNote(m); toast(m); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. '+ev.type+' was not recorded, and the controls are read-only.'); startPolling(0)});
+    if(r.status===403){const m='This page is out of date. Reload it.'; sendNote(m); toast(m); helperSay('sys',m+' '+ev.type+' was not recorded.'); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); render(); return}
+    if(SENT_TYPES.includes(ev.type)&&r.ok){sendNote('Sent to Claude, continuing','ok'); if(ev.type==='plan.approved'||ev.type==='plan.rejected'){link.answered=true; render()}}
     if(!r.ok){helperSay('sys','The companion refused '+ev.type+' ('+r.status+')'); toast('The companion refused the event ('+r.status+')'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()} startPolling(0); return}
     return r.json().then(j=>{if(j&&j.id!=null) ev.server_id=j.id},()=>{}).then(()=>{if(REVISING_TYPES.includes(ev.type)) startPolling(2000)});
   },()=>{helperSay('sys','Could not reach the companion — reply in chat instead'); toast('Could not reach the companion — reply in chat instead'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function sendArtifact(ev){
   const doc=Object.assign({},ev);
-  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
+  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id; if(SENT_TYPES.includes(ev.type)) sendNote('Sent to Claude, continuing','ok')},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function dbError(e,what){
   const code=e&&typeof e.code==='string'?e.code:'unavailable';
@@ -1832,7 +2261,7 @@ function applyPlan(np){
   helperSay('claude','Plan v'+nv+' landed'+(changedIds.length?' — changed: '+changedIds.join(', '):' — no step changed')+(removed.length?'; removed: '+removed.join(', '):'')+'. Review the changed steps again.');
   toast('Plan v'+nv+' loaded'+(changedIds.length?' — '+changedIds.length+' step(s) changed':''));
   const note=$('#mdnote'); if(note) note.textContent='The plan document below is the v'+RENDERED_VERSION+' render; the page is at v'+nv+'. Reload the page for the rebuilt document.';
-  setPlaying(false); render();
+  setPlaying(false); render(); renderCoverage();
 }
 
 /* ---------- local transport: poll `state` (ETag), stream `events-stream`, fetch `plan.json` ---------- */
@@ -1847,6 +2276,7 @@ function openStream(){
   if(typeof window.EventSource!=='function') return;
   try{stream=new EventSource(liveUrl('events-stream'))}catch(e){return}
   stream.onmessage=e=>{let o; try{o=JSON.parse(e.data)}catch(_){return} handleStream(o)};
+  stream.onerror=()=>{if(link.answered&&PLAN.status==='approved'){sendNote('Done here. You can close this tab.','ok'); stream.close()}};
 }
 function handleStream(o){
   if(!o||typeof o!=='object') return;
@@ -1882,7 +2312,7 @@ function chatLine(scope,text){return (scope==='plan'?'plan':scope)+': '+text.rep
 /* ---------- review actions ---------- */
 function dependents(id){return steps.filter(s=>s.depends_on.includes(id)).map(s=>s.id)}
 function act(a){
-  if(cur===0) return; const s=items[cur]; if(s.review.status==='revising'||link.readOnly) return; setPlaying(false);
+  if(cur===0) return; const s=items[cur]; if(s.review.status==='revising'||link.readOnly||link.answered) return; setPlaying(false);
   if(a==='approve'){s.review.status=s.review.status==='approved'?'pending':'approved'; emit({type:'step.review',step:s.id,status:s.review.status}); render(); toast(s.id+' '+s.review.status+(isLive()?'':' (kept in this tab)')); return}
   if(a==='defer'){ if(s.review.status==='deferred'){s.review.status='pending'; emit({type:'step.review',step:s.id,status:'pending'}); render(); return}
     const deps=dependents(s.id); sheet({title:'Defer '+s.id+' to a later run?',text:(deps.length?'Dependents '+deps.join(', ')+' will be deferred too. ':'')+'The step stays in plan.md under “Deferred — not executed this run” and can be un-deferred.'+(isLive()?'':' This page is static: tell the session in chat, e.g. “'+s.id+': defer”.'),ok:'Defer',onok:()=>{[s.id,...deps].forEach(id=>{byId[id].review.status='deferred'; emit({type:'step.review',step:id,status:'deferred'})}); if(!isLive()) copyText(chatLine(s.id,'defer'+(deps.length?' (with '+deps.join(', ')+')':'')),'Chat line copied'); render()}}); return}
@@ -1920,10 +2350,10 @@ $('#mddlg').addEventListener('keydown',e=>{if(e.key==='Escape') $('#md-close').c
 
 /* ---------- keyboard ---------- */
 document.addEventListener('keydown',e=>{ if($('#sheet').hasAttribute('open')||$('#mddlg').hasAttribute('open')) return; const tag=e.target.tagName; if(tag==='TEXTAREA'||tag==='INPUT'||tag==='SELECT'||tag==='BUTTON'||tag==='A'||e.target.isContentEditable) return; if(e.metaKey||e.ctrlKey||e.altKey) return;
-  const k=e.key; if(k===' '){e.preventDefault();setPlaying(!playing)} else if(k==='ArrowRight'){go(cur+1)} else if(k==='ArrowLeft'){go(cur-1)} else if(k==='r'||k==='R'){$('#restart').click()} else if(k==='s'||k==='S'){$('#speed').click()} else if(k==='a'||k==='A'){act('approve')} else if(k==='c'||k==='C'){act('change')} else if(k==='e'||k==='E'){act('edit')} else if(k==='d'||k==='D'){act('defer')} else if(k==='h'||k==='H'){e.preventDefault();helperOpen($('#helper').hidden)} else if(k==='?'){$('#helpbtn').click()} });
+  const k=e.key; if(k===' '){e.preventDefault();setPlaying(!playing)} else if(k==='ArrowRight'){go(cur+1)} else if(k==='ArrowLeft'){go(cur-1)} else if(k==='j'||k==='J'){go(cur+1)} else if(k==='k'||k==='K'){go(cur-1)} else if(k==='p'||k==='P'){setPresent(!presenting)} else if(k==='Escape'){if(presenting) setPresent(false)} else if(k==='r'||k==='R'){$('#restart').click()} else if(k==='s'||k==='S'){$('#speed').click()} else if(k==='a'||k==='A'){act('approve')} else if(k==='c'||k==='C'){act('change')} else if(k==='e'||k==='E'){act('edit')} else if(k==='d'||k==='D'){act('defer')} else if(k==='h'||k==='H'){e.preventDefault();helperOpen($('#helper').hidden)} else if(k==='?'){$('#helpbtn').click()} });
 
-buildMap(); render();
-window.__magicianPage={version:()=>PLAN.version,link:()=>link.kind,log:()=>log.slice()};
+buildMap(); render(); renderCoverage();
+window.__magicianPage={version:()=>PLAN.version,link:()=>link.kind,log:()=>log.slice(),view:()=>presenting?'present':'review'};
 })();
 </script>
 </body>
@@ -1997,6 +2427,9 @@ def workflow_prompt(plan: dict, s: dict) -> str:
     o += [f"- {c}" for c in cons] or ["- (none)"]
     if skipped:
         o += ["", f"Note: {', '.join(skipped)} is deferred this run; treat its outputs as absent."]
+    if is_v2(plan) and covers_of(s):
+        o += ["", f"This task covers {', '.join(covers_of(s))} of the spec {plan.get('spec', '')}. Read those requirement "
+              "lines and their acceptance criteria there before you write the test; the test proves them."]
     o += ["", task_block(plan, s).rstrip("\n"), "",
           f"RETURN JSON: {{task:\"{s['id']}\" (Task {nums[s['id']]}), green (bool), commit (sha or subject), "
           f"files_changed[], summary (≤ {MAX_SUMMARY} chars, distilled — no logs), obstacles[] "
@@ -2027,7 +2460,7 @@ def render_workflow(plan: dict) -> str:
          "  ],",
          "}",
          "",
-         f"// Generated by plan-render from plan.json ({SCHEMA} v{plan.get('version', '')}, sha256:{plan_hash(plan)}).",
+         f"// Generated by plan-render from plan.json ({schema_of(plan)} v{plan.get('version', '')}, sha256:{plan_hash(plan)}).",
          "// One phase per wave; parallel() for the steps marked Parallel: YES, then the sequential steps in",
          "// dependency order; deferred steps are omitted. Pass to the Workflow tool as {script}. No Date.now(),",
          "// Math.random(), new Date() or import() — they throw in the Workflow runtime.",
@@ -2216,30 +2649,58 @@ def write_atomic(path: str, data: str) -> None:
         raise
 
 
+def check_all(plan, raw: bytes, path: str) -> tuple[list[str], list[str]]:
+    """(violations, trace warnings): the plan's own rules, then (schema /2) the trace against the spec."""
+    problems = check(plan, raw)
+    twarn: list[str] = []
+    if is_v2(plan):
+        tbad, twarn = trace_check(plan, path)
+        problems += tbad
+    return problems, twarn
+
+
 def cmd_check(args) -> int:
     plan, raw = load(args.plan)
-    problems = check(plan, raw)
+    problems, twarn = check_all(plan, raw, args.plan)
     for p in problems:
         print(p)
     if problems:
         print(f"plan-render: {len(problems)} violation(s) in {args.plan}", file=sys.stderr)
         return 2
-    _warn(plan)
-    print(f"ok: {args.plan} is a valid {SCHEMA} plan "
+    _warn(plan, twarn)
+    print(f"ok: {args.plan} is a valid {schema_of(plan)} plan "
           f"(v{plan.get('version')}, {len(steps_of(plan))} steps, {len(plan.get('waves', []))} waves)")
     return 0
 
 
 def _checked(args) -> dict:
     plan, raw = load(args.plan)
-    problems = check(plan, raw)
+    problems, twarn = check_all(plan, raw, args.plan)
     if problems:
         for p in problems:
             print(p)
         print(f"plan-render: {len(problems)} violation(s) in {args.plan} — nothing rendered", file=sys.stderr)
         sys.exit(2)
-    _warn(plan)
+    _warn(plan, twarn)
+    args.uncovered = uncovered_should(twarn)
     return plan
+
+
+def cmd_stamp(args) -> int:
+    """Schema /2: write spec_sha256 and spec_lines from the spec's requirement lines as they are now."""
+    plan, raw = load(args.plan)
+    if not is_v2(plan):
+        die(f"{args.plan}: stamp needs a {SCHEMA_2} plan (a {SCHEMA} plan has no spec hash)", 2)
+    parsed, why = read_spec(plan, args.plan)
+    if parsed is None:
+        die(why + " — nothing written", 2)
+    if not parsed["reqs"]:
+        die(f"spec: no requirement lines under a \"## Requirements\" heading in {plan.get('spec')!r} — nothing written", 2)
+    new, data = stamped(plan, raw, parsed)
+    if data != raw:
+        write_atomic(args.plan, data.decode("utf-8"))
+    print(f"spec_sha256 {new['spec_sha256']} ({len(parsed['lines'])} requirement lines) -> {_shown_path(args.plan)}")
+    return 0
 
 
 def cmd_md(args) -> int:
@@ -2254,7 +2715,8 @@ def cmd_md(args) -> int:
 
 def cmd_html(args) -> int:
     plan = _checked(args)
-    out = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport)
+    out = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport,
+                      uncovered=args.uncovered)
     if args.output:
         write_atomic(args.output, out)
     else:
@@ -2294,8 +2756,8 @@ def cmd_diff(args) -> int:
     return 0
 
 
-def _warn(plan: dict) -> None:
-    for w in warnings_of(plan):
+def _warn(plan: dict, extra: list[str] | tuple = ()) -> None:
+    for w in warnings_of(plan) + list(extra):
         print(f"plan-render: warning: {w}", file=sys.stderr)
 
 
@@ -2311,7 +2773,13 @@ def newest_history_version(hist: str) -> int:
 
 def cmd_all(args) -> int:
     plan, raw = load(args.plan)
-    problems = check(plan, raw)
+    restamp = None
+    if is_v2(plan) and "spec_sha256" not in plan:
+        parsed, _ = read_spec(plan, args.plan)
+        if parsed is not None and parsed["reqs"]:      # first render: record the spec the plan was made from
+            plan, raw = stamped(plan, raw, parsed)
+            restamp = raw
+    problems, twarn = check_all(plan, raw, args.plan)
     folder = os.path.dirname(os.path.abspath(args.plan))
     hist = os.path.join(folder, "history")
     snap = os.path.join(hist, f"plan.v{plan.get('version')}.json")
@@ -2332,13 +2800,17 @@ def cmd_all(args) -> int:
             print(p)
         print(f"plan-render: {len(problems)} violation(s) — nothing rendered", file=sys.stderr)
         return 2
-    _warn(plan)
+    _warn(plan, twarn)
     md_text = render_md(plan)                      # render everything first, then write all files
-    html_text = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport)
+    html_text = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport,
+                            uncovered=uncovered_should(twarn))
     wf_text = checked_workflow(plan)
     md_path = os.path.join(folder, "plan.md")
     html_path = os.path.join(folder, "plan.html")
     wf_path = os.path.join(folder, "plan.workflow.js")
+    if restamp is not None:
+        write_atomic(args.plan, restamp.decode("utf-8"))
+        print("plan-render: wrote spec_sha256 and spec_lines to plan.json", file=sys.stderr)
     write_atomic(md_path, md_text)
     write_atomic(html_path, html_text)
     write_atomic(wf_path, wf_text)
@@ -2366,6 +2838,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("check", help="validate plan.json; exit 2 with one line per violation")
     p.add_argument("plan")
     p.set_defaults(fn=cmd_check)
+    p = sub.add_parser("stamp", help="schema /2: write spec_sha256 and spec_lines from the spec's requirement lines")
+    p.add_argument("plan")
+    p.set_defaults(fn=cmd_stamp)
     p = sub.add_parser("md", help="render plan.md")
     p.add_argument("plan")
     p.add_argument("-o", "--output")

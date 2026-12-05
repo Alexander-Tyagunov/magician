@@ -74,4 +74,4 @@ The layout, spacing, type, radii and motion are the same in both. Only the colou
 
 - `brand.md`: the three-line direction, the token values for both themes, the viewports and breakpoints, the guidelines applied.
 - `design-tokens.css`: the tier 1 and tier 2 blocks, importable by real code.
-- The spec references both, so `/breakdown`, `/weave` and `/tdd` build against the exact tokens.
+- The spec references both, so `/breakdown`, `/build` and `/tdd` build against the exact tokens.

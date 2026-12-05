@@ -7,6 +7,10 @@
 # path when the event carries one), only to look for "STATUS: BLOCKED", "STATUS: DEGRADED" or
 # "STATUS: DONE"; nothing else from it is kept. It writes only when the project has a .workspace
 # folder (set up by /setup, whose .gitignore entry keeps .workspace/local/ out of commits).
+# For a BLOCKED or DEGRADED run it also appends one learning signal to
+# .workspace/local/memory/signals.jsonl: a fixed key (agent name, status, and the first 8 hex of
+# the md5 of that status line with digits folded), the session id and the day. The row holds no
+# text from the line. Off when the "learning" plugin option is false.
 # Plain bash 3.2; always exits 0.
 export LC_ALL=C
 
@@ -67,4 +71,26 @@ done
 
 mkdir -p .workspace/local 2>/dev/null || exit 0
 printf '%s\n' "$LINE" >> .workspace/local/obstacles.jsonl 2>/dev/null
+
+# ---- learning signal: a key and a count, never the text (lore/memory.md) ----
+[ "$STATUS" = CLEAN ] && exit 0
+case "$(printf '%s' "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" | tr '[:upper:]' '[:lower:]')" in false|0|no|off) exit 0 ;; esac
+[ -L .workspace/local ] && exit 0
+SID=$(_field session_id)
+case "$SID" in ""|*[!A-Za-z0-9_-]*) exit 0 ;; esac
+[ ${#SID} -le 128 ] || exit 0
+case "$AGENT" in *[!a-z0-9:_-]*) exit 0 ;; esac
+# The signature the ctx CLI recomputes from obstacles.jsonl: lower case, digit runs folded to "#",
+# the first 80 bytes.
+SIG=$(printf '%s' "$OBSTACLE" | tr -d '\000-\037\177' | tr '[:upper:]' '[:lower:]' | sed 's/[0-9][0-9]*/#/g' | cut -c1-80)
+if command -v md5sum >/dev/null 2>&1; then H=$(printf '%s' "$AGENT $STATUS: $SIG" | md5sum | cut -c1-8)
+elif command -v md5 >/dev/null 2>&1; then H=$(printf '%s' "$AGENT $STATUS: $SIG" | md5 -q | cut -c1-8)
+elif [ -x /sbin/md5 ]; then H=$(printf '%s' "$AGENT $STATUS: $SIG" | /sbin/md5 -q | cut -c1-8)
+else exit 0; fi
+case $H in [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) exit 0 ;; esac
+ST=blocked; [ "$STATUS" = DEGRADED ] && ST=degraded
+mkdir -p .workspace/local/memory 2>/dev/null || exit 0
+[ -L .workspace/local/memory/signals.jsonl ] && exit 0
+printf '{"key":"obstacle:%s:%s:%s","kind":"obstacle","session":"%s","day":"%s"}\n' "$AGENT" "$ST" "$H" "$SID" "${TS:0:10}" \
+  >> .workspace/local/memory/signals.jsonl 2>/dev/null
 exit 0

@@ -15,6 +15,8 @@ Built for bulk work, so loops over many tickets stay safe:
   * Requests go through curl (system trust store); the auth header is passed on stdin, never
     in the process arguments, and redirects are not followed.
   * List commands take `--max N` (default 50) to cap how many issues come back.
+  * JQL search on Cloud uses `search/jql` (pages by nextPageToken, no exact total; the JQL needs a
+    filter, not only ORDER BY). Server/Data-Center keeps `search`.
 """
 import os, sys, json, re, base64, subprocess, urllib.parse, time, hashlib, shutil
 
@@ -56,6 +58,12 @@ SETUP_HINT = ("run `/plugin configure magician` (skip if already done), fill in 
 BASE_URL_HINT = "the Jira base URL (/plugin configure magician)"
 # ---- magician:connection-config end ----
 V = os.environ.get("JIRA_API_VERSION") or ("3" if EMAIL else "2")
+CLOUD = bool(EMAIL)
+# Jira Cloud removed GET/POST /rest/api/{2,3}/search (deprecated 2024-10-31, removal from 2025-05-01).
+# Its replacement /search/jql returns issue ids only unless `fields` is sent, has no `total`, and
+# pages with nextPageToken. With fields other than id/key a page holds at most 100 issues.
+SEARCH_PAGE = 100
+SEARCH_PAGES_MAX = 100
 
 # Resilience knobs (env-overridable) — added after a bulk epic/story/link session hit
 # rate limits and the agent hand-rolled urllib loops that re-introduced TLS failures.
@@ -259,6 +267,35 @@ def _rich(v, limit=0):
     return s
 
 
+def _search(jql, limit, fields):
+    """Run one JQL search, capped at `limit` issues → (issues, total as text).
+
+    Server/Data-Center: one call to /search; the reply carries the exact total.
+    Cloud: /search/jql, following nextPageToken until `limit` issues are in hand or the last page
+    came. There is no exact total there, so the text is the count shown, with `+` when more match.
+    """
+    if not CLOUD:
+        q = urllib.parse.urlencode({"jql": jql, "maxResults": limit, "fields": fields})
+        d = api("GET", f"rest/api/{V}/search?{q}")
+        return (d.get("issues") or [])[:limit], str(d.get("total"))
+    got, token, more = [], "", False
+    for _ in range(SEARCH_PAGES_MAX):
+        q = {"jql": jql, "maxResults": min(limit - len(got), SEARCH_PAGE), "fields": fields}
+        if token:
+            q["nextPageToken"] = token
+        d = api("GET", f"rest/api/{V}/search/jql?{urllib.parse.urlencode(q)}")
+        batch = [i for i in (d.get("issues") or []) if isinstance(i, dict)]
+        got.extend(batch)
+        nxt = d.get("nextPageToken")
+        more = bool(nxt) and not d.get("isLast")
+        if len(got) >= limit or not batch or not more or not isinstance(nxt, str) or nxt == token:
+            break
+        token = nxt
+    more = more or len(got) > limit
+    got = got[:limit]
+    return got, f"{len(got)}+ (more match; raise --max or narrow the JQL)" if more else str(len(got))
+
+
 def c_myself(a):
     d = api("GET", f"rest/api/{V}/myself")
     print(f'{d.get("displayName")} <{d.get("emailAddress","")}>')
@@ -290,15 +327,12 @@ def c_search(a):
     a, limit = _take_max(a, os.environ.get("JIRA_MAX", "50"))
     if not a:
         die("usage: jira search <JQL> [--max N]")
-    q = urllib.parse.urlencode({"jql": " ".join(a),
-                                "maxResults": limit,
-                                "fields": "summary,status,assignee,issuetype"})
-    d = api("GET", f"rest/api/{V}/search?{q}")
-    print(f'total: {d.get("total")}')
-    for i in d.get("issues", []):
-        f = i["fields"]
-        print(f'  {i["key"]:<12} [{_name(f.get("status"))}] '
-              f'{_name(f.get("assignee")) or "-"} · {f.get("summary","")[:70]}')
+    issues, total = _search(" ".join(a), limit, "summary,status,assignee,issuetype")
+    print(f'total: {total}')
+    for i in issues:
+        f = i.get("fields") or {}
+        print(f'  {str(i.get("key")):<12} [{_name(f.get("status"))}] '
+              f'{_name(f.get("assignee")) or "-"} · {(f.get("summary") or "")[:70]}')
 
 
 def c_transitions(a):
@@ -351,15 +385,14 @@ def c_sprint(a):
         die(f"no active sprint on board {board}")
     sp = vals[0]
     print(f'active sprint: {sp.get("id")} — {sp.get("name")}')
-    q = urllib.parse.urlencode({
-        "jql": f'sprint = {sp.get("id")} AND assignee = currentUser() AND statusCategory != Done ORDER BY status ASC',
-        "maxResults": limit,
-        "fields": "summary,status,issuetype"})
-    d = api("GET", f"rest/api/{V}/search?{q}")
-    print(f'my pending: {d.get("total")}')
-    for i in d.get("issues", []):
-        f = i["fields"]
-        print(f'  {i["key"]:<12} [{_name(f.get("status"))}] {_name(f.get("issuetype"))} · {f.get("summary","")[:66]}')
+    issues, total = _search(
+        f'sprint = {sp.get("id")} AND assignee = currentUser() AND statusCategory != Done ORDER BY status ASC',
+        limit, "summary,status,issuetype")
+    print(f'my pending: {total}')
+    for i in issues:
+        f = i.get("fields") or {}
+        print(f'  {str(i.get("key")):<12} [{_name(f.get("status"))}] {_name(f.get("issuetype"))} · '
+              f'{(f.get("summary") or "")[:66]}')
 
 
 def c_comments(a):

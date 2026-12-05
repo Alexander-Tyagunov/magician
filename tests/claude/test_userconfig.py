@@ -44,6 +44,7 @@ BRIDGED = {f"CLAUDE_PLUGIN_OPTION_{k.upper()}" for k, v in USER_CONFIG.items() i
 # data dir (amendment 16; D4, D5), and the CLI reads that file itself.
 SENSITIVE = {f"CLAUDE_PLUGIN_OPTION_{k.upper()}" for k, v in USER_CONFIG.items() if v.get("sensitive")}
 TOKEN_FILES = {"jira_api_token": "jira.token", "confluence_api_token": "confluence.token"}
+LEARNING_OPTION = "CLAUDE_PLUGIN_OPTION_LEARNING"   # a boolean the bridge turns into MAGICIAN_LEARNING=off
 # A dotenv filename used as a path: `.env`, optionally with suffixes (`.env.local`, `.env.*`) or a
 # trailing `*` glob, after the line start, `/`, whitespace, a quote, `<`, `=`, `(`, `{` or `,`, and
 # before whitespace, a quote, `;`, `)`, `|`, `&`, `,`, `}`, `>` or the line end. `.envrc`,
@@ -126,6 +127,25 @@ class _Sandbox(unittest.TestCase):
         return self.data / "conn" / TOKEN_FILES[option]
 
 
+class LearningSwitchBridgeTests(_Sandbox):
+    """6.0: `learning` false reaches the ctx command as MAGICIAN_LEARNING=off; on (the default) adds
+    no line at all."""
+
+    def test_off_adds_one_line_and_on_adds_none(self) -> None:
+        for value in ("false", "False", "0", "off"):
+            with self.subTest(value=value):
+                self.env_file.write_text("", encoding="utf-8")
+                self.bridge(learning=value)
+                self.assertIn("export MAGICIAN_LEARNING=off", self.lines())
+                self.bridge(learning=value)
+                self.assertEqual(self.lines().count("export MAGICIAN_LEARNING=off"), 1, "a second run adds nothing")
+        for value in ("true", ""):
+            with self.subTest(value=value):
+                self.env_file.write_text("", encoding="utf-8")
+                self.bridge(learning=value)
+                self.assertNotIn("MAGICIAN_LEARNING", self.env_file.read_text(encoding="utf-8"))
+
+
 class UserConfigSchemaTests(unittest.TestCase):
     def test_user_config_schema(self) -> None:
         """Only fields the strict manifest schema knows (no `options`, which needs a newer Claude
@@ -147,10 +167,13 @@ class UserConfigSchemaTests(unittest.TestCase):
                     self.assertIsInstance(opt.get("default"), bool, f"{key} needs a boolean default")
 
     def test_boolean_defaults(self) -> None:
-        """Opt-in behaviours default off; only the local session history defaults on."""
+        """Opt-in behaviours default off; the local session history and the learning suggestions
+        (6.0: fixed keys and counts in the project's .workspace/local/, one passive line) default on."""
         booleans = {k: v["default"] for k, v in USER_CONFIG.items() if v.get("type") == "boolean"}
         self.assertEqual(booleans, {"auto_format": False, "auto_format_prettier": False,
-                                    "desktop_notifications": False, "session_history": True})
+                                    "desktop_notifications": False, "session_history": True, "learning": True})
+        self.assertEqual(USER_CONFIG["learning"]["title"], "Suggest a rule or skill when the same thing repeats")
+        self.assertIn("never prompt text", USER_CONFIG["learning"]["description"])
 
     def test_connection_fields_are_declared(self) -> None:
         for product in ("jira", "confluence"):
@@ -159,9 +182,12 @@ class UserConfigSchemaTests(unittest.TestCase):
                     self.assertEqual(USER_CONFIG.get(f"{product}_{field}", {}).get("type"), "string")
 
     def test_bridge_covers_every_option(self) -> None:
-        """The bridge handles exactly the string (connection) options — no more, no fewer."""
+        """The bridge handles exactly the string (connection) options, plus the learning switch
+        (6.0), which it turns into MAGICIAN_LEARNING=off and never copies as a value."""
         names = set(re.findall(r"CLAUDE_PLUGIN_OPTION_[A-Z0-9_]+", BRIDGE.read_text(encoding="utf-8")))
-        self.assertEqual(names, BRIDGED)
+        self.assertEqual(names, BRIDGED | {LEARNING_OPTION})
+        code = "\n".join(l for l in BRIDGE.read_text(encoding="utf-8").splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotRegex(code, r"emit(_quoted)?\s+" + LEARNING_OPTION)
 
     def test_sensitive_options_are_never_emitted_to_the_env_file(self) -> None:
         """Static half of the rule: no sensitive option is handed to the function that writes an

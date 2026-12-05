@@ -17,6 +17,9 @@ Fresh subagent types (the plugin registers them, and a fresh dispatch never read
 | Security | `magician:sentinel` | OWASP Top 10, secrets, injection, authz, PII in logs, **supply-chain** (on dep/lockfile changes) |
 | Simplification | `magician:simplifier` | over-engineering, premature abstraction, dead code, duplication |
 | Tests | `magician:verifier` | coverage of changed behavior, meaningful (non-tautological) assertions, asserts on the *resolved* values not just enums/keys, missing AC/DoD cases |
+| Agentic surface | `magician:guardian` | add this lens when the diff touches the agentic surface: agents, hooks, tools, skills, prompts, untrusted input |
+
+**One lens.** With `--lens <name>` in `$ARGUMENTS`, run only that lens. A project `simplify` skill and `/land` call `/critique --lens simplifier`; there the cleanups are the findings. In a full review the simplifier lens reports only complexity that hides a bug or breaks a written rule, and the summary counts the other candidates in one line that names `/simplify`.
 
 ## Model & effort per lens
 
@@ -29,6 +32,14 @@ Do not let lenses silently inherit the session model. Set each `Agent` call's ti
 Each agent sees **none** of this conversation. Every `Agent` prompt must be self-contained (see [`lore/subagent-context.md`](../../../lore/subagent-context.md)).
 
 **Prep once, pass by reference (do not re-dump):** before the dispatch, write the diff a single time to a patch artifact, `.workspace/shared/diffs/<ref>.patch`, with a plain redirect. For example: `gh pr diff <N> > .workspace/shared/diffs/pr-<N>.patch`, or `git diff <base>...HEAD > .workspace/shared/diffs/<branch>.patch`. The skill's edit rule covers that folder. If `.workspace/shared/diffs/` does not exist yet, create it first with `mkdir -p .workspace/shared/diffs`, which shows a normal permission prompt. Then, if a kg index exists, compute the impact set with `kg blast`/`kg neighbors` on the changed files. Pass both **by path / as a compact list** to every lens.
+
+**A branch diff.** `<base>` is the base ref the request names, otherwise the default branch. Run each as its own plain command. `git diff` is read-only, so Claude Code does not prompt for it; the redirect in the third line writes a file, so it prompts:
+```bash
+git diff <base>...HEAD --shortstat
+git diff <base>...HEAD --name-only
+git diff <base>...HEAD > .workspace/shared/diffs/review.patch
+```
+With no `.workspace/` at all, do not create one. Run `git rev-parse --git-dir` and write the patch to `<git-dir>/magician-review.patch` instead, outside the tracked tree (that write also prompts). Drop the `REVIEW.md` skip paths from the file list. A small diff (by `--shortstat`) needs no patch file.
 
 A full diff (or whole-file contents) pasted into each prompt copies a large payload into the parent's context once per lens and bloats every agent prompt. Pass the patch path instead, and the agents `Read` it.
 

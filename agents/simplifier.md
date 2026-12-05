@@ -33,7 +33,7 @@ Find code with kg (`kg check`, then `kg query`/`kg blast`/`kg neighbors`, all re
 
 ## Cleanup is not a finding
 
-In a review (`/critique`, `/scrutinize`), report as a finding only complexity that hides a bug or breaks a written rule in `CLAUDE.md` or `REVIEW.md`. Cleanup is `/simplify` territory: end the return with one line, `CLEANUP: <N> candidates`, and do not list them. When the prompt asks for a simplification pass (`/scrutinize --lens simplifier`, `/land`), the cleanups are the findings.
+In a review (`/critique`), report as a finding only complexity that hides a bug or breaks a written rule in `CLAUDE.md` or `REVIEW.md`. Cleanup is `/simplify` territory: end the return with one line, `CLEANUP: <N> candidates`, and do not list them. When the prompt asks for a simplification pass (`/critique --lens simplifier`, `/land`), the cleanups are the findings.
 
 ## Report coverage, not a shortlist
 

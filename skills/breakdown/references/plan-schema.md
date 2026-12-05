@@ -1,8 +1,13 @@
-# `plan.json` — schema `magician.plan/1`
+# `plan.json` — schema `magician.plan/2`
 
 `plan.json` is the single source of a plan. `plan.md` (what `/build` and `/tdd` execute) and
 `plan.html` (the walkthrough a person reviews) are rendered from it by `plan-render`; never edit
 those two by hand. A complete worked example: [plan-example.json](plan-example.json).
+
+Schema `/2` adds the requirement trace: `steps[].covers`, `spec_sha256`, `spec_lines` and
+`deferred_requirements`. Write every new plan as `/2`. `plan-render` still accepts a
+`magician.plan/1` plan and treats it exactly as before: no trace fields, no coverage check, the same
+rendered bytes.
 
 Paths inside the plan are relative to the project root. Never write an absolute path under a home
 directory, a credential, a token or a private key anywhere in the file — `plan-render check`
@@ -12,12 +17,15 @@ refuses the plan.
 
 | Field | Type | Required | Meaning |
 |---|---|---|---|
-| `schema` | string | yes | Exactly `"magician.plan/1"` |
+| `schema` | string | yes | Exactly `"magician.plan/2"` (`"magician.plan/1"` for a plan written before 6.0) |
 | `feature` | string | yes | Kebab-case slug; also the plan directory suffix (`<date>-<feature>`) |
 | `title` | string | yes | Human title, one line |
 | `version` | integer ≥ 1 | yes | Starts at 1; bump by exactly 1 on every revision (`plan-render all` snapshots the previous version into `history/plan.v<n>.json`) |
 | `status` | enum | yes | `draft` · `in_review` · `approved` · `rejected` |
-| `spec` | string | yes | Path of the approved spec |
+| `spec` | string | yes | Path of the approved spec, relative to the project root. The requirement ids in `covers` are read from this file |
+| `spec_sha256` | string | written by `plan-render` | Hash of the spec's requirement lines at planning time (see Requirement trace). Never type it: `plan-render all` writes it when it is absent |
+| `spec_lines` | object | written by `plan-render` | Requirement id → 12 hex characters of that line's hash, so `check` can name the ids that changed. Written with `spec_sha256` |
+| `deferred_requirements` | object[] | no | `{id, reason}` — a `should` requirement this plan leaves out, and why. A `must` cannot be listed |
 | `research` | string[] | no | Paths of `/research` research files the plan drew on |
 | `constraints` | string[] | yes (may be empty) | Global Constraints, one per entry, copied **verbatim** from the spec — version floors, dependency limits, naming rules, platform requirements. Every step inherits them |
 | `context` | object | yes | Step 0 of the walkthrough — see below |
@@ -69,6 +77,7 @@ a time, in order, after the wave's parallel group.
 | `intent` | string | yes | One paragraph: why this step exists and what it delivers |
 | `parallel` | boolean | yes | `true` when the step shares no written file and no dependency with other parallel steps of its wave |
 | `depends_on` | string[] | yes (may be empty) | Step ids this step needs finished first. A `parallel: true` step may still depend on a step from an earlier wave |
+| `covers` | string[] | yes for a `change` step, ≥ 1 | The requirement ids (`R1`) or criterion ids (`R2.1`) of the spec that this step delivers. Cite the criterion when the step proves one criterion, the requirement when it delivers all of it. A `verify`, `decision` or `rollout` step may cover nothing (`[]`) |
 | `files` | object | yes | `{create: [], modify: [], test: []}` — exact paths. `test` holds the test file(s) the step writes |
 | `touches` | string[] | yes | Component ids the step changes; they light up on the map. Every id must exist in `context.components` |
 | `red` | object | yes | `{test, code, run}` — the failing test: `test` is `path::name`, `code` the actual test code, `run` the command that proves it fails |
@@ -96,9 +105,54 @@ shared interface, data or state), `high` (migration, infra, or anything without 
 `{steps, parallel, sequential, minutes, by_layer}` where `by_layer` maps layer → step count.
 `plan-render` derives the same numbers from `steps` for the Completion Signal and the charts.
 
+## Requirement trace (schema `/2`)
+
+The spec is the only place that holds requirement text. The plan holds ids. `plan-render check`
+reads the ids from the spec file and compares.
+
+**Where the spec is found.** `spec` is resolved under the plan's folder, then under each of the five
+folders above it (the project root is the fourth), then under the working folder.
+
+**What counts as a requirement line.** In the spec's first `## Requirements` section (it ends at the
+next `#` or `##` heading), the lines that start with an id after indentation and a list marker
+(`-`, `*` or `+`): `R<n>` for a requirement, `R<n>.<m>` for a criterion. A requirement line carries
+`(must)` or `(should)` after the id. A line that opens with `~~` before the id is a removed
+requirement: it stays in the spec, and no step may cover it.
+
+**`spec_sha256`.** Take the requirement lines only. Drop the indentation and the list marker.
+Collapse every run of whitespace to one space and trim the ends. The lines are sorted by id in numeric order, a
+requirement before its criteria (`R1`, `R1.1`, `R1.2`, `R2`, …, `R10`). The lines are joined with one newline,
+encoded as UTF-8 and hashed with SHA-256. Nothing else in the spec enters the hash, so an edit to the
+Status line, the design or the assumptions leaves the plan valid. `spec_lines` holds the first 12 hex
+characters of the SHA-256 of each normalised line.
+
+**Who writes the hash.** `plan-render all` writes `spec_sha256` and `spec_lines` into `plan.json`,
+next to `spec`, when `spec_sha256` is absent, and only when every check passes. It never replaces a
+hash that is there. `plan-render stamp <plan.json>` rewrites both from the spec as it is now: run it
+only after the user approved the changed requirements. Compute nothing by hand.
+
+**Rules (exit 2, one line each).**
+
+- A `must` requirement that no step covers. A step covers `R2` when `covers` holds `R2` or one of its criteria.
+- A `change` step whose `covers` is empty or absent.
+- A `covers` id that is not in the spec, or that the spec marks as removed.
+- A hash that differs: `spec: the spec's requirements changed since planning (spec_sha256 differs): changed R2.1; added R5 — …`. The line names the ids that differ.
+- A `deferred_requirements` id that is not in the spec or that is a `must`; a requirement line without `(must)` or `(should)`; an id that appears twice in the spec; a spec with no requirement lines.
+
+**Warnings (stderr, exit 0).**
+
+- A `should` requirement that no step covers and `deferred_requirements` does not list.
+- A `must` requirement covered only by deferred steps.
+- A criterion that matches no EARS pattern; a `must` requirement with no criterion.
+- The spec file is not found: ids, coverage and the hash are not checked, so a plan can travel without its spec. The rules that need no spec still apply.
+- `spec_sha256` is absent (before the first `plan-render all`).
+
+The spec is a file another step wrote. `plan-render` reads ids and the two priority words from it and
+puts nothing else from it into a message or a rendered file.
+
 ## Validation (`plan-render check`, exit 2 with one line per violation)
 
-- Strict JSON: no `NaN`/`Infinity`, no duplicate keys. `schema` is `magician.plan/1`; required fields present with the types above; total size ≤ 256 KiB.
+- Strict JSON: no `NaN`/`Infinity`, no duplicate keys. `schema` is `magician.plan/2` or `magician.plan/1`; required fields present with the types above; total size ≤ 256 KiB.
 - Step ids are `T<n>` and equal the step's 1-based position; wave and component ids are plain (`[A-Za-z0-9][A-Za-z0-9_.-]*`, never `__proto__`/`constructor`); every step in exactly one wave; `steps[i].wave` matches.
 - No control characters anywhere. Line breaks only in `intent`, `diff_sketch`, `red.code`, `green.sketch`, `review.edited_text` and `context.summary`, and no line there may start with `#`, a code fence or `- [ ]` (it would forge `plan.md` structure). `history[]` entries are `{v: int ≥ 1, changed: [string], summary?: string, diff?: string}`.
 - `kind` is one of the five kinds; `risk.level` is one of the three levels; `layer` is a non-empty string.
@@ -108,9 +162,10 @@ shared interface, data or state), `high` (migration, infra, or anything without 
 - Every `touches` id and every `edges` endpoint exists in `context.components`; component ids unique.
 - `version` is a positive integer ≤ 10000; `effort.minutes` is a non-negative integer. `plan-render all` refuses a version lower than the newest `history/plan.v<n>.json`, refuses to overwrite `history/plan.v<n>.json` with different bytes for the same version (bump the version), and refuses a `history/` that is a symbolic link. `md` and `html` run `check` first and render nothing on a violation.
 - `diff_sketch` ≤ 40 lines; `infographic.data` ≤ 6 rows.
+- Schema `/2`: `covers` is a list of ids of the form `R<n>` or `R<n>.<m>` with no id twice; `spec` is a project-relative path; `spec_sha256` is 64 hex characters; the rules of Requirement trace above.
 - No secrets (credential patterns on the JSON text and on every decoded string, plus a secret-named key such as `token` or `password` holding a long value), only project-relative paths in `files.*` (no leading `/`, drive letter, `~`, backslash or `..`), and no destructive command forms (`rm -rf`, `git push --force`, `git reset --hard`, `find … -delete`, a download piped into a shell, `terraform destroy`, `kubectl delete`, …) in `red.run`, `green.run` or `verify`.
 
-Exit codes: 0 valid · 1 the file cannot be read · 2 invalid JSON or violations (one line each) · 64 no subcommand.
+Exit codes: 0 valid · 1 the file cannot be read · 2 invalid JSON or violations (one line each) · 64 no subcommand. `stamp` exits 2 and writes nothing for a `/1` plan or a spec it cannot read.
 
 Fix every line it prints and re-run; `plan-render all` stops at the first failing check and writes nothing.
 
@@ -129,13 +184,15 @@ Fix every line it prints and re-run; `plan-render all` stops at the first failin
 4. `## Tasks` — one block per non-deferred step, in `steps` order, in the legacy Task shape (see
    [plan-format-legacy.md](plan-format-legacy.md)) extended with the step's fields. The run commands
    sit in backticks after ` — ` on the checklist lines; `Risk:` is `level — note`; `Verify:` joins
-   the commands with `&&`; `Create`/`Modify`/`Test` print `—` when empty; the `diff` fence appears
+   the commands with `&&`; `Covers:` lists the step's `covers` (`—` when empty; the line is absent in a
+   `/1` plan); `Create`/`Modify`/`Test` print `—` when empty; the `diff` fence appears
    only with a `diff_sketch`; `Depends on:` only with dependencies; `**Reviewer edit:**` and the
    `edited_text` only for an `edited` step:
 
    ````
    ### Task 3: CSV stream (T3)
    Parallel: NO (depends on Task 1, Task 2)
+   Covers: R1.1, R2.1
 
    Wave: W2 · Kind: change · Layer: logic
 
@@ -167,7 +224,13 @@ Fix every line it prints and re-run; `plan-render all` stops at the first failin
 5. `## Deferred — not executed this run` — the deferred steps, in full, same block shape, so a later
    run can un-defer them. Omitted when nothing is deferred.
 6. `## Sources` — one `- S1: [label](href)` line per source (omitted when there are none).
-7. Trailer, last line: `<!-- magician.plan/1 v<n> sha256:<hex> -->`. The hash is over the canonical
+7. `## Requirement coverage` (schema `/2` only) — one row per requirement that a step covers:
+   `| R1 | T1, T3, T5 | R1.1: T3, T5; R1.2: T1 |` under the head `| Requirement | Tasks | Criteria cited |`.
+   A deferred step shows as `T4 (deferred)`; a `deferred_requirements` entry as `not planned: <reason>`.
+   The table is built from `plan.json` alone, so the same JSON gives the same bytes with or without
+   the spec at hand. `plan.html` shows the same table at Step 0.
+8. Trailer, last line: `<!-- magician.plan/2 v<n> sha256:<hex> -->` (`magician.plan/1` for a `/1`
+   plan). The hash is over the canonical
    JSON of `plan.json` (`json.dumps(plan, sort_keys=True, separators=(",", ":"),
    ensure_ascii=False)`), not the file bytes, so reformatting the file does not change it.
    `/build` and `/tdd` compare `v<n>` with `plan.json.version` and treat a mismatch as a stale

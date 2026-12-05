@@ -6,7 +6,9 @@ Read this when `/spec` shows screens ([design-mode.md](design-mode.md) picks the
 
 The companion is a local Node.js server that serves the screen files Claude writes and reloads the browser when a new file appears. It listens on 127.0.0.1 only, on a random port between 49152 and 65535, and exits after 90 minutes with no activity and no open tab. The pages load nothing from the network.
 
-**URL:** `http://localhost:{PORT}/magician/{project}/v{n}/`. `v{n}` is the screen set, starting at 1. Each set has its own folder, `<design-dir>/screens/v{n}/`.
+**URL:** `http://127.0.0.1:{PORT}/magician/{project}/{token}/v{n}/`. The token is new at every start; an address without it is not found. `v{n}` is the screen set, starting at 1. Each set has its own folder, `<design-dir>/screens/v{n}/`.
+
+**The page and the screen.** That URL is the page: a header, the gate controls (**Send choice** or **Approve**, and a field with **Send feedback**) and the newest screen of the set inside a sandboxed frame. `?screen=<file>` shows another screen of the set. A screen file has its own address, `<url-base>/v{n}/<file>`; that is what the frame loads and what a capture opens. A screen runs without the page's origin: its script cannot read the page, the gate's nonce or its own stored data (`localStorage` and cookies are not available), and it cannot post an event.
 
 ### Start
 
@@ -14,20 +16,21 @@ Run the start command from design-mode.md with the literal design folder. `vc-st
 
 ### The interaction loop
 
+The page is the gate. The user answers with a click and types nothing; the full loop (how the session waits, a typed answer, the deadline) is in design-mode.md, "The gate on the page".
+
 After you write a screen file:
 
-1. Give the URL and one or two sentences on what the screen shows.
-2. End the turn. The user looks, selects and replies.
-3. On the next turn read `<state-dir>/events.jsonl`. It has one JSON line per selection. Read only the lines after the ones you already handled, and take the last new `click` as the choice.
-4. Read the user's terminal message for everything else.
-5. To revise a screen, write a new file (`approaches-v2.html`). Never overwrite: the server reloads on a new file, and the old file is the record.
-6. For a different design, not a revision, write into `<design-dir>/screens/v2/` and give the new URL.
+1. Open the gate for it with `wait-event open` and give the URL with one or two sentences on what the screen shows.
+2. Start the reader and end the turn. The user selects an option in the screen and presses **Send choice**, presses **Approve**, or types a change and presses **Send feedback**.
+3. The reader prints the event. `decision` carries the `choice` key; `feedback` carries the text. Go on in the same turn.
+4. To revise a screen, write a new file (`approaches-v2.html`). Never overwrite: the server reloads the page on a new file, and the old file is the record.
+5. For a different design, not a revision, write into `<design-dir>/screens/v2/` and give the new URL.
 
 The events file is append-only and is never cleared.
 
 ### How a choice is recorded
 
-Put `data-choice="<key>"` on the `<label>` of a real radio or checkbox (or on a `<button>`). The page sends `{type:"click", choice, text}` when the user selects it with the mouse or the keyboard. `data-text` sets the text that is sent; without it the label text is used. Never put `data-choice` on a `<div>`: a `<div>` cannot be reached by keyboard.
+Put `data-choice="<key>"` on the `<label>` of a real radio or checkbox (or on a `<button>`). When the user selects it with the mouse or the keyboard, the screen tells the page, the header shows "Selected: …", and the log gets `{type:"click", choice, text}`. That click is a selection. The answer is the `decision` event the page sends when the user presses **Send choice**; it carries the same `choice` and `text`. A radio that is `checked` when the screen loads is offered as the selection, so the user can send the recommended option with one click. `data-text` sets the text that is sent; without it the label text is used. Never put `data-choice` on a `<div>`: a `<div>` cannot be reached by keyboard. Do not write an Approve or Send button into a screen: the page has them, and a button inside the sandboxed screen cannot answer the gate.
 
 ### Stop
 
@@ -226,7 +229,7 @@ For a revised fragment screen, start it with what changed, as text:
 
 ### 5. UI mockup: a full document
 
-A mockup is the user's product, not this tool. It does not use the frame or its look. Write two files: `mockup.css` first, then `mockup.html` (a full document with no `<style>` block that links the CSS). The server serves a full document as it is and adds only a status strip at the bottom.
+A mockup is the user's product, not this tool. It does not use the frame or its look. Write two files: `mockup.css` first, then `mockup.html` (a full document with no `<style>` block that links the CSS). The server serves a full document as it is, inside the page's sandboxed frame; the header and the gate controls are in the page around it.
 
 Work in this order.
 
