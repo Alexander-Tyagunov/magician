@@ -808,6 +808,25 @@ class RendererPruneTests(UiCase):
         self.render()
         self.assertFalse(late.exists(), "hourly prune pass did not run")
 
+    def test_renderer_prints_words_not_glyphs(self) -> None:
+        """V12: the bar names itself and the active skill in words (no sparkle, no bolt), and
+        still fits the terminal width."""
+        status = self.mh / "status"
+        status.mkdir(parents=True, exist_ok=True)
+        (status / "s-words.json").write_text(json.dumps({"skill": "spec"}), encoding="utf-8")
+        env = dict(os.environ, MAGICIAN_HOME=str(self.mh), NO_COLOR="1", COLUMNS="60")
+        payload = json.dumps({"session_id": "s-words", "model": {"display_name": "Model"},
+                              "workspace": {"current_dir": str(self.tmp)}})
+        out = subprocess.run([sys.executable, str(RENDERER)], input=payload, env=env,
+                             capture_output=True, text=True, timeout=30).stdout
+        line = out.strip().splitlines()[0]
+        self.assertTrue(line.startswith("magician"), line)
+        self.assertIn("skill:spec", line)
+        for glyph in "\u2726\u26a1":
+            self.assertNotIn(glyph, line)
+            self.assertNotIn(glyph, RENDERER.read_text(encoding="utf-8"))
+        self.assertLessEqual(len(line), 58, "the bar is wider than COLUMNS - 2")
+
     def test_renderer_never_reads_the_transcript(self) -> None:
         src = RENDERER.read_text(encoding="utf-8")
         self.assertNotIn("transcript_path", src)

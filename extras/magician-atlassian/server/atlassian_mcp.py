@@ -227,6 +227,18 @@ def scrub(text, product):
     return text
 
 
+def scrub_all(value, product):
+    """`value` (parsed JSON) with every string, keys included, scrubbed. The raw reply is scrubbed
+    before it is parsed; this pass catches a credential the reply spelled with JSON escapes."""
+    if isinstance(value, str):
+        return scrub(value, product)
+    if isinstance(value, list):
+        return [scrub_all(v, product) for v in value]
+    if isinstance(value, dict):
+        return {scrub(k, product) if isinstance(k, str) else k: scrub_all(v, product) for k, v in value.items()}
+    return value
+
+
 def _curl(method, url, auth, body, loopback):
     # -q first: ~/.curlrc is not read, so no local setting can turn on redirects or verbose output.
     # The Authorization header goes on stdin (-H @-), never in the argument list.
@@ -306,6 +318,9 @@ def api(product, method, path, body=None):
             time.sleep(attempt)
             continue
         break
+    # The reply is scrubbed here, whole, before anything cuts it to a length: a server that reflects
+    # the Authorization header must not get part of it past the exact-match scrub of the result.
+    payload = scrub(payload, product)
     label = product.label
     if 300 <= code < 400:
         raise ToolError(f"{label} answered HTTP {code}, a redirect. Redirects are not followed. Check the "
@@ -316,11 +331,12 @@ def api(product, method, path, body=None):
     if code == 429:
         raise ToolError(f"{label} is rate limiting (HTTP 429). Wait a minute before the next call.")
     if code >= 400:
-        raise ToolError(f"{label} answered HTTP {code}.\n" + wrap(label, block(_error_text(payload), CAP_ERROR)))
+        raise ToolError(f"{label} answered HTTP {code}.\n"
+                        + wrap(label, block(scrub(_error_text(payload), product), CAP_ERROR)))
     if not payload.strip():
         return {}
     try:
-        return json.loads(payload)
+        return scrub_all(json.loads(payload), product)
     except ValueError:
         raise ToolError(f"{label} sent a reply that is not JSON. Check the {label} base URL.")
 
@@ -697,6 +713,8 @@ class Server:
             return None
         if isinstance(rid, bool) or not isinstance(rid, (str, int)):
             return err(None, INVALID_REQUEST, "Invalid Request: id must be a string or an integer")
+        if isinstance(rid, str) and _SURROGATE.search(rid):   # it could not be written back as UTF-8
+            return err(None, INVALID_REQUEST, "Invalid Request: id holds a character that is not valid Unicode text")
         params = msg.get("params", {})
         if not isinstance(params, dict):
             return err(rid, INVALID_PARAMS, "params must be an object")
@@ -764,7 +782,12 @@ def check_cursor(params):
         raise RpcError(INVALID_PARAMS, "invalid cursor: the tool list has one page")
 
 
+_SURROGATE = re.compile("[\ud800-\udfff]")
+
+
 def _safe_id(rid):
+    if isinstance(rid, str) and _SURROGATE.search(rid):
+        return None
     return rid if (isinstance(rid, (str, int)) and not isinstance(rid, bool)) else None
 
 
@@ -776,7 +799,8 @@ def err(rid, code, message, data=None):
 
 
 def write(out, obj):
-    out.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8") + b"\n")
+    # errors="replace": no text a client sent can stop the server at the point of writing a reply
+    out.write(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "replace") + b"\n")
     out.flush()
 
 

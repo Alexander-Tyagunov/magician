@@ -570,7 +570,10 @@ def _check_trace_fields(plan: dict, out: list[str]) -> None:
 
 def parse_spec(text: str) -> dict:
     """The requirement lines of a spec: the lines of its first `## Requirements` section (up to the
-    next `#` or `##` heading) that start with an id, after indentation and a list marker.
+    next `#` or `##` heading) that start with an id, after indentation and a list marker. A
+    requirement wrapped onto more lines counts whole: every non-blank line right under an id line
+    (no blank line between, and not a heading) is a continuation and is joined on with one space,
+    so the hash and the per-id digests change when a continuation is added, edited or removed.
     Returns {"lines": [(id, normalised line)] sorted by id, "reqs": {id: {priority, removed, criteria}},
     "criteria": {id: text after the id}, "dups": [id]}. The spec is another tool's file: nothing but
     ids and the two priority words ever leaves this function for a message."""
@@ -579,6 +582,7 @@ def parse_spec(text: str) -> dict:
     criteria: dict[str, str] = {}
     dups: list[str] = []
     inside = False
+    open_item = False                              # the last line read belongs to a requirement
     for raw in text.replace("\r\n", "\n").split("\n"):
         if SPEC_REQ_HEAD.match(raw):
             if inside or lines:
@@ -591,7 +595,15 @@ def parse_spec(text: str) -> dict:
             continue
         m = SPEC_REQ_LINE.match(raw)
         if not m:
+            if open_item and raw.strip() and not raw.lstrip().startswith("#"):
+                rid, norm = lines[-1]
+                lines[-1] = (rid, norm + " " + " ".join(raw.split()))
+                if "." in rid and criteria.get(rid) is not None:
+                    criteria[rid] = (criteria[rid] + " " + " ".join(raw.split())).strip()
+            else:
+                open_item = False
             continue
+        open_item = True
         rid = m.group(3)
         norm = " ".join(m.group(1).split())
         removed = bool(m.group(2))
@@ -611,8 +623,9 @@ def parse_spec(text: str) -> dict:
 
 
 def spec_hash(parsed: dict) -> str:
-    """sha256 over the normalised requirement lines only (joined with one newline, UTF-8), so an
-    edit to Status, the design or the assumptions does not invalidate a plan."""
+    """sha256 over the normalised requirement lines only, each with its continuation lines (joined
+    with one newline, UTF-8), so an edit to Status, the design or the assumptions does not
+    invalidate a plan."""
     return hashlib.sha256("\n".join(n for _, n in parsed["lines"]).encode("utf-8")).hexdigest()
 
 
@@ -1607,6 +1620,7 @@ button{font:inherit;color:inherit}
 .btn{min-height:32px;min-width:32px;padding:0 var(--s3);border:1px solid var(--line-strong);background:var(--surface);border-radius:var(--r-ctl);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;transition:background var(--dur) var(--ease)}
 .btn:hover{background:var(--sunk)}
 .btn:disabled{opacity:.38;cursor:default;pointer-events:none}
+.btn[hidden]{display:none}
 .btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:600}
 .btn.primary:hover{background:var(--accent)}
 .btn.danger{color:var(--stop);border-color:var(--stop)}
@@ -1624,6 +1638,7 @@ header.top>div:first-child{flex:1 1 420px;min-width:0}
 header.top h1{font-size:24px;line-height:1.25;margin:0}
 .meta{margin:var(--s1) 0 0;color:var(--ink-2);max-width:72ch}
 .actions{display:flex;gap:var(--s2);flex-wrap:wrap}
+.approves{display:flex;gap:var(--s2);flex-wrap:wrap}
 .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-panel);padding:var(--s3) var(--s4)}
 .player{margin-top:var(--s3)}
 .controls{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
@@ -1641,6 +1656,7 @@ html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline
 .tl .bar{position:absolute;left:0;top:0;height:2px;background:var(--ink-3);width:0}
 .main{display:grid;grid-template-columns:minmax(0,13fr) minmax(0,12fr);gap:var(--s4);margin-top:var(--s3);align-items:start}
 .lcol{display:flex;flex-direction:column;gap:var(--s4);min-width:0}
+.rcol{min-width:0;align-self:stretch}
 .map{grid-column:1/-1}
 [data-view="present"] .steps,[data-view="present"] .coverage{display:none}
 [data-view="present"] .map{order:-1}
@@ -1678,7 +1694,11 @@ html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline
 .node.done>rect{stroke:var(--ok)}
 .node.active>rect{stroke:var(--accent);stroke-width:2}
 .node{cursor:pointer}
-.node:focus{outline:none}.node:focus>rect{stroke:var(--accent);stroke-width:2}
+.node:focus{outline:none}
+.node:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.node:focus-visible>rect{stroke:var(--ink);stroke-width:2}
+.maphint{margin:var(--s1) 0 0}
+.maphint[hidden]{display:none}
 .edge{stroke:var(--ink-3);stroke-width:1;fill:none}
 .edge.active{stroke:var(--accent);stroke-width:2}
 .arrowhead{fill:var(--ink-3)}
@@ -1797,9 +1817,10 @@ footer{margin-top:var(--s5);padding-top:var(--s3);border-top:1px solid var(--lin
 #allsteps{margin-top:var(--s5)}
 #allsteps[hidden]{display:none}
 #allsteps article{margin-top:var(--s3)}
-@media (pointer:coarse){.btn,.themepick select{min-height:44px;min-width:44px}.helper-scope label{min-height:44px}}
+@media (pointer:coarse){.btn,.themepick select{min-height:44px;min-width:44px}.helper-scope label{min-height:44px}.steptable tbody tr{height:44px}.steptable tbody td{padding-top:var(--s3);padding-bottom:var(--s3)}}
+@media (min-width:1008px){html:not([data-view="present"]) #detail{position:sticky;top:var(--s3);max-height:calc(100vh - 24px);overflow:auto}}
 @media (max-width:719px){.steptable .opt{display:none}}
-@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.lcol{display:contents}.steps{order:1}#detail{order:2}.coverage{order:3}.side{order:4}.map{order:5}.stepscroll{max-height:none}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
+@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.lcol,.rcol{display:contents}.steps{order:1}#detail{order:2}.coverage{order:3}.side{order:4}.map{order:5}.stepscroll{max-height:none}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.ring circle.arc{stroke-dasharray:160 0}}
 @media print{
 .skip,.actions,.player .controls,.help,.legend,#detail,.side,.helper,.toast,.sheet-bg,#modenote,#sendnote,.timeline{display:none!important}
@@ -1832,10 +1853,12 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
     <p class="sendnote state" id="sendnote" role="status" aria-live="polite"></p>
   </div>
   <div class="actions">
-    <button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>
-    <button class="btn" id="showmd" aria-haspopup="dialog">Show plan document</button>
     <button class="btn danger" id="reject">Reject plan</button>
-    <button class="btn primary" id="approveplan">Approve plan</button>
+    <span class="approves" id="approves">
+      <button class="btn" id="approvebuild" data-approve="approve-build" hidden>Approve and build</button>
+      <button class="btn" id="approvestay" data-approve="approve-stay">Approve, stay on this branch</button>
+      <button class="btn primary" id="approveplan" data-approve="approve">Approve plan</button>
+    </span>
   </div>
 </header>
 
@@ -1848,6 +1871,8 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
     <button class="btn ponly" id="speed">Speed 1x</button>
     <span class="progress" id="progress" aria-live="polite"></span>
     <span class="grow"></span>
+    <button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>
+    <button class="btn" id="showmd" aria-haspopup="dialog">Show plan document</button>
     <button class="btn" id="present" aria-pressed="false" aria-controls="timeline">Present</button>
     <button class="btn" id="expandall" aria-pressed="false" aria-controls="allsteps">Expand all steps</button>
     <button class="btn" id="helpbtn" aria-expanded="false" aria-controls="help">Keys and theme</button>
@@ -1870,13 +1895,16 @@ a[href^="http"]::after{content:" (" attr(href) ")"}
     </section>
   </div>
 
+  <div class="rcol">
   <section class="card detail" id="detail" aria-label="Step detail" tabindex="-1">
     <div id="detailbody"></div>
   </section>
+  </div>
 
   <section class="card map" aria-labelledby="maphead">
     <h2 class="label" id="maphead">What the plan touches</h2>
     <div id="map"></div>
+    <p class="hint maphint" id="maphint" hidden>The map is wider than this screen. Scroll it sideways to see the rest.</p>
     <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan, marked +</span><span><i class="sw active"></i>touched by the selected step</span><span><i class="sw done"></i>approved</span></div>
   </section>
 </div>
@@ -1941,6 +1969,11 @@ const root=document.documentElement;
 const MODE=root.dataset.review||'auto';
 const LIVE=((MODE==='auto'||MODE==='local')&&window.__MAGICIAN_LIVE&&typeof window.__MAGICIAN_LIVE==='object')?window.__MAGICIAN_LIVE:null;
 const ARTIFACT_HOST=!LIVE&&(MODE==='auto'||MODE==='artifact')&&!!(window.claude&&typeof window.claude.use==='function');
+/* Approve buttons (tools/companion/PROTOCOL.md): the companion names the ones to show in LIVE.options, first = primary.
+   approve = the default; approve-stay = stay on this branch; approve-build = approve and build (a standalone /breakdown). */
+const APPROVE_IDS={'approve':'approveplan','approve-stay':'approvestay','approve-build':'approvebuild'};
+const OPTIONS=(()=>{const o=(LIVE&&Array.isArray(LIVE.options)?LIVE.options:[]).filter((x,i,a)=>APPROVE_IDS[x]&&a.indexOf(x)===i); return o.includes('approve')?o:['approve','approve-stay']})();
+const approveButtons=()=>OPTIONS.map(o=>document.getElementById(APPROVE_IDS[o]));
 const RENDERED_VERSION=Number(PLAN.version)||1;
 PLAN.version=RENDERED_VERSION;
 const steps=PLAN.steps||[]; const byId={};
@@ -1973,7 +2006,7 @@ function renderHeader(){
   const par=steps.filter(s=>s.parallel).length;
   $('#counts').textContent=steps.length+' steps in '+(PLAN.waves||[]).length+' waves, '+par+' can run in parallel, about '+(Math.round(minutes()/60*10)/10)+' hours.';
   const settled=steps.every(s=>['approved','deferred','edited'].includes(s.review.status));
-  $('#approveplan').disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly; $('#approveplan').title=settled?'Every step is reviewed':'Some steps are not reviewed yet. You will be asked to confirm.';
+  approveButtons().forEach(b=>{b.disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly; b.title=settled?'Every step is reviewed':'Some steps are not reviewed yet. You will be asked to confirm.'});
   $('#reject').disabled=link.readOnly||PLAN.status==='approved'||PLAN.status==='rejected';
   const ps=$('#planstatus'); ps.textContent=String(PLAN.status||'').replace('_',' ');
   const tally={}; steps.forEach(s=>{tally[s.review.status]=(tally[s.review.status]||0)+1});
@@ -2033,9 +2066,11 @@ function buildMap(){
   svg+='<g id="edges">'+edges.map(([a,b])=>{const A=pos[a],B=pos[b]; if(!A||!B)return ''; let d; if(A.y===B.y){d=A.x<B.x?'M'+A.r+','+A.y+' H'+(B.l-1):'M'+A.l+','+A.y+' H'+(B.r+1)} else {const sy=A.y>B.y?A.t:A.b, ty=A.y>B.y?B.b+1:B.t-1; const mid=(sy+ty)/2; d='M'+A.x+','+sy+' C'+A.x+','+mid+' '+B.x+','+mid+' '+B.x+','+ty} return '<path class="edge" data-e="'+esc(a)+'|'+esc(b)+'" d="'+d+'" marker-end="url(#maparrow)"/>'}).join('')+'</g>';
   /* A new component is a dashed outline and a "+" in its label: one <rect> per node, so no selector can hit a second shape. */
   svg+='<g id="nodes" role="group" aria-label="Components">'+comps.map(c=>{const p=pos[c.id]; const sub=c.sub||c.layer; const isNew=c.exists===false; return '<g class="node'+(isNew?' new':'')+'" data-id="'+esc(c.id)+'" tabindex="0" role="button" aria-label="'+esc(c.label)+', '+esc(sub)+(isNew?', new':'')+'"><title>'+esc(String(c.label||c.id)+', '+sub)+'</title><rect x="'+p.l+'" y="'+p.t+'" width="'+nodeW+'" height="'+nodeH+'" rx="4"/><text x="'+(p.l+12)+'" y="'+(p.t+21)+'">'+(isNew?'+ ':'')+esc(String(c.label||c.id).slice(0,isNew?19:21))+'</text></g>'}).join('')+'</g></svg>';
-  host.innerHTML=svg;
+  host.innerHTML=svg; mapHint();
   host.querySelectorAll('.node').forEach(nd=>{const open=()=>{const id=nd.dataset.id; const i=items.findIndex((it,k)=>k>0&&it.touches.includes(id)); if(i>0) go(i)}; nd.onclick=open; nd.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}}});
 }
+function mapHint(){const m=$('#map'),h=$('#maphint'); if(m&&h) h.hidden=!(m.scrollWidth>m.clientWidth+1)}
+window.addEventListener('resize',mapHint);
 function updateMap(){
   const it=items[cur]; const touched=cur===0?[]:it.touches;
   const approvedComps=new Set(steps.filter(s=>s.review.status==='approved').flatMap(s=>s.touches));
@@ -2166,7 +2201,7 @@ function copyText(text,label){const done=()=>toast((label||'Copied')+' — paste
 
 /* ---------- events: §6.2 schema; sent by the transport, or composed as a chat line ---------- */
 const log=[];
-function describe(ev){const t=ev.type; return t==='step.review'?ev.step+' marked '+ev.status:t==='step.change_request'?'['+ev.step+'] '+ev.text:t==='plan.change_request'?'[plan] '+ev.text:t==='step.edit'?'['+ev.step+'] edit '+Object.keys(ev.fields||{}).join(', ')+': '+Object.values(ev.fields||{}).join(' ').slice(0,200):t==='plan.approved'?'plan v'+ev.v+' approved ('+Object.keys(ev.steps||{}).length+' steps)':t==='plan.rejected'?'plan v'+ev.v+' rejected: '+ev.reason:t}
+function describe(ev){const t=ev.type; return t==='step.review'?ev.step+' marked '+ev.status:t==='step.change_request'?'['+ev.step+'] '+ev.text:t==='plan.change_request'?'[plan] '+ev.text:t==='step.edit'?'['+ev.step+'] edit '+Object.keys(ev.fields||{}).join(', ')+': '+Object.values(ev.fields||{}).join(' ').slice(0,200):t==='plan.approved'?'plan v'+ev.v+' approved ('+Object.keys(ev.steps||{}).length+' steps'+(ev.choice==='approve-stay'?', stay on this branch':ev.choice==='approve-build'?', and build':'')+')':t==='plan.rejected'?'plan v'+ev.v+' rejected: '+ev.reason:t}
 function emit(ev){
   ev.id=log.length+1; ev.v=PLAN.version; log.push(ev);
   helperSay('you',describe(ev),ev.type);
@@ -2187,7 +2222,7 @@ function sendNote(text,cls){const el=$('#sendnote'); el.textContent=text; el.cla
 function sendLocal(ev,body){
   if(LIVE&&typeof LIVE.nonce==='string') body=JSON.stringify(Object.assign({},ev,{nonce:LIVE.nonce}));
   fetch(liveUrl('events'),{method:'POST',headers:{'content-type':'application/json'},body}).then(r=>{
-    if(r.status===409) return r.json().then(j=>j&&j.source,()=>null).then(src=>{const m=src==='chat'?'Already answered in the terminal':'Already answered'; sendNote(m); toast(m); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. '+ev.type+' was not recorded, and the controls are read-only.'); startPolling(0)});
+    if(r.status===409) return r.json().then(j=>j&&j.source,()=>null).then(src=>{const m=src==='chat'?'Already answered in the terminal':'Already answered'; sendNote(m); toast(m); link.sentFinal=false; link.gateClosed=true; if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. '+ev.type+' was not recorded, and the controls are read-only.'); startPolling(0)});
     if(r.status===403){const m='This page is out of date. Reload it.'; sendNote(m); toast(m); helperSay('sys',m+' '+ev.type+' was not recorded.'); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); render(); return}
     if(SENT_TYPES.includes(ev.type)&&r.ok){sendNote('Sent to Claude, continuing','ok'); if(ev.type==='plan.approved'||ev.type==='plan.rejected'){link.answered=true; render()}}
     if(!r.ok){helperSay('sys','The companion refused '+ev.type+' ('+r.status+')'); toast('The companion refused the event ('+r.status+')'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()} startPolling(0); return}
@@ -2221,6 +2256,11 @@ setInterval(()=>{ if(!revising) return; const el=$('#elapsed'); if(el) el.textCo
 function applyState(st){
   if(!st||typeof st!=='object') return;
   const ver=Number(st.version)||0; if(ver) link.stateVersion=ver;
+  /* st.gate is the companion's own view of the gate. An answer typed in the terminal (wait-event resolve) shows here
+     without a click; a gate opened again for a newer plan version makes the controls live again. */
+  const g=st.gate&&typeof st.gate==='object'?st.gate:null;
+  if(g&&g.state==='resolved'&&!link.gateClosed){link.gateClosed=true; if(!link.answered&&!link.sentFinal){const m=g.source==='chat'?'Answered in the terminal':'Answered on another page'; sendNote(m); if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. The controls are read-only.')}}
+  else if(g&&g.state==='open'&&link.gateClosed){link.gateClosed=false; link.answered=false; link.sentFinal=false; link.readOnly=false; sendNote('')}
   if(typeof st.status==='string'&&ver>=PLAN.version&&(!link.sentFinal||ver>PLAN.version||st.status==='approved'||st.status==='rejected')) PLAN.status=st.status;
   const rv=st.revising&&typeof st.revising==='object'&&st.revising.step?st.revising:null;
   if(st.steps&&typeof st.steps==='object'){Object.keys(st.steps).forEach(id=>{const s=byId[id]; const v=st.steps[id]; if(!s||v==null) return; const status=typeof v==='string'?v:(v.review||v.status); if(rv&&String(rv.step)===id) return; if(status==='revising'){beginRevising(id,revising&&revising.step===id?revising.started:Date.now()); return} if(revising&&!revising.confirmed&&revising.step===id) return; if(status&&['pending','approved','deferred','edited','changed'].includes(status)) s.review.status=status})}
@@ -2319,8 +2359,10 @@ function act(a){
   if(a==='edit'){sheet({title:'Edit the intent of '+s.id,text:'Your text is carried verbatim into plan.md under “Reviewer edit”.'+(isLive()?' Claude integrates the edit and may adjust dependents if a file list changes.':' This page is static: the edit is kept in this tab and copied as a chat line for the session.'),fields:'<label for="ed">Intent</label><textarea id="ed" maxlength="2000">'+esc(s.review.edited_text||s.intent)+'</textarea>',ok:'Save edit',onok:()=>{const t=$('#ed').value.trim(); if(!t) return false; s.review.edited_text=t; s.review.status='edited'; s.review.note=t.slice(0,80)+(t.length>80?'...':''); emit({type:'step.edit',step:s.id,fields:{intent:t}}); if(!isLive()) copyText(chatLine(s.id,'edit intent — '+t),'Chat line copied'); render()}}); return}
   if(a==='change'){sheet({title:'Request a change to '+s.id,text:isLive()?'Claude will revise this step and any step that depends on it, then re-render plan.md and plan.html. You stay on this page.':'This page is static and cannot reach the session. Your request is copied as a chat line (“'+s.id+': ...”). Paste it into the Claude session, which will revise the step and re-render both documents.',fields:'<label for="cr">How should this step change?</label><textarea id="cr" maxlength="2000" placeholder="For example: use a managed Redis instead of self-hosted"></textarea><div class="hint">At most 2,000 characters, sent as untrusted text. Enter sends, Shift+Enter starts a new line.</div>',ok:isLive()?'Send to Claude':'Copy chat line',onok:()=>{const t=$('#cr').value.trim(); if(!t) return false; if(isLive()){emit({type:'step.change_request',step:s.id,text:t}); render()} else {emit({type:'step.change_request',step:s.id,text:t}); copyText(chatLine(s.id,t),'Chat line copied')}}}); return}
 }
-function approvePlan(){const map={}; steps.forEach(s=>{if(['pending','changed'].includes(s.review.status)) s.review.status='approved'; map[s.id]=s.review.status}); emit({type:'plan.approved',steps:map}); PLAN.status='approved'; link.sentFinal=true; render(); const d=steps.filter(s=>s.review.status==='deferred').map(s=>s.id); const m='Plan v'+PLAN.version+' approved ('+(steps.length-d.length)+' of '+steps.length+' steps'+(d.length?'; '+d.join(', ')+' deferred':'')+').'; toast(m); helperSay('sys',m+(isLive()?' The session continues to /build.':' Static page: tell the session in chat.')); if(!isLive()) copyText('plan: approved v'+PLAN.version+(d.length?' — defer '+d.join(', '):'')+(steps.some(s=>s.review.status==='edited')?' — edited: '+steps.filter(s=>s.review.status==='edited').map(s=>s.id+' ('+s.review.edited_text.replace(/\s+/g,' ').slice(0,200)+')').join('; '):''),'Approval line copied')}
-$('#approveplan').onclick=()=>{const open=steps.filter(s=>['pending','changed'].includes(s.review.status)); const busy=steps.some(s=>s.review.status==='revising'); if(busy){toast('A revision is in progress — wait for it to land');return} if(!open.length) return approvePlan(); sheet({title:'Approve plan v'+PLAN.version+'?',text:open.length+' of '+steps.length+' steps are not reviewed yet ('+open.map(s=>s.id).join(', ')+'). Approving the plan marks them approved; deferred steps stay deferred. Nothing runs until the session sees the approval.',ok:'Approve all and continue',onok:approvePlan})};
+function approvePlan(choice){choice=APPROVE_IDS[choice]?choice:'approve'; const map={}; steps.forEach(s=>{if(['pending','changed'].includes(s.review.status)) s.review.status='approved'; map[s.id]=s.review.status}); emit({type:'plan.approved',steps:map,choice:choice}); PLAN.status='approved'; link.sentFinal=true; render(); const d=steps.filter(s=>s.review.status==='deferred').map(s=>s.id); const m='Plan v'+PLAN.version+' approved ('+(steps.length-d.length)+' of '+steps.length+' steps'+(d.length?'; '+d.join(', ')+' deferred':'')+').'; toast(m); const how=choice==='approve-stay'?' — stay on this branch':choice==='approve-build'?' — and build':''; helperSay('sys',m+(isLive()?' The session continues from here.':' Static page: tell the session in chat.')); if(!isLive()) copyText('plan: approved v'+PLAN.version+how+(d.length?' — defer '+d.join(', '):'')+(steps.some(s=>s.review.status==='edited')?' — edited: '+steps.filter(s=>s.review.status==='edited').map(s=>s.id+' ('+s.review.edited_text.replace(/\s+/g,' ').slice(0,200)+')').join('; '):''),'Approval line copied')}
+function askApprove(choice){const open=steps.filter(s=>['pending','changed'].includes(s.review.status)); const busy=steps.some(s=>s.review.status==='revising'); if(busy){toast('A revision is in progress — wait for it to land');return} if(!open.length) return approvePlan(choice); sheet({title:'Approve plan v'+PLAN.version+'?',text:open.length+' of '+steps.length+' steps are not reviewed yet ('+open.map(s=>s.id).join(', ')+'). Approving the plan marks them approved; deferred steps stay deferred. Nothing runs until the session sees the approval.',ok:'Approve all and continue',onok:()=>approvePlan(choice)})}
+/* Only the buttons the companion asked for are shown; the first option is the primary one and sits last in the row. */
+(function(){const host=$('#approves'); Object.keys(APPROVE_IDS).forEach(o=>{const b=document.getElementById(APPROVE_IDS[o]); b.hidden=!OPTIONS.includes(o); b.classList.toggle('primary',OPTIONS[0]===o); b.onclick=()=>askApprove(o)}); OPTIONS.slice().reverse().forEach(o=>host.appendChild(document.getElementById(APPROVE_IDS[o])))})();
 $('#reject').onclick=()=>{sheet({title:'Reject plan v'+PLAN.version+'?',text:isLive()?'This archives the version to history/plan.v'+PLAN.version+'.rejected.json with your reason, writes a decision record, and returns to the spec. Nothing is executed.':'This page is static: the reason is copied as a chat line `plan: rejected — <reason>` for you to paste; nothing is archived from here.',fields:'<label for="rr">Reason (required)</label><textarea id="rr" maxlength="2000"></textarea>',ok:'Reject plan',onok:()=>{const r=$('#rr').value.trim(); if(!r) return false; emit({type:'plan.rejected',reason:r}); PLAN.status='rejected'; link.sentFinal=true; render(); if(!isLive()) copyText('plan: rejected — '+r,'Rejection line copied'); toast('Plan v'+PLAN.version+' rejected: '+r.slice(0,80))}})};
 
 /* ---------- helper (the Ask Claude panel: the link to the Claude session) ---------- */

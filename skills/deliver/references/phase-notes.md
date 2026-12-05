@@ -13,7 +13,7 @@ Do not enter plan mode for a `/deliver` run, and do not suggest it.
 
 ## Intent file (L only)
 
-Write the intent file after the user approves the scope. M, S and XS work has no intent file: the spec's Goal line carries the intent. `/deliver` has no `allowed-tools`, so this write goes through the normal permission prompt. Path: `.workspace/shared/intents/<YYYY-MM-DD>-<feature>.md`, with `<feature>` in kebab-case. `/spec` commits it with the spec after the spec approval.
+Write the intent file after the user approves the scope. M, S and XS work has no intent file: the spec's Goal line carries the intent. `/deliver` pre-approves only its record commands (`evidence check`, `run-state`, `ctx learn line`) and no file write, so this write goes through the normal permission prompt. Path: `.workspace/shared/intents/<YYYY-MM-DD>-<feature>.md`, with `<feature>` in kebab-case. It is committed with the spec: by `/worktree` on the feature branch after the plan approval, or staged by `/land` when the work stays on the current branch.
 
 ```markdown
 # Intent: <feature>

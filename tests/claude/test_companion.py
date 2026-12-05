@@ -9,7 +9,12 @@ foreign-host, wrong-nonce, wrong-token, non-JSON and wrong-method requests are r
 documented status, control characters are stripped from stored text, `..` and symlink escapes are
 404, the event stream delivers a new event within 3 s, `plan.approved` and `plan.rejected` close the
 gate `plan` (every later event is 409), and the server writes nothing but events.jsonl and, once the
-plan is answered, resolved-plan under the state folder. Design mode: the address without the per-run
+plan is answered, resolved-plan under the state folder (plus gate.json at start, which records the
+plan version the gate belongs to). The final 6.0.0 round added: an answer to plan v1 never answers
+plan v2 in the same folder (K1), the approve buttons and their event choices (A15), the gate state
+in `GET state` and on the stream (A14), the frame headers and the top-level nonce rule in plan mode
+(S6), no folder created by a GET and owner-only state files (S5), a project name that is checked
+in both modes (S3). Design mode: the address without the per-run
 token is 404 and the record carries the token. `vc-start.sh --plan` prints the record and
 `vc-stop.sh` stops the process; the /spec wrappers in skills/spec/scripts/ point at the moved files.
 The click-to-session path (nonce, sandbox, first wins) is in test_decision_loop.py.
@@ -22,6 +27,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -156,7 +162,8 @@ class PlanServerTests(unittest.TestCase):
                 nonce = live.pop("nonce")
                 self.assertRegex(nonce, r"^[0-9a-f]{32}$", "the plan gate's nonce reaches the page")
                 self.assertNotEqual(nonce, self.s.token)
-                self.assertEqual(live, {"v": self.s.plan["version"], "token": self.s.token, "base": self.s.base, "gate": "plan"})
+                self.assertEqual(live, {"v": self.s.plan["version"], "token": self.s.token, "base": self.s.base, "gate": "plan",
+                                        "options": ["approve", "approve-stay"]})
         # the file on disk is untouched (static review from file:// stays possible): the served page
         # carries exactly one more assignment than the file
         disk = (self.s.plan_dir / "plan.html").read_text(encoding="utf-8")
@@ -513,12 +520,34 @@ class PlanServerTests(unittest.TestCase):
 
     def test_server_binds_loopback_only(self) -> None:
         table = Path("/proc/net/tcp")
-        if not table.is_file():
-            self.skipTest("no /proc/net/tcp to inspect listeners")
-        rows = [l.split() for l in table.read_text().splitlines()[1:]]
-        listening = [r[1] for r in rows if r[3] == "0A" and r[1].endswith(f":{self.s.port:04X}")]
-        self.assertTrue(listening, "listener not found")
-        self.assertEqual({r.split(":")[0] for r in listening}, {"0100007F"}, "must bind 127.0.0.1 only")
+        if table.is_file():
+            rows = [l.split() for l in table.read_text().splitlines()[1:]]
+            listening = [r[1] for r in rows if r[3] == "0A" and r[1].endswith(f":{self.s.port:04X}")]
+            self.assertTrue(listening, "listener not found")
+            self.assertEqual({r.split(":")[0] for r in listening}, {"0100007F"}, "must bind 127.0.0.1 only")
+            return
+        self.assertEqual(self._lsof_listeners(self.s.proc.pid, self.s.port), {"127.0.0.1"}, "must bind 127.0.0.1 only")
+
+    def _lsof_listeners(self, pid: int, port: int) -> set:
+        """macOS has no /proc: the addresses `lsof` shows this process listening on at this port."""
+        lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
+        if not lsof:
+            self.skipTest("no /proc/net/tcp and no lsof to inspect listeners")
+        out = subprocess.run([lsof, "-nP", "-iTCP", "-sTCP:LISTEN", "-a", "-p", str(pid)],
+                             capture_output=True, text=True, timeout=30, check=False).stdout
+        hosts = set()
+        for line in out.splitlines()[1:]:
+            m = re.search(r"TCP (\S+):(\d+) \(LISTEN\)", line)
+            if m and int(m.group(2)) == port:
+                hosts.add(m.group(1).strip("[]"))
+        self.assertTrue(hosts, "listener not found in the lsof output:\n" + out)
+        return hosts
+
+    def test_the_lsof_fallback_reads_the_same_listener(self) -> None:
+        """The macOS path of the test above, run wherever lsof exists, so it is not first run on a Mac."""
+        if not (shutil.which("lsof") or os.path.exists("/usr/sbin/lsof")):
+            self.skipTest("lsof is not installed")
+        self.assertEqual(self._lsof_listeners(self.s.proc.pid, self.s.port), {"127.0.0.1"})
 
     def test_sources(self) -> None:
         text = SERVER.read_text(encoding="utf-8")
@@ -606,8 +635,13 @@ class StartStopScriptTests(unittest.TestCase):
                 self.assertEqual(json.loads((state_dir / "server.json").read_text(encoding="utf-8")), info)
                 self.assertEqual((state_dir / "server.pid").read_text().strip(), str(info["pid"]))
                 self.assertEqual((state_dir / ".gitignore").read_text(), "*\n")
-                self.assertEqual(json.loads((state_dir / "gate.json").read_text()), {"id": "plan", "kind": "plan", "status": "open"},
-                                 "plan mode has the one gate `plan`; wait-event and gate-watch.sh find it by this record")
+                self.assertEqual(json.loads((state_dir / "gate.json").read_text()), {"id": "plan", "kind": "plan", "status": "open", "v": 1},
+                                 "plan mode has the one gate `plan`; wait-event and gate-watch.sh find it by this record; v is the plan version")
+                self.assertTrue((state_dir / "gate.json").read_text().startswith('{"id":"plan",'), "gate-watch.sh reads this shape")
+                # S5: the records hold the URL token, the log holds typed text: owner only
+                self.assertEqual(state_dir.stat().st_mode & 0o777, 0o700)
+                for name in ("server.json", "server.pid", "server.log", "gate.json"):
+                    self.assertEqual((state_dir / name).stat().st_mode & 0o777, 0o600, name)
                 self.assertFalse((plan_dir / "screens").exists(), "plan mode must not create design folders")
                 with urllib.request.urlopen(info["plan_url"], timeout=10) as r:
                     self.assertIn("__MAGICIAN_LIVE", r.read().decode("utf-8"))
@@ -635,6 +669,391 @@ class StartStopScriptTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 1)
             self.assertIn("plan.json", proc.stderr)
             self.assertEqual(proc.stdout, "")
+
+
+def _vc(tmp: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([BASH, str(COMPANION / "vc-start.sh"), *args], cwd=tmp, capture_output=True, text=True,
+                          timeout=60, check=False)
+
+
+def _wait_event(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run([NODE, str(COMPANION / "wait-event"), *args], capture_output=True, text=True, timeout=30, check=False)
+
+
+class _PlanFolder:
+    """A plan folder under .workspace/shared/ that is started, stopped and re-planned as /breakdown does."""
+
+    REL = ".workspace/shared/plans/2026-12-05-demo"
+
+    def __init__(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="magician-replan-"))
+        self.plan_dir = self.tmp / self.REL
+        self.state = self.tmp / ".workspace" / "local" / "plans" / "2026-12-05-demo" / "state"
+        self.plan_dir.mkdir(parents=True)
+        shutil.copy(FIXTURE, self.plan_dir / "plan.json")
+        self.render()
+        self.info = None
+
+    def render(self) -> None:
+        subprocess.run([str(RENDER), "all", str(self.plan_dir / "plan.json")], check=True, capture_output=True, text=True, timeout=120)
+
+    def replan(self) -> int:
+        """Writes the next plan version into the same folder, as a re-plan does."""
+        plan = json.loads((self.plan_dir / "plan.json").read_text(encoding="utf-8"))
+        plan["version"] += 1
+        plan["status"] = "in_review"
+        (self.plan_dir / "plan.json").write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
+        self.render()
+        return plan["version"]
+
+    def start(self, *extra: str) -> dict:
+        p = _vc(self.tmp, self.REL, "demo", "--plan", *extra)
+        assert p.returncode == 0, p.stderr
+        self.info = json.loads(p.stdout)
+        self.origin = f"http://127.0.0.1:{self.info['port']}"
+        self.base = self.info["plan_url"].rstrip("/")
+        return self.info
+
+    def stop(self) -> None:
+        subprocess.run([BASH, str(COMPANION / "vc-stop.sh"), self.REL], cwd=self.tmp, capture_output=True, timeout=30, check=False)
+
+    def cleanup(self) -> None:
+        self.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def http(self, path: str, method: str = "GET", body=None, headers=None):
+        data = None if body is None else json.dumps(body).encode("utf-8")
+        hdrs = dict(headers or {})
+        if body is not None:
+            hdrs.update({"Content-Type": "application/json", "Origin": self.origin})
+        req = urllib.request.Request(self.base + path, data=data, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, dict(r.headers), r.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, dict(e.headers), e.read()
+
+    def live(self, headers=None) -> dict:
+        html = self.http("/", headers=headers)[2].decode("utf-8")
+        return json.loads(html.split("window.__MAGICIAN_LIVE=", 1)[1].split(";</script>", 1)[0])
+
+    def approve(self, **more) -> tuple:
+        live = self.live()
+        plan = json.loads((self.plan_dir / "plan.json").read_text(encoding="utf-8"))
+        body = dict({"type": "plan.approved", "v": live["v"], "steps": {s["id"]: "approved" for s in plan["steps"]},
+                     "nonce": live["nonce"]}, **more)
+        status, _, raw = self.http("/events", "POST", body)
+        return status, json.loads(raw)
+
+    def reader(self, timeout: int = 2) -> subprocess.CompletedProcess:
+        return _wait_event(str(self.state), "--gate", "plan", "--follow", "--timeout", str(timeout))
+
+    def state_json(self) -> dict:
+        return json.loads(self.http("/state")[2])
+
+
+class PlanVersionGateTests(unittest.TestCase):
+    """K1: the gate `plan` belongs to one plan version. An answer to v1 (a marker, its log, its
+    cursor) is history once plan.json is v2; it neither answers nor blocks the next review."""
+
+    def setUp(self) -> None:
+        require_node()
+        self.f = _PlanFolder()
+
+    def tearDown(self) -> None:
+        self.f.cleanup()
+
+    def test_reject_then_replan_then_approve_works(self) -> None:
+        f = self.f
+        f.start()
+        r = _wait_event("resolve", str(f.state), "--gate", "plan", "--choice", "reject")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads((f.state / "resolved-plan").read_text())["v"], 1, "the answer records the version it is for")
+        f.stop()
+        self.assertEqual(f.replan(), 2)
+        f.start()
+        self.assertFalse((f.state / "resolved-plan").exists(), "the v1 rejection is history")
+        self.assertEqual(json.loads((f.state / "gate.json").read_text()), {"id": "plan", "kind": "plan", "status": "open", "v": 2})
+        self.assertEqual([p.name for p in sorted((f.state / "history").iterdir()) if (p / "resolved-plan").is_file()][0][:3], "v1-")
+        rd = f.reader()
+        self.assertEqual(rd.returncode, 3, "the reader waits for v2 (timeout), it is not answered at once: " + rd.stderr)
+        self.assertEqual(f.state_json()["gate"], {"state": "open", "source": None, "choice": None, "v": 2})
+        status, body = f.approve()
+        self.assertEqual(status, 200, body)
+        rd = f.reader()
+        self.assertEqual(rd.returncode, 0, rd.stderr)
+        event = json.loads(rd.stdout.splitlines()[-1])
+        self.assertEqual((event["type"], event["choice"], event["v"]), ("plan.approved", "approve", 2))
+
+    def test_approve_then_replan_does_not_auto_approve_and_the_new_approve_is_accepted(self) -> None:
+        f = self.f
+        f.start()
+        self.assertEqual(f.approve()[0], 200)
+        # the session never read that click (it died, or the user asked for a re-plan in the terminal)
+        f.stop()
+        f.replan()
+        f.start()
+        rd = f.reader()
+        self.assertEqual((rd.returncode, [json.loads(l)["type"] for l in rd.stdout.splitlines()]), (3, ["timeout"]),
+                         "neither the old marker nor the old plan.approved line approves v2")
+        self.assertEqual(_wait_event("status", str(f.state), "--gate", "plan").stdout.strip(),
+                         '{"gate":"plan","state":"open","source":null,"choice":null}')
+        status, body = f.approve(choice="approve-stay")
+        self.assertEqual(status, 200, body)
+        rd = f.reader()
+        lines = [json.loads(l) for l in rd.stdout.splitlines()]
+        self.assertEqual([(l["type"], l["choice"], l["v"]) for l in lines], [("plan.approved", "approve-stay", 2)])
+        self.assertEqual(f.approve()[0], 409, "v2 is answered now")
+
+    def test_a_replan_while_the_server_runs_reopens_the_gate(self) -> None:
+        """No restart: /breakdown writes plan.json v2 into the folder of a server that saw v1 answered."""
+        f = self.f
+        f.start()
+        self.assertEqual(f.approve()[0], 200)
+        self.assertEqual(f.state_json()["gate"]["state"], "resolved")
+        f.replan()
+        gate = f.state_json()["gate"]
+        self.assertEqual(gate, {"state": "open", "source": None, "choice": None, "v": 2})
+        self.assertEqual(f.reader().returncode, 3)
+        self.assertEqual(f.approve()[0], 200)
+        self.assertEqual(json.loads((f.state / "resolved-plan").read_text())["v"], 2)
+
+    def test_the_same_version_stays_answered_across_a_restart(self) -> None:
+        f = self.f
+        f.start()
+        self.assertEqual(f.approve()[0], 200)
+        f.stop()
+        f.start()
+        self.assertTrue((f.state / "resolved-plan").is_file())
+        self.assertEqual(f.approve()[0], 409, "the same plan version is not asked again")
+
+    def test_an_answer_for_an_older_version_of_the_page_is_refused(self) -> None:
+        f = self.f
+        f.start()
+        live = f.live()
+        f.replan()
+        plan = json.loads((f.plan_dir / "plan.json").read_text(encoding="utf-8"))
+        status, _, raw = f.http("/events", "POST", {"type": "plan.approved", "v": 1, "nonce": live["nonce"],
+                                                   "steps": {s["id"]: "approved" for s in plan["steps"]}})
+        self.assertEqual(status, 400)
+        self.assertIn("plan is v2", json.loads(raw)["error"])
+        self.assertFalse((f.state / "resolved-plan").exists())
+
+
+class PlanApproveChoiceTests(unittest.TestCase):
+    """A15/A11: which approve buttons the page shows, and the choice each one sends."""
+
+    def setUp(self) -> None:
+        require_node()
+        self.f = _PlanFolder()
+
+    def tearDown(self) -> None:
+        self.f.cleanup()
+
+    def test_default_options_and_the_choice_reaches_the_reader_and_the_marker(self) -> None:
+        f = self.f
+        f.start()
+        self.assertEqual(f.live()["options"], ["approve", "approve-stay"])
+        status, body = f.approve(choice="approve-build")
+        self.assertEqual(status, 400, "a button this page does not show")
+        self.assertIn("approve, approve-stay", body["error"])
+        self.assertEqual(f.approve(choice="approve-stay")[0], 200)
+        self.assertEqual(json.loads((f.state / "resolved-plan").read_text())["choice"], "approve-stay")
+        line = json.loads(f.reader().stdout.splitlines()[-1])
+        self.assertEqual((line["gate"], line["type"], line["choice"], line["source"]), ("plan", "plan.approved", "approve-stay", "page"))
+        self.assertEqual(f.state_json()["gate"], {"state": "resolved", "source": "page", "choice": "approve-stay", "v": 1})
+
+    def test_options_for_a_standalone_run_put_approve_and_build_first(self) -> None:
+        f = self.f
+        f.start("--options", "approve-build,approve,approve-stay")
+        self.assertEqual(f.live()["options"], ["approve-build", "approve", "approve-stay"])
+        self.assertEqual(f.approve(choice="approve-build")[0], 200)
+        self.assertEqual(json.loads(f.reader().stdout.splitlines()[-1])["choice"], "approve-build")
+
+    def test_a_click_without_a_choice_is_plain_approve(self) -> None:
+        f = self.f
+        f.start("--options=approve")
+        self.assertEqual(f.live()["options"], ["approve"])
+        self.assertEqual(f.approve()[0], 200)
+        self.assertEqual(json.loads(f.reader().stdout.splitlines()[-1])["choice"], "approve")
+
+    def test_bad_options_are_refused_before_anything_starts(self) -> None:
+        for bad in ("approve-stay", "approve,merge", "approve,,approve-stay", "approve,approve", ""):
+            with self.subTest(options=bad):
+                p = _vc(self.f.tmp, self.f.REL, "demo", "--plan", "--options", bad)
+                self.assertEqual(p.returncode, 1)
+                self.assertEqual(p.stdout, "")
+                self.assertIn('{"error":', p.stderr)
+        p = _vc(self.f.tmp, ".workspace/shared/designs/x", "demo", "--options", "approve")
+        self.assertEqual(p.returncode, 1, "--options is for plan mode")
+        self.assertFalse((self.f.tmp / ".workspace/shared/designs").exists())
+
+
+class PlanTerminalAnswerTests(unittest.TestCase):
+    """A14: an answer typed in the terminal reaches the open page through GET state and the stream."""
+
+    def setUp(self) -> None:
+        require_node()
+        self.f = _PlanFolder()
+
+    def tearDown(self) -> None:
+        self.f.cleanup()
+
+    def test_state_and_stream_carry_the_terminal_answer(self) -> None:
+        f = self.f
+        f.start()
+        first = f.http("/state")
+        self.assertEqual(json.loads(first[2])["gate"], {"state": "open", "source": None, "choice": None, "v": 1})
+        conn = http.client.HTTPConnection("127.0.0.1", f.info["port"], timeout=10)
+        conn.request("GET", f.base.replace(f.origin, "") + "/events-stream")
+        resp = conn.getresponse()
+        try:
+            r = _wait_event("resolve", str(f.state), "--gate", "plan", "--choice", "approve-stay")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertEqual(json.loads(r.stdout), {"gate": "plan", "type": "resolved", "choice": "approve-stay", "text": None, "source": "chat"})
+            got = None
+            deadline = time.time() + 5
+            while time.time() < deadline and got is None:
+                line = resp.fp.readline().decode("utf-8")
+                if line.startswith("data: ") and '"type":"state"' in line:
+                    got = json.loads(line[6:])
+            self.assertIsNotNone(got, "the stream sent no state message within 5 s")
+            self.assertEqual(got["state"]["gate"], {"state": "resolved", "source": "chat", "choice": "approve-stay", "v": 1})
+        finally:
+            conn.close()
+        status, headers, body = f.http("/state", headers={"If-None-Match": first[1]["ETag"]})
+        self.assertEqual(status, 200, "the ETag changes with the gate, so a polling page sees the answer")
+        self.assertEqual(json.loads(body)["gate"]["source"], "chat")
+
+    def test_state_json_cannot_forge_the_gate(self) -> None:
+        f = self.f
+        f.start()
+        (f.state / "state.json").write_text(json.dumps({"version": 1, "status": "in_review", "steps": {},
+                                                         "gate": {"state": "resolved", "source": "chat"}}), encoding="utf-8")
+        self.assertEqual(f.state_json()["gate"]["state"], "open")
+
+
+class PlanPageHeaderTests(unittest.TestCase):
+    """S6: the plan page gets the frame headers of the design page, and the nonce only as a top-level document."""
+
+    def setUp(self) -> None:
+        require_node()
+        self.f = _PlanFolder()
+
+    def tearDown(self) -> None:
+        self.f.cleanup()
+
+    def test_frame_headers_and_top_level_nonce(self) -> None:
+        f = self.f
+        f.start()
+        status, headers, _ = f.http("/")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers.get("X-Frame-Options"), "DENY")
+        self.assertEqual(headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
+        self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+        self.assertRegex(f.live(headers={"Sec-Fetch-Dest": "document"})["nonce"], r"^[0-9a-f]{32}$")
+        self.assertRegex(f.live()["nonce"], r"^[0-9a-f]{32}$", "a client that sends no Sec-Fetch-Dest is not a frame")
+        for dest in ("iframe", "frame", "embed", "object", "image", "script", "empty"):
+            with self.subTest(dest=dest):
+                self.assertNotIn("nonce", f.live(headers={"Sec-Fetch-Dest": dest}))
+        # and without the nonce nothing can be posted
+        status, _, _ = f.http("/events", "POST", {"type": "plan.change_request", "text": "x"})
+        self.assertEqual(status, 403)
+        status, _, _ = f.http("/events", "POST", {"type": "plan.change_request", "text": "x", "nonce": 7})
+        self.assertEqual(status, 403)
+
+
+class PrivateStateTests(unittest.TestCase):
+    """S5: a GET creates nothing, and every state file is owner-only. S3: the project name."""
+
+    def setUp(self) -> None:
+        require_node()
+        self.tmp = Path(tempfile.mkdtemp(prefix="magician-private-"))
+        self.rel = ".workspace/shared/designs/2026-12-05-demo"
+        self.state = self.tmp / ".workspace" / "local" / "designs" / "2026-12-05-demo" / "state"
+        self.info = None
+
+    def tearDown(self) -> None:
+        subprocess.run([BASH, str(COMPANION / "vc-stop.sh"), self.rel], cwd=self.tmp, capture_output=True, timeout=30, check=False)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def get(self, url: str) -> tuple:
+        try:
+            with urllib.request.urlopen(url, timeout=10) as r:
+                return r.status, r.read().decode("utf-8")
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read().decode("utf-8")
+
+    def start(self) -> dict:
+        p = _vc(self.tmp, self.rel, "demo")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_a_get_never_creates_a_screen_set(self) -> None:
+        info = self.start()
+        screens = self.tmp / self.rel / "screens"
+        self.assertEqual(list(screens.iterdir()), [])
+        for path in ("/v31337/", "/v31337/x.html", "/v31337/x.png", "/v2/", "/v1/x.html"):
+            with self.subTest(path=path):
+                self.assertEqual(self.get(info["url_base"] + path)[0], 404)
+        status, page = self.get(info["url_base"] + "/v1/")
+        self.assertEqual(status, 200)
+        self.assertIn("No screen yet", page)
+        self.assertEqual(list(screens.iterdir()), [], "no folder was created by a GET")
+        status, page = self.get(info["url_base"] + "/latest/")
+        self.assertIn("No screen yet", page, "latest still points at v1")
+        # the session writes the first screen; the page then shows it
+        (screens / "v1").mkdir()
+        (screens / "v1" / "a.html").write_text("<h1>A</h1>", encoding="utf-8")
+        self.assertIn('id="__vc_screen"', self.get(info["url_base"] + "/v1/")[1])
+
+    def test_state_files_are_owner_only(self) -> None:
+        info = self.start()
+        (self.tmp / self.rel / "screens" / "v1").mkdir()
+        (self.tmp / self.rel / "screens" / "v1" / "a.html").write_text("<h1>A</h1>", encoding="utf-8")
+        self.assertEqual(_wait_event("open", str(self.state), "--gate", "mock", "--kind", "approve").returncode, 0)
+        page = self.get(info["url_base"] + "/v1/")[1]
+        nonce = json.loads(page.split("window.__VC_GATE=", 1)[1].split(";", 1)[0])["nonce"]
+        origin = f"http://127.0.0.1:{info['port']}"
+        req = urllib.request.Request(info["url_base"] + "/v1/event", data=json.dumps({"type": "feedback", "gate": "mock", "nonce": nonce, "text": "more contrast"}).encode(),
+                                     headers={"Content-Type": "application/json", "Origin": origin}, method="POST")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertEqual(r.status, 200)
+        rd = _wait_event(str(self.state), "--gate", "mock", "--timeout", "2")
+        self.assertEqual(rd.returncode, 0, rd.stderr)
+        self.assertEqual(_wait_event("resolve", str(self.state), "--gate", "mock", "--choice", "approve").returncode, 0)
+        self.assertEqual(self.state.stat().st_mode & 0o777, 0o700)
+        names = ("server-info", "server.pid", "server.log", "events.jsonl", "gate.json", "cursor", "resolved-mock")
+        for name in names:
+            with self.subTest(file=name):
+                self.assertEqual((self.state / name).stat().st_mode & 0o777, 0o600)
+        # the shared design folder keeps the user's own umask (it is committed)
+        self.assertNotEqual((self.tmp / self.rel / "screens").stat().st_mode & 0o777, 0o700)
+
+    def test_a_project_name_with_markup_is_refused_in_both_modes(self) -> None:
+        evil = "<img src=x onerror=alert(document.domain)>"
+        for mode in ((), ("--plan",)):
+            with self.subTest(mode=mode or "design"):
+                p = _vc(self.tmp, self.rel, evil, *mode)
+                self.assertEqual(p.returncode, 1)
+                self.assertEqual(p.stdout, "")
+                self.assertIn("project-name", p.stderr)
+        self.assertFalse((self.tmp / ".workspace").exists(), "refused before anything is created")
+        # the server itself refuses too (it can be started without the script) ...
+        design = self.tmp / "d"
+        p = subprocess.run([NODE, str(SERVER), str(design), evil, str(self.tmp / "s")], capture_output=True, text=True, timeout=30)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("project-name", p.stderr)
+        self.assertFalse(design.exists())
+        # ... and the frame escapes the name wherever it is written
+        src = SERVER.read_text(encoding="utf-8")
+        self.assertIn(".replace(/\\{\\{PROJECT\\}\\}/g, () => escapeHtml(PROJECT_NAME))", src)
+        self.assertNotIn("() => PROJECT_NAME)", src)
+        info = self.start()
+        page = self.get(info["url_base"] + "/v1/")[1]
+        self.assertIn('Project <span class="path">demo</span>', page)
 
 
 class ConjureWrapperTests(unittest.TestCase):

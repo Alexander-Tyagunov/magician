@@ -3,19 +3,26 @@
 Contents: 1. When the page is served, and the transport · 2. Local companion (start, how the session
 waits, a typed answer, the deadline) · 3. Artifact mode · 4. Event → action · 5. `state.json`.
 
-`/breakdown` step 7 serves the walkthrough page and runs this loop. The page is the plan gate:
-**Approve plan** on it is the one plan approval, and no chat question follows. The user types
-nothing: the click reaches this session through `tools/companion/wait-event`, and the build starts
-in the same turn ([lore/progression.md](../../../lore/progression.md)). Everything below
+`/breakdown` step 7 serves the walkthrough page and runs this loop. On the local companion the page
+is the plan gate: an approve button on it is the one plan approval, and no chat question follows. The
+user types nothing: the click reaches this session through `tools/companion/wait-event`, and under a
+parent skill the build starts in the same turn ([lore/progression.md](../../../lore/progression.md)). Everything below
 runs in the main session: none of these tools exist inside a subagent, so a dispatched `/breakdown`
 returns `NEEDS_CONTEXT` instead of waiting. The page-side contract is `tools/companion/PROTOCOL.md`.
 
 ## 1. When the page is served, and the transport
 
 Serve the page for an L plan, for a plan with more than 8 tasks, and on request (`--page`,
-`--artifact`, `review <plan-dir>`, or the user asks to see it). Every other plan is approved in
-chat from `plan.md`: a small plan does not need a page, and the page costs the user a context
-switch.
+`--artifact`, `review <plan-dir>`, or the user asks to see it).
+
+Serve it also, at any plan size, when a companion session already ran for this feature: the user
+answered the spec gates with a click, so the plan gate is on a page too and the user does not have to
+switch to the terminal. The sign is a `resolved-*` file in the feature's design state folder,
+`.workspace/local/designs/<date>-<feature>/state/`, or a `/spec` run of this session that printed a
+companion link. The server serves a plan of any size.
+
+Every other plan is approved in chat from `plan.md`: with no companion in use, a small plan does not
+need a page, and the page would cost the user a context switch.
 
 When the page is served, decide the transport once, in this order, and say which one you picked in
 the "Plan ready" line. Do not ask the user which one. The same line carries the branch line from
@@ -25,8 +32,12 @@ chat before the approval changes it.
 | Transport | Pick it when | Needs |
 |---|---|---|
 | **Local companion** | `node` is on the PATH and the user did not pass `--static` or `--artifact` | `tools/companion/vc-start.sh` (shipped), a browser |
-| **Artifact** | `--artifact`, or no `node` but the session has the `Artifact` tool (claude.ai, Cowork, cloud sessions, Claude Code with artifacts enabled) | The Artifact tool and its database capability |
+| **Artifact page, chat gate** | `--artifact`, or no `node` but the session has the `Artifact` tool (claude.ai, Cowork, cloud sessions, Claude Code with artifacts enabled) | The Artifact tool and its database capability. The page shows the plan; the approval is the chat question (§3) |
 | **Chat** | Neither, `--static`, `-p`/non-interactive, or a dispatched run | the chat gate in SKILL.md step 7 |
+
+One rule for every skill ([lore/gates.md](../../../lore/gates.md), rule 7): only the local companion
+carries a gate on the page. An artifact page shows the object, and the gate is the chat question, in
+`/spec` and here alike.
 
 Local wins over artifact when both exist: lower latency and nothing leaves the machine.
 `MAGICIAN_PLAN_REVIEW=chat` forces the chat gate.
@@ -34,8 +45,20 @@ Local wins over artifact when both exist: lower latency and nothing leaves the m
 ## 2. Local companion
 
 ```
-${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh <plan-dir> <project> --plan
+${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh <plan-dir> <project> --plan --options approve,approve-stay
 ```
+
+`--options` names the approve buttons of the page, the first one as the primary button:
+
+| Value | Button | Meaning |
+|---|---|---|
+| `approve` | **Approve plan** | Under a parent skill: build in the worktree `feature/<name>`. With no parent skill: stop with the approved plan |
+| `approve-stay` | **Approve, stay on this branch** | Build on the current branch, no worktree |
+| `approve-build` | **Approve and build** | Only with no parent skill: approve and start `/build` in the same turn, in the worktree |
+
+Under a parent skill pass `approve,approve-stay`. With no parent skill pass
+`approve-build,approve,approve-stay`. When step 6 made the current branch the default, put
+`approve-stay` first. The click arrives as `plan.approved` with that value in `choice`.
 
 It prints one JSON object with `url_base`, `plan_url`, `state_dir`, `events_file`, `state_file`
 (the full contract is `tools/companion/PROTOCOL.md`). `state_dir` is
@@ -47,7 +70,8 @@ serves `plan.html`, `plan.json` and `plan.md` from `<plan-dir>` by fixed name, a
 `state.json` changes to the page. It exits by itself after 90 minutes without a request.
 
 Print one line, then wait: `Plan ready: N steps in W waves. Review and approve on the page, or
-answer here: <plan_url>`. Opening the browser (`open`/`xdg-open`) goes through the normal prompt.
+answer here: <plan_url>`. Opening the browser (`open`/`xdg-open`) goes through the normal prompt:
+say so in the same line, once ("Claude Code asks once before it opens the browser").
 Do not call `AskUserQuestion` here: its dialog would hold the terminal, and a click on the page
 cannot dismiss it. This rule holds only because the companion started. If `vc-start.sh` failed,
 the gate is the chat question (§1, Chat).
@@ -61,36 +85,43 @@ plan is answered on the page, 3 at its timeout, 4 when the plan was answered in 
 ${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event <state_dir> --gate plan --type any --follow --timeout 1740
 ```
 
-Start it by the first rung that this session has. Each rung is tried once; do not ask the user
-which one.
+Take the first rung that this session has. The rungs are ordered by what they cost the user, and
+one run uses one rung for all its gates. Do not ask the user which one.
 
 | Rung | How | What is known |
 |---|---|---|
-| 1. **Monitor** | Claude Code's built-in `Monitor` tool with the command above and the maximum deadline (30 minutes). The tool is not pre-approved, so the user sees one permission prompt | Proven: this is how the live plan loop has woken the session since 5.0. Each printed line arrives as a monitor event |
-| 2. **Background command** | `Bash` with `run_in_background` and the same command with `--timeout 4800`. The skill pre-approves `wait-event`, so nothing prompts | The command and its exit codes are tested. That a finished background command wakes an idle session is what the owner's probe P1 confirms; until it does, treat this rung as unproven and prefer rung 1 when `Monitor` exists |
-| 3. **Plugin monitor** | Nothing to start: `gate-watch` (`monitors/monitors.json`, `scripts/gate-watch.sh`) started when `/breakdown` or `/spec` was first invoked. It prints each event as a line `gate-event: {…}` | Interactive sessions only. A plugin monitor starts once per session, so one process serves every gate: after a gate closes it follows the next open one. It ends after 3 hours; a gate opened later has only the other rungs |
+| 1. **Plugin monitor**: no prompt | Nothing to start. `gate-watch` (`monitors/monitors.json`, `scripts/gate-watch.sh`) starts by itself when `/breakdown` or `/spec` is first invoked, and prints the one line `gate-watch: listening`: the sign that a listener is active. It then prints each event as a line `gate-event: {…}`. When this session saw that line, start no reader and no `Monitor` | Interactive sessions only. One process serves every gate: after a gate closes it follows the next open one. It ends after 3 hours; a gate opened later uses rung 2 |
+| 2. **One `Monitor` for the run**: one prompt | When no `gate-watch: listening` line arrived in this session (a `/spec` run before this one may have started the `Monitor` already; then start nothing): Claude Code's `Monitor` tool, once, with the command `${CLAUDE_PLUGIN_ROOT}/scripts/gate-watch.sh` and the maximum deadline. It is the script of rung 1 and follows every gate, so do not start one per gate. The tool is not pre-approved: one permission prompt | Proven: a `Monitor` has woken the session for the live plan loop since 5.0. Each printed line arrives as a monitor event. If it ends before the plan is answered, start it again |
+| 3. **Background command**, when the session has no `Monitor` tool | `Bash` with `run_in_background` and the reader command above with `--timeout 4800`. The skill pre-approves `wait-event`, so nothing prompts | The command and its exit codes are tested. Whether a finished background command wakes an idle session is not proven on every client, so say in the "Plan ready" line that a reply in the terminal also continues |
 | 4. **Chat** | The chat gate of SKILL.md step 7 | Always works. Use it when no rung above exists |
 
-Rungs 1 and 3 often run together. That is safe: every reader records what it printed in
-`<state_dir>/cursor` under a lock, so an event reaches the session once. Handle a `gate-event:`
-line exactly like a Monitor event.
+Two readers of one folder are safe: every reader records what it printed in `<state_dir>/cursor`
+under a lock, so an event reaches the session once. Handle a `gate-event:` line exactly like a line
+of the reader. Rungs 1 and 2 print no `timeout` line; the deadline below applies to rung 3.
 
 On each event: handle it with the table in §4, write `state.json`, and end the turn unless the
 event was `plan.approved` or `plan.rejected`. With `--follow` the reader keeps running; if the
 Monitor ended, start it again with the same command. After `plan.approved` do not ask anything.
-Under a parent skill, print the status line and go on to the build in the same turn. Standalone,
-print the Completion Signal.
+Read its `choice`: `approve-stay` keeps the current branch, any other value takes the worktree.
+Under a parent skill, return to it: the parent prints the status line (a `/deliver` run records it
+with `run-state`) and goes on to the build in the same turn. With no parent skill there is no run
+record and no status line: on `approve-build` print the Completion Signal without its `Next:` line
+and invoke `/build` in the same turn (after `/worktree <name>` unless the choice kept the branch);
+on `approve` print the Completion Signal and stop.
 
 ### A typed answer
 
 The user may answer in the terminal instead. That is a normal turn.
 
 - **An approval or a rejection** ("approve", "looks good", "reject: wrong direction"): run
-  `${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event resolve <state_dir> --gate plan --choice approve`
-  (or `--choice reject`). Exit 0: the typed answer stands; go on as for `plan.approved` or
-  `plan.rejected`. Exit 4: the page was first; the command prints the page's answer, so use that and
-  say so in one line. First wins, in both directions: after a typed answer the page's **Approve
-  plan** gets "Already answered in the terminal" and nothing is recorded.
+  `${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event resolve <state_dir> --gate plan --choice approve`.
+  The `--choice` value is one of `approve`, `approve-stay` ("approve, stay on this branch"),
+  `approve-build` ("approve and build", with no parent skill) and `reject`; a plain "looks good" is
+  the first value you passed to `--options`. Exit 0: the typed answer stands; go on as for
+  `plan.approved` or `plan.rejected`. Exit 4: the page was first; the command prints the page's
+  answer, so use that and say so in one line. First wins, in both directions: after a typed answer
+  the page shows "Answered in the terminal" at its next refresh, before any click, and a click made
+  in between gets the same message and is not recorded.
 - **Stop the watcher.** The reader sees the answer and exits by itself within a second (exit 4,
   nothing printed). Stop it with the task tool only if it is still listed.
 - **A change request** typed in the terminal does not answer the gate. Apply it as a
@@ -112,6 +143,11 @@ After `plan.approved` or `plan.rejected`, run
 
 ## 3. Artifact mode
 
+The artifact page shows the plan and takes step reviews and change requests. It does not carry the
+gate: after step 5 below, ask the chat question of SKILL.md step 7 in the same turn. Before you act
+on the chat answer, read `events` once more: a `plan.approved` or `plan.rejected` the user sent
+from the page before answering counts as the first answer.
+
 1. Render for the artifact transport: `plan-render all <plan-dir>/plan.json --transport artifact`
    (the page then reads `plan/current` and `state/current` from the artifact database and writes
    its events to the `events` collection instead of posting to a local server).
@@ -124,7 +160,7 @@ After `plan.approved` or `plan.rejected`, run
 4. Write the two documents with the database write action (`write_db`): `plan/current` = the
    contents of `plan.json`, `state/current` = `state.json` (§5). Documents are plain JSON ≤ 256 KiB
    — `plan-render check` already caps `plan.json` at that size.
-5. Print `Plan ready: N steps in W waves — review it at <artifact link>` and end the turn.
+5. Print `Plan ready: N steps in W waves. Review it at <artifact link>; approve here.`, then ask the chat question and end the turn at the call.
 
 **Wake-up.** There is no local file to watch, so a Monitor cannot poll the database — do not start
 one on a sleep loop. The page's **Send to Claude** button posts the event to `events` and, when the
@@ -155,7 +191,7 @@ links.
 | `step.change_request {step, text, v}` | Write `state.json.revising = {step, started_at}` and `steps[step] = "revising"`; re-read the spec section and the step; rewrite the step and only the dependents it names (≤ 3 steps in all, else refuse with a `plan.error` reply); `version += 1`; `plan-render all` (it snapshots the previous version into `history/`); append `{v, changed, summary, diff?}` to each touched step's `history` and set its `review.status = "changed"`; append a `messages[]` reply (`plan.revised {v, steps, summary}`); clear `revising` |
 | `step.edit {step, fields, v}` | Merge the listed fields verbatim (`intent`, `files`, `verify`, `red.code` only); `review.status = "edited"`, `review.edited_text` = the text; if `files` changed, re-check parallel-file conflicts and adjust dependents it names; `version += 1`; re-render; `messages[]` reply |
 | `plan.change_request {text, v}` | A `/breakdown` re-run with the request appended to the spec context: new version, every step `changed`, re-render, `messages[]` reply. Over budget (> 3 steps) is expected here — the header path is the re-plan path |
-| `plan.approved {v, steps}` | Apply the `steps` map (approved/deferred/edited); `status = "approved"`; final `plan-render all`; `state.json.status = "approved"`; stop the server (local); print the Completion Signal; a parent skill then continues to the build in the same turn, without another question |
+| `plan.approved {v, steps, choice}` | Apply the `steps` map (approved/deferred/edited); `status = "approved"`; final `plan-render all`; `state.json.status = "approved"`; stop the server (local); take the branch from `choice` (`approve-stay`: the current branch; else the worktree); print the Completion Signal; a parent skill, or `approve-build` with no parent, then continues to the build in the same turn, without another question |
 | `plan.rejected {v, reason}` | `status = "rejected"`; move `plan.json` to `history/plan.v<n>.rejected.json`; write `.workspace/shared/decisions/<date>-<feature>-plan-rejected.md` (reason inside a fenced "reviewer request" block, your one-line summary above it); print `Plan v<n> rejected: <summary>. The spec needs a revision before a new plan.`; stop the server; under a parent skill, return to the design step |
 | `timeout` (the reader's own line) | First time: start the reader again. Second time: `state.json.status = "paused"`, `messages[]` entry "review timed out", print the paused line, end |
 

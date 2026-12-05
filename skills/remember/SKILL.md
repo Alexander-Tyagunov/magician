@@ -41,9 +41,9 @@ Gates: a global-store save the user did not ask for; any delete; a proposed rule
 
 ## Lessons (`ctx learn`)
 
-Magician counts repeats as fixed keys: a correction kind, a review finding class, a verification command, an agent obstacle. The same key 3 times across 2 sessions gives one proposal. `/remember lessons [since DATE]` shows it with its counts and the exact text, and applies it only on a yes. Steps and artefact kinds: [`references/maintenance.md`](references/maintenance.md#lessons). `stats` runs `ctx stats`.
+Magician counts repeats as fixed keys (a correction, a finding class, a verification command, an agent obstacle). The same key at least 3 times across at least 2 sessions within 30 days gives one proposal. `/remember lessons [since DATE]` shows it with its counts and the exact text, and applies it only on a yes. Steps and artefact kinds: [`references/maintenance.md`](references/maintenance.md#lessons). `stats` runs `ctx stats`.
 
-To record a signal yourself, use a key from `ctx signal --list`: `ctx signal correction <slug>` when the user corrects the same habit again. A correction that fits no slug is not recorded.
+To record a signal yourself, use a key from `ctx signal --list`: `ctx signal correction <slug>` when the user corrects a habit. One that fits no slug is not recorded.
 
 ## Context size and legacy learnings
 

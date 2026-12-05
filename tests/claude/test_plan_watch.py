@@ -3,13 +3,13 @@
 monitors.json wires it once per gate-owning skill (`on-skill-invoke:breakdown`, `on-skill-invoke:spec`).
 A monitor starts once per session, so the one process serves every gate: it follows the newest open
 gate under `.workspace/local/<kind>/<name>/state/` (a `gate.json` that says open or paused, with no
-`resolved-<gate>` beside it) or the folder `MAGICIAN_GATE_STATE` names, prints each page event of
-that gate once as a `gate-event: ` line with control characters removed and the payload cut at
-2,048 bytes, waits for a complete line, moves to the next gate when one closes, and exits 0 at its
+`resolved-<gate>` beside it) or the folder `MAGICIAN_GATE_STATE` names, prints `gate-watch: listening` once when it starts and then each page
+event of that gate once as a `gate-event: ` line with control characters removed and the payload
+whole (never cut; K2), waits for a complete line, moves to the next gate when one closes, and exits 0 at its
 time cap (`MAGICIAN_GATE_WATCH_MAX_SECONDS`, 3 h by default). The ids it printed go to the `cursor`
 file beside the log under `cursor.lock`; `tools/companion/wait-event` uses the same two files, so an
 event reaches the session once whichever reader sees it first. It prints nothing else and writes
-nothing but that cursor. The static rules for every hook and monitor script are in test_hook_scripts.py.
+nothing but that cursor (owner-only, S5). The static rules for every hook and monitor script are in test_hook_scripts.py.
 """
 from __future__ import annotations
 
@@ -28,6 +28,7 @@ SCRIPT = ROOT / "scripts" / "gate-watch.sh"
 WAIT = ROOT / "tools" / "companion" / "wait-event"
 NODE = shutil.which("node")
 BASH = "/bin/bash" if os.path.exists("/bin/bash") else (shutil.which("bash") or "bash")
+LISTENING = "gate-watch: listening"
 PATH = ":".join(dict.fromkeys(["/usr/bin", "/bin", "/usr/sbin", "/sbin"]))
 
 
@@ -45,7 +46,11 @@ class _Watch:
             self.proc.kill()
             out, err = self.proc.communicate()
             raise AssertionError(f"gate-watch.sh did not exit within {timeout}s; output so far:\n{out}")
-        return self.proc.returncode, out, err
+        # The first line says a listener is active (the skills read it); the rest is gate events.
+        first, _, rest = out.partition("\n")
+        if first != LISTENING:
+            raise AssertionError(f"the first line is not {LISTENING!r}: {out[:200]!r}")
+        return self.proc.returncode, rest, err
 
 
 def _gate(state: Path, gate: str, kind: str = "approve", status: str = "open") -> None:
@@ -155,17 +160,55 @@ class GateWatchTests(unittest.TestCase):
         rc, out, err = _Watch(self.cwd, max_seconds=3).finish()
         self.assertEqual((rc, out, err), (0, "", ""))
 
-    def test_control_characters_are_stripped_and_lines_cut_at_2_kb(self) -> None:
+    def test_control_characters_are_stripped_and_a_long_line_is_printed_whole(self) -> None:
         _gate(self.plan, "plan", "plan")
         w = _Watch(self.cwd, max_seconds=5)
         time.sleep(0.5)
         _append(self.plan, '{"id":"e-1","type":"plan.change_request","text":"a\x1b[31mb\x07c\x00d"}\n')
-        _append(self.plan, '{"id":"e-2","type":"plan.change_request","text":"' + "x" * 5000 + '"}\n')
+        long_line = '{"id":"e-2","type":"plan.change_request","text":"' + "x" * 5000 + '"}'
+        _append(self.plan, long_line + "\n")
         rc, out, err = w.finish()
         lines = out.splitlines()
         self.assertEqual(lines[0], 'gate-event: {"id":"e-1","type":"plan.change_request","text":"a[31mbcd"}')
-        self.assertEqual(len(lines[1]), len("gate-event: ") + 2048)
+        self.assertEqual(lines[1], "gate-event: " + long_line, "the line is printed whole")
         self.assertEqual(len(lines), 2)
+
+    def test_a_1800_cjk_character_change_request_is_delivered_whole(self) -> None:
+        """K2: 1,800 CJK characters are 5,400 bytes. The printed line is the stored JSON, valid
+        UTF-8, with every character, and only then is the id recorded."""
+        text = ("\u6f22\u5b57\u30c6\u30b9\u30c8\u8a2d\u8a08" * 300)[:1800]
+        self.assertEqual(len(text), 1800)
+        stored = json.dumps({"id": "cjk-1", "ts": "2026-12-05T00:00:00.000Z", "type": "step.change_request",
+                             "v": 1, "step": "T1", "text": text}, ensure_ascii=False, separators=(",", ":"))
+        self.assertGreater(len(stored.encode("utf-8")), 2048)
+        _gate(self.plan, "plan", "plan")
+        _append(self.plan, stored + "\n")
+        e = {"PATH": PATH, "HOME": str(self.cwd), "LANG": "C", "MAGICIAN_GATE_WATCH_MAX_SECONDS": "3"}
+        raw = subprocess.run([BASH, str(SCRIPT)], cwd=self.cwd, env=e, capture_output=True, timeout=40).stdout
+        lines = raw.decode("utf-8").splitlines()          # strict: a cut inside a character raises here
+        self.assertEqual(lines[0], LISTENING)
+        self.assertEqual(len(lines), 2)
+        event = json.loads(lines[1][len("gate-event: "):])
+        self.assertEqual(event["text"], text)
+        self.assertEqual((self.plan / "cursor").read_text().split(), ["cjk-1"])
+
+    def test_an_over_long_line_is_skipped_and_never_marked_delivered(self) -> None:
+        """A line over 16 KiB was not written by the server (it caps an event at 8 KiB): it is
+        not printed in part and its id is not put into the cursor."""
+        _gate(self.plan, "plan", "plan")
+        _append(self.plan, '{"id":"huge-1","type":"plan.change_request","text":"' + "y" * 20000 + '"}\n')
+        _append(self.plan, '{"id":"ok-1","type":"step.review"}\n')
+        rc, out, err = _Watch(self.cwd, max_seconds=3).finish()
+        self.assertEqual(out.splitlines(), ['gate-event: {"id":"ok-1","type":"step.review"}'])
+        self.assertEqual((self.plan / "cursor").read_text().split(), ["ok-1"])
+
+    def test_says_listening_once_and_keeps_the_cursor_private(self) -> None:
+        _gate(self.plan, "plan", "plan")
+        _append(self.plan, '{"id":"e-1","type":"step.review"}\n')
+        e = {"PATH": PATH, "HOME": str(self.cwd), "LANG": "C", "MAGICIAN_GATE_WATCH_MAX_SECONDS": "3"}
+        out = subprocess.run([BASH, str(SCRIPT)], cwd=self.cwd, env=e, capture_output=True, text=True, timeout=40).stdout
+        self.assertEqual(out.splitlines(), [LISTENING, 'gate-event: {"id":"e-1","type":"step.review"}'])
+        self.assertEqual((self.plan / "cursor").stat().st_mode & 0o777, 0o600)
 
     def test_waits_for_a_complete_line_and_never_prints_a_fragment(self) -> None:
         _gate(self.plan, "plan", "plan")
@@ -236,6 +279,8 @@ class GateWatchTests(unittest.TestCase):
                 self.assertEqual(set(mon), {"name", "command", "description", "when"})
                 self.assertIn("events.jsonl", mon["description"])
                 self.assertIn("once", mon["description"])
+                self.assertIn("every 2 s", mon["description"], "the script polls every 2 s")
+                self.assertIn("gate-watch: listening", mon["description"])
                 self.assertNotRegex(mon["description"].lower(), r"\bpings? claude\b")
         self.assertTrue(os.access(SCRIPT, os.X_OK))
 

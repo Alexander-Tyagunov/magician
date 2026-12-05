@@ -307,6 +307,62 @@ class WaitEventTests(unittest.TestCase):
         run("done", str(self.state))
         self.assertEqual(run("status", str(self.state))[1][0]["state"], "done")
 
+    def test_resolve_choices_by_gate_kind(self) -> None:
+        """A14: what a typed answer may say. approve gate: approve | reject | change. plan gate:
+        approve | approve-stay | approve-build | reject. decision gate: the option key."""
+        run("open", str(self.state), "--gate", "mock", "--kind", "approve")
+        rc, lines, err = run("resolve", str(self.state), "--gate", "mock", "--choice", "approved")
+        self.assertEqual((rc, lines), (2, []))
+        self.assertIn("approve, reject, change", err)
+        self.assertFalse((self.state / "resolved-mock").exists(), "a refused choice answers nothing")
+        for i, choice in enumerate(("approve", "reject", "change")):
+            gate = f"mock-{i}"
+            run("open", str(self.state), "--gate", gate, "--kind", "approve")
+            rc, lines, err = run("resolve", str(self.state), "--gate", gate, "--choice", choice)
+            self.assertEqual((rc, lines[0]["choice"], lines[0]["source"]), (0, choice, "chat"), err)
+        # the plan gate (its record is written by the server; the id alone is enough)
+        (self.state / "gate.json").write_text('{"id":"plan","kind":"plan","status":"open","v":3}\n', encoding="utf-8")
+        rc, lines, err = run("resolve", str(self.state), "--gate", "plan", "--choice", "change")
+        self.assertEqual(rc, 2)
+        self.assertIn("approve, approve-stay, approve-build, reject", err)
+        rc, lines, err = run("resolve", str(self.state), "--gate", "plan", "--choice", "approve-stay")
+        self.assertEqual((rc, lines[0]), (0, {"gate": "plan", "type": "resolved", "choice": "approve-stay", "text": None, "source": "chat"}))
+        self.assertEqual(json.loads((self.state / "resolved-plan").read_text())["v"], 3, "the answer is for the plan version of the gate")
+        (self.state / "gate.json").unlink()
+        self.assertEqual(run("resolve", str(self.state), "--gate", "plan", "--choice", "yes")[0], 2, "the gate plan is a plan gate without a record too")
+        # a decision gate takes the option key
+        run("open", str(self.state), "--gate", "brief", "--kind", "decision")
+        self.assertEqual(run("resolve", str(self.state), "--gate", "brief", "--choice", "b")[0], 0)
+
+    def test_then_plan_is_recorded_by_open_resolve_and_the_reader(self) -> None:
+        """A11: --then plan = the second button, "... and plan the tasks"."""
+        rc, lines, err = run("open", str(self.state), "--gate", "brief", "--kind", "decision", "--then", "plan")
+        self.assertEqual((rc, lines[0]["then"]), (0, "plan"), err)
+        self.assertEqual(json.loads((self.state / "gate.json").read_text())["then"], "plan")
+        self.assertTrue((self.state / "gate.json").read_text().startswith('{"id":"brief",'))
+        self.append(type="decision", gate="brief", choice="b", text="B", then="plan")
+        rc, lines, _ = run(str(self.state), "--gate", "brief", "--timeout", "2")
+        self.assertEqual(lines[0], {"gate": "brief", "type": "decision", "choice": "b", "text": "B", "source": "page", "id": "e-1", "then": "plan"})
+        run("open", str(self.state), "--gate", "mock", "--kind", "approve")
+        self.assertNotIn("then", json.loads((self.state / "gate.json").read_text()))
+        rc, lines, _ = run("resolve", str(self.state), "--gate", "mock", "--choice", "approve", "--then", "plan")
+        self.assertEqual((rc, lines[0]), (0, {"gate": "mock", "type": "resolved", "choice": "approve", "text": None, "source": "chat", "then": "plan"}))
+        self.append(type="approve", gate="mock2", then="build")
+        rc, lines, _ = run(str(self.state), "--gate", "mock2", "--timeout", "2")
+        self.assertNotIn("then", lines[0], "only the documented value is printed")
+        for args in (("open", str(self.state), "--gate", "g", "--kind", "approve", "--then", "build"),
+                     ("open", str(self.state), "--gate", "plan", "--kind", "plan", "--then", "plan"),
+                     ("resolve", str(self.state), "--gate", "g2", "--choice", "a", "--then", "ship")):
+            with self.subTest(args=args[0::2]):
+                self.assertEqual(run(*args)[0], 2)
+
+    def test_help_documents_the_choices(self) -> None:
+        p = subprocess.run([NODE, str(WAIT), "--help"], capture_output=True, text=True, timeout=30)
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        for needle in ("approve | reject | change", "approve | approve-stay | approve-build | reject", "--then plan",
+                       "Answered in the terminal", "the key of the chosen option"):
+            self.assertIn(needle, p.stdout)
+
     def test_usage_errors_are_exit_2(self) -> None:
         for args in ((), (str(self.state),), (str(self.state), "--gate", "g", "--bogus"), ("/nonexistent/state", "--gate", "g"),
                      ("resolve", str(self.state), "--gate", "g"), ("resolve", str(self.state), "--gate", "g", "--choice", "a", "--source", "page")):

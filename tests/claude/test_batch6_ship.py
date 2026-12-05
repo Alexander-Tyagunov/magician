@@ -105,14 +105,18 @@ class TestSealPrBody(unittest.TestCase):
 
     def test_merge_waits_for_the_human_approvals_of_the_risk_tier(self) -> None:
         # 5.1.0 A/B item 13: the blind judge saw no event that held the merge. "Ship it" approves the
-        # commit, the push and the PR; the merge is an explicit wait, never a question.
+        # push and the PR; the merge is an explicit wait, never a question.
+        # Final fix W13: the commit is made in step 4, before the gate, so the options no longer say
+        # that "Ship it" commits or that "Cancel" leaves nothing behind.
         gate = self.skill.split("### Ship-summary gate", 1)[1].split("\n### ", 1)[0]
-        self.assertRegex(gate, r"\*\*Ship it\*\* \(commit, push and PR; the merge follows once CI is green "
+        self.assertRegex(gate, r"\*\*Ship it\*\* \(push the commit and open the PR; the merge follows once CI is green "
                                r"and the human approvals exist\)")
+        self.assertRegex(gate, r"\*\*Cancel\*\* \(push nothing; the commit from step 4 stays local\)")
+        self.assertLess(self.skill.index("### 4. Stage by path, then commit"), self.skill.index("### Ship-summary gate"))
         merge = self.skill.split("### 9. Merge", 1)[1].split("\n### ", 1)[0]
         wait, command = merge.split("```bash", 1)
         self.assertIn("gh pr merge", command)
-        for needle in ("**Ship it** approved the commit, the push and the PR", "The merge waits for green CI",
+        for needle in ("**Ship it** approved the push and the PR", "The merge waits for green CI",
                        "on the head commit", "Low 0, Medium 1, High 2", "agent's approval never counts",
                        "approval check", "do not merge and do not ask", "waiting state of the Completion Signal"):
             with self.subTest(needle=needle):
@@ -296,13 +300,16 @@ class TestBatch6Fixes(unittest.TestCase):
         self.assertNotIn("--max-cost-usd", text, "--max-cost-usd belongs to claude plugin eval only")
 
     def test_each_optional_file_has_its_own_git_add(self) -> None:
-        for rel in ("skills/postmortem/SKILL.md", "skills/spec/references/after-approval.md"):
+        # W7: /spec no longer commits, so its close has no `git add`; the documents commit moved to
+        # /worktree step 3, which is held to the same one-path-per-add rule.
+        self.assertEqual(re.findall(r"(?m)^\s*git add ", read("skills/spec/references/after-approval.md")), [])
+        for rel in ("skills/postmortem/SKILL.md", "skills/worktree/SKILL.md"):
             text = read(rel)
-            adds = re.findall(r"(?m)^git add (.+)$", text)
+            adds = re.findall(r"(?m)^\s*git add (.+)$", text)
             with self.subTest(file=rel):
                 self.assertGreaterEqual(len(adds), 2)
                 for args in adds:
-                    self.assertEqual(len(args.split()), 1, f"one path per git add: {args}")
+                    self.assertEqual(len(re.sub(r"<[^>]*>", "X", args).split()), 1, f"one path per git add: {args}")
                     self.assertNotIn("*", args, "a glob that matches nothing fails the git add")
                 self.assertRegex(text, r"missing path fails")
 
@@ -400,12 +407,27 @@ class TestSpineFlow(unittest.TestCase):
                 self.assertIn(needle, gate)
         self.assertNotIn("cdn", gate.replace("No script from a CDN", "").lower())
 
-    def test_spec_commit_only_for_large_work(self) -> None:
+    def test_spec_never_commits_and_the_documents_go_with_the_branch_choice(self) -> None:
+        # Final fix W7 (was test_spec_commit_only_for_large_work): an L spec was committed on the current
+        # branch before the plan approval chose a worktree, so it stayed behind on the default branch.
+        # One rule for M and L: /spec does not commit; /worktree commits, or /land stages.
         text = read("skills/spec/references/after-approval.md")
         when = text.split("## When the spec is committed", 1)[1].split("\n## ", 1)[0]
-        self.assertRegex(when, r"\*\*M:\*\* do not commit")
-        self.assertRegex(when, r"\*\*L:\*\* commit now")
-        self.assertIn("/land", when)
+        self.assertIn("One rule for M and L: `/spec` does not commit.", when)
+        self.assertRegex(when, r"`/worktree` commits the feature's documents on the feature branch after the plan approval")
+        self.assertRegex(when, r"`/land` stages the same paths with the code")
+        self.assertNotRegex(when, r"(?m)^git (add|commit)")
+        self.assertNotRegex(when, r"\*\*L:\*\* commit now")
+        self.assertIn("git-ignored", when)
+        skill = read("skills/spec/SKILL.md")
+        step6 = next(l for l in skill.splitlines() if l.startswith("6. **Close.**"))
+        self.assertIn("Do not commit, at any size", step6)
+        self.assertNotIn("git commit", skill)
+        self.assertNotIn("Bash(git commit", skill.split("---", 2)[1])
+        self.assertNotIn("L: committed", skill)
+        self.assertNotIn("The L commit stages", read("skills/spec/references/gates.md"))
+        self.assertNotRegex(read("skills/deliver/SKILL.md"), r"`/spec` commits")
+        self.assertNotRegex(read("skills/deliver/references/phase-notes.md"), r"`/spec` commits")
 
     def test_conjure_references_are_one_level_deep(self) -> None:
         skill = read("skills/spec/SKILL.md")
@@ -551,10 +573,23 @@ class TestSimulationFixes(unittest.TestCase):
                 self.assertIn(needle, rules)
         claim = next(l for l in read("skills/spec/references/rubric.md").splitlines() if l.startswith("9. "))
         self.assertRegex(claim, r"\*\*Assumptions\*\* lists every product default[^\n]*the fact it rests on")
-        self.assertIn("The approval shows the assumptions; any of them can be overturned there.",
-                      read("skills/spec/SKILL.md"))
+        # Final fix W4: the approval covers the requirement ids too, so both lists are shown at the gate.
+        self.assertIn("with its **Requirements** (ids and criteria) and its **Assumptions**: the approval covers both, "
+                      "and any line can be overturned there.", read("skills/spec/SKILL.md"))
         gate = read("skills/spec/references/gates.md").split("## Decision gate", 1)[1].split("\n## ", 1)[0]
         self.assertIn("print the Assumptions list in the chat message that carries the question", gate)
+        self.assertIn("**Requirements, on every surface:**", gate)
+        self.assertRegex(gate, r"Print the spec's `## Requirements` block \(ids, priorities and criteria[^\n]*above the Assumptions")
+        self.assertIn("then the Requirements table (every id with its criteria", gate)
+        screen = read("skills/spec/references/visual-companion.md").split("### 1. Decision", 1)[1].split("\n### 2.", 1)[0]
+        self.assertIn('<table aria-label="Requirements">', screen)
+        for rid in ("R1</code> must", "R1.1</code> WHEN", "R1.3</code> IF", "R2.1</code> THE SYSTEM SHALL", "R3</code> should"):
+            with self.subTest(requirement=rid):
+                self.assertIn(rid, screen)
+        self.assertLess(screen.index('aria-label="Components"'), screen.index('aria-label="Requirements"'))
+        self.assertLess(screen.index('aria-label="Requirements"'), screen.index('<div class="actions">'))
+        for row in ("Design brief", "Spec"):
+            self.assertRegex(read("lore/gates.md"), rf"(?m)^\| spec \| {row} \|[^\n]*requirements with acceptance criteria[^\n]*shown at the gate")
         self.assertIn("also when it overturns an assumption", gate)
         clarify = read("skills/spec/references/gates.md").split("## Clarify", 1)[1].split("\n## ", 1)[0]
         self.assertEqual(clarify.count("AskUserQuestion"), 1, "the list adds no question")
@@ -578,9 +613,13 @@ class TestSurfaces(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
         front = read("skills/worktree/SKILL.md").split("---", 2)[1]
+        # Final fixes W6 and W2: staging a document under .workspace/shared/ and the ignore check are
+        # pre-approved; `git switch -c` is not (the rule would match `--discard-changes`).
         self.assertEqual(sorted(re.findall(r"Bash\(([^)]*)\)", front)),
-                         ["git commit -m *", "git switch -", "git worktree add *"],
+                         ["git add .workspace/shared/*", "git check-ignore -q *", "git commit -m *", "git switch -",
+                          "git worktree add *"],
                          "worktree pre-approves only the commands of its commit-then-worktree sequence")
+        self.assertNotIn("git switch -c", front)
 
     def test_worktree_gets_the_documents_by_a_commit_on_the_feature_branch(self) -> None:
         # 5.1.0 A/B item 4: M documents are uncommitted, and a new worktree holds only committed files.
@@ -594,7 +633,14 @@ class TestSurfaces(unittest.TestCase):
         self.assertNotRegex(block, r"git add (-A|\.|-u)|\bcp\b")
         for needle in (".workspace/shared/specs/", ".workspace/shared/plans/", ".workspace/shared/designs/",
                        "git status --porcelain -- <paths>", "git diff --cached --name-only", "nothing is copied",
-                       "`git switch -c` and `git add` are not pre-approved"):
+                       # W6: one prompt (the branch) after the plan approval, and the gate text said so.
+                       "A `git add` of a path under `.workspace/shared/` is pre-approved. `git switch -c` is not",
+                       "Claude Code asks once, for the new branch",
+                       # W5 and W7: the tokens, the brand book, the decision records and the intent file travel too.
+                       ".workspace/shared/design-tokens.css", ".workspace/shared/brand.md",
+                       ".workspace/shared/decisions/", ".workspace/shared/intents/",
+                       # W2: an ignored workspace is detected, not silently dropped.
+                       "git check-ignore -q <path>", "Not carried, git-ignored: <paths>."):
             with self.subTest(needle=needle):
                 self.assertIn(needle, worktree)
         self.assertIn("-b feature/<name>", worktree, "with no documents the one-command form stays")
@@ -615,7 +661,16 @@ class TestSurfaces(unittest.TestCase):
         self.assertRegex(step4, r"In a worktree `/worktree` (already )?committed them")
         self.assertNotIn("did not commit", step4)
         after = read("skills/spec/references/after-approval.md")
-        self.assertRegex(after, r"\*\*M:\*\* do not commit[^\n]*`/worktree` commits[^\n]*`/land` stages")
+        self.assertRegex(after, r"`/worktree` commits the feature's documents on the feature branch")
+        self.assertRegex(after, r"`/land` stages the same paths with the code")
+        for needle in (".workspace/shared/design-tokens.css", ".workspace/shared/brand.md", "git check-ignore -q .workspace/shared",
+                       "Workspace documents not staged: git-ignored."):
+            with self.subTest(land=needle):
+                self.assertIn(needle.replace(".workspace/shared/design-tokens.css", "design-tokens.css")
+                              .replace(".workspace/shared/brand.md", "brand.md"), step4)
+        gate = read("skills/breakdown/SKILL.md")
+        self.assertRegex(gate, r"when `git check-ignore -q \.workspace/shared` exits 0: an ignored workspace cannot reach a worktree")
+        self.assertIn("(git asks once to create it)", gate)
 
     def test_design_mode_dates(self) -> None:
         text = read("skills/spec/references/design-mode.md")

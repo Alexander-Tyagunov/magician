@@ -77,4 +77,4 @@ Fix any Important finding before the commit. Skip Nits.
 If the magician plugin is not installed, say so and stop.
 ```
 
-Tell the user two things. A project `verify` skill replaces Claude Code's bundled `/verify` command of the same name (an alias keeps the bundled one). And `/land` skips its own simplify pass when these skills exist, so the work is not done twice. The delegators are short on purpose. A project that wants its own recipe edits them, and the plugin behavior stays in the plugin.
+Tell the user two things. A project skill replaces Claude Code's bundled command of the same name: `verify` replaces the bundled `/verify`, and `simplify` replaces the bundled `/simplify`, whose four-agent cleanup review then no longer runs under that name (an alias keeps a bundled one). And `/land` skips its own simplify pass when these skills exist, so the work is not done twice. The delegators are short on purpose. A project that wants its own recipe edits them, and the plugin behavior stays in the plugin.

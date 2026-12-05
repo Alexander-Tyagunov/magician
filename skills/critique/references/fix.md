@@ -37,7 +37,7 @@ Fix inline for one or two findings in a small diff. A dispatched fix gets a self
 
 The fixer edits **source only**, never tests, evals or gates, and escalates on ambiguity. **Reviewer ≠ author:** never let a fixer's own patch ship unreviewed.
 
-**Re-review (evaluator-optimizer loop).** After the fixes land, run the relevant lenses again on the diff since the ledger's last head SHA only: inline for a small diff, dispatched above the threshold. Put the ledger path in every prompt, so no finding fixed or closed in an earlier round is repeated. If the diff introduced a new `Important` finding, fix it and re-review again. Stop at a clean pass or after round 3, and then report what remains. Do not loop until clean. Append each round's table and count line to the ledger.
+**Re-review (evaluator-optimizer loop).** After the fixes land, run the relevant lenses again on the diff since the ledger's last head SHA only: inline for a small diff, dispatched above the threshold. One exception, as in the first pass: a High-tier change dispatches its lenses fresh at any size, so its re-review is never inline ([`lore/review.md`](../../../lore/review.md), Dispatch). Put the ledger path in every prompt, so no finding fixed or closed in an earlier round is repeated. If the diff introduced a new `Important` finding, fix it and re-review again. Stop at a clean pass or after round 3, and then report what remains. Do not loop until clean. Append each round's table and count line to the ledger.
 
 ## Close without a fix
 

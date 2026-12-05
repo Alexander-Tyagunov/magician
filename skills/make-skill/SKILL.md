@@ -17,7 +17,7 @@ Create a new project skill from a recurring pattern. Claude Code loads project s
 
 ## Autonomy
 
-Gates: none. Everything else runs without asking.
+Gates: none. Everything else runs without asking, except one plain question when nothing describes the skill to make.
 
 ## Process
 

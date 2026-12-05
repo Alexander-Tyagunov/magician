@@ -11,7 +11,7 @@ Read at the mockup step, before the direction is written ([ui-design.md](ui-desi
 | Android, Material web, Flutter | Material 3 | https://m3.material.io/ | [#material-3](../../../lore/deep/design-principles.md#material-3) |
 | iOS, iPadOS, macOS, watchOS, visionOS | Apple Human Interface Guidelines | https://developer.apple.com/design/human-interface-guidelines | [#apple-hig](../../../lore/deep/design-principles.md#apple-hig) |
 | Windows, Microsoft 365, Fluent UI | Microsoft Fluent 2 | https://fluent2.microsoft.design/ | [#fluent-2](../../../lore/deep/design-principles.md#fluent-2) |
-| Neutral web (no platform idiom) | The app's own design system; else pick one of the above and say which | https://www.figma.com/resource-library/design-system-examples/ | [#design-systems](../../../lore/deep/design-principles.md#design-systems) |
+| Neutral web (no platform idiom) | The app's own design system; with none, write the direction from the brief (ui-design.md, section 2) and use the deep-lore design-systems notes for component behaviour only | https://www.figma.com/resource-library/design-system-examples/ | [#design-systems](../../../lore/deep/design-principles.md#design-systems) |
 | Every target | Review checklist (run before any mockup is shown) | — | [#review-checklist](../../../lore/deep/design-principles.md#review-checklist) |
 
 Cross-platform apps (Flutter, React Native, Electron) follow the platform the user names as primary; note the secondary platform's differences in brand.md rather than designing twice.

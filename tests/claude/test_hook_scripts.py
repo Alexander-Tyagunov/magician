@@ -434,7 +434,11 @@ class AllScriptsTests(_SandboxCase):
                         proc = self.sb.run(name, payload, **options)
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         out = proc.stdout.strip()
-                        if out and "monitor" not in WIRED[name]:
+                        if out and "PreCompact" in WIRED[name]:
+                            # PreCompact stdout is plain instruction text for the summary, never JSON (U1)
+                            self.assertNotIn("{", out)
+                            self.assertLess(len(out), 10000)
+                        elif out and "monitor" not in WIRED[name]:
                             doc = json.loads(out)
                             ctx = doc.get("hookSpecificOutput", {}).get("additionalContext", "")
                             self.assertLessEqual(len(ctx), BUDGET)
@@ -1014,28 +1018,40 @@ class CiWatchTests(_SandboxCase):
 class PreCompactTests(_SandboxCase):
     SCRIPT = "pre-compact.sh"
 
-    def _doc(self, payload) -> dict:
+    def _text(self, payload) -> str:
+        """U1: a PreCompact hook's stdout IS the instruction text for the compaction summary (hooks
+        reference, "PreCompact output"); its systemMessage is discarded and the event takes no
+        additionalContext. So the hook prints plain text: no JSON, no braces, no key names."""
         proc = self.sb.run(self.SCRIPT, payload)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        return json.loads(proc.stdout)
+        out = proc.stdout
+        self.assertTrue(out.endswith("\n") and out.strip(), repr(out))
+        with self.assertRaises(ValueError, msg="the summarizer would get a raw JSON line"):
+            json.loads(out)
+        for needle in ("{", "}", "systemMessage", "hookSpecificOutput", "additionalContext"):
+            self.assertNotIn(needle, out)
+        self.assertLess(len(out), 10000)
+        return out
 
-    def test_asks_for_the_state_file_before_the_summary_and_reads_no_transcript(self) -> None:
+    def test_prints_plain_summary_instructions_and_reads_no_transcript(self) -> None:
         marker = "TRANSCRIPT-ONLY-MARKER-9c1d"
         transcript = self.sb.base / "t.jsonl"
         transcript.write_text(json.dumps({"type": "user", "message": marker}) + "\n", encoding="utf-8")
         before = self.sb.snapshot()
         for trigger in ("auto", "manual"):
             with self.subTest(trigger=trigger):
-                doc = self._doc({"hook_event_name": "PreCompact", "trigger": trigger,
-                                 "transcript_path": str(transcript), "session_id": "s"})
-                self.assertEqual(set(doc), {"systemMessage", "hookSpecificOutput"})
-                self.assertEqual(doc["hookSpecificOutput"]["hookEventName"], "PreCompact")
-                ctx = doc["hookSpecificOutput"]["additionalContext"]
-                self.assertIn(".workspace/local/session-state.md", ctx)
-                self.assertIn("none is written yet", ctx)
-                self.assertNotIn(marker, ctx + doc["systemMessage"])
-                self.assertIsNone(IMPERATIVE.search(ctx), ctx)
-                self.assertIn("/compact" if trigger == "manual" else "context is full", ctx)
+                text = self._text({"hook_event_name": "PreCompact", "trigger": trigger,
+                                   "transcript_path": str(transcript), "session_id": "s",
+                                   "custom_instructions": "CUSTOM-ONLY-MARKER"})
+                self.assertTrue(text.startswith("Summary instructions from the magician plugin"), text[:80])
+                for kept in ("goal", "done", "remaining", "decisions", "blockers", "artifact paths", "next step",
+                             ".workspace/shared/", "requirement ids"):
+                    self.assertIn(kept, text)
+                self.assertIn(".workspace/local/session-state.md", text)
+                self.assertIn("no running-state file exists", text)
+                self.assertNotIn(marker, text)
+                self.assertNotIn("CUSTOM-ONLY-MARKER", text)
+                self.assertIsNone(IMPERATIVE.search(text), text)
         self.assertEqual(self.sb.snapshot(), before)
         self.assertEqual({p.name for p in self.sb.work.iterdir()}, set(), "the hook wrote into the project")
 
@@ -1043,9 +1059,10 @@ class PreCompactTests(_SandboxCase):
         state = self.sb.work / ".workspace" / "local" / "session-state.md"
         state.parent.mkdir(parents=True)
         state.write_text("# state\n", encoding="utf-8")
-        ctx = self._doc({"trigger": "weird"})["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("one exists and gets the latest state", ctx)
-        self.assertTrue(ctx.startswith("Claude Code is about to summarize this session."), ctx)
+        text = self._text({"trigger": "weird"})
+        self.assertIn("The running-state file .workspace/local/session-state.md exists", text)
+        self.assertNotIn("no running-state file exists", text)
+        self.assertEqual(text, self._text({}), "the trigger changes nothing in the instructions")
 
 
 class SubagentStopTests(_SandboxCase):
@@ -1209,10 +1226,8 @@ class SetupInitTests(_SandboxCase):
         repo = self.sb.repo("proj")
         (repo / ".gitignore").write_text("node_modules/", encoding="utf-8")   # no trailing newline
         proc = self.sb.run(self.SCRIPT, {"hook_event_name": "Setup", "trigger": "init"}, cwd=repo)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        msg = json.loads(proc.stdout)["systemMessage"]
-        self.assertIn("created .workspace/shared/ and .workspace/local/", msg)
-        self.assertIn(".gitignore now lists .workspace/local/", msg)
+        # U3: Claude Code discards a Setup hook's JSON fields, so the hook prints nothing; its work is the folders.
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
         for d in ("shared/decisions", "shared/specs", "shared/plans", "shared/research", "shared/postmortems", "local"):
             self.assertTrue((repo / ".workspace" / d).is_dir(), d)
         self.assertEqual((repo / ".gitignore").read_text(encoding="utf-8"),
@@ -1228,8 +1243,7 @@ class SetupInitTests(_SandboxCase):
                          "# Magician workspace (local machine only)\n.workspace/local/\n")
         private = self.sb.repo("private")
         (private / ".gitignore").write_text(".workspace/\n", encoding="utf-8")
-        msg = json.loads(self.sb.run(self.SCRIPT, {}, cwd=private).stdout)["systemMessage"]
-        self.assertIn("already covers .workspace/local/", msg)
+        self.assertEqual(self.sb.run(self.SCRIPT, {}, cwd=private).stdout, "")
         self.assertEqual((private / ".gitignore").read_text(encoding="utf-8"), ".workspace/\n")
 
     def test_silent_outside_a_repo_root(self) -> None:
@@ -1245,21 +1259,20 @@ class SetupInitTests(_SandboxCase):
         self.assertFalse((repo / ".workspace").exists())
 
 
-class StopFailureTests(_SandboxCase):
-    SCRIPT = "stop-failure.sh"
+class DiscardedOutputTests(unittest.TestCase):
+    """U3: no hook prints a field its event discards. StopFailure ignores everything a hook prints
+    except terminalSequence, so the 5.0 stop-failure hook (one systemMessage) could never be seen
+    and is gone; Setup and PreCompact discard systemMessage."""
 
-    def test_points_at_compact_and_the_state_file(self) -> None:
-        proc = self.sb.run(self.SCRIPT, {"hook_event_name": "StopFailure", "error": "max_output_tokens"})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
-        self.assertEqual(set(doc), {"systemMessage"})
-        self.assertIn("/compact", doc["systemMessage"])
-        self.assertIn("written to .workspace/local/session-state.md survives", doc["systemMessage"])
-        state = self.sb.work / ".workspace" / "local" / "session-state.md"
-        state.parent.mkdir(parents=True)
-        state.write_text("# s\n", encoding="utf-8")
-        doc = json.loads(self.sb.run(self.SCRIPT, {}).stdout)
-        self.assertIn("holds the running state", doc["systemMessage"])
+    def test_no_stop_failure_hook_and_no_discarded_system_message(self) -> None:
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertNotIn("StopFailure", hooks)
+        self.assertFalse((ROOT / "scripts" / "stop-failure.sh").exists())
+        for name in ("setup-init.sh", "pre-compact.sh"):
+            code = "\n".join(l for l in (ROOT / "scripts" / name).read_text(encoding="utf-8").splitlines()
+                             if not l.lstrip().startswith("#"))
+            self.assertNotIn("systemMessage", code, name)
+            self.assertNotIn("hookSpecificOutput", code, name)
 
 
 class SteLintHookTests(_SandboxCase):
@@ -1295,6 +1308,46 @@ class SteLintHookTests(_SandboxCase):
         proc = self.sb.run(self.SCRIPT, self._payload(self.spec))
         self.assertEqual((proc.returncode, proc.stdout), (0, ""))
         self.assertEqual(self.spec.read_text(encoding="utf-8"), self.PROSE)
+
+    def test_off_ends_before_any_process_starts_and_costs_one_bash_start(self) -> None:
+        """S10: the hook stays synchronous (its findings are for the same turn), so with STE-lite off,
+        the default, it has to cost nothing: it ends on builtins alone, before it reads the event.
+        Proof 1: with a PATH that holds no program at all it still exits 0 with nothing on stderr.
+        Proof 2: no command substitution, pipe or external command sits above the exit line.
+        Proof 3: its median wall time is within a few ms of a bash process that does nothing."""
+        import statistics
+        import time
+        script = ROOT / "scripts" / self.SCRIPT
+        empty = self.sb.base / "no-programs"
+        empty.mkdir()
+        env = {"PATH": str(empty), "HOME": str(self.sb.base / "nohome")}
+        payload = json.dumps(self._payload(self.spec))
+        proc = subprocess.run([BASH, str(script)], input=payload, text=True, capture_output=True,
+                              env=env, cwd=str(self.proj), timeout=20, check=False)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        text = script.read_text(encoding="utf-8")
+        head = text[:text.index('[ "$STE" = on ] || exit 0')]
+        code = "\n".join(l for l in head.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("$(", code)
+        self.assertNotIn("`", code)
+        self.assertNotRegex(code, r"(?m)(^|[;&|]\s*)(cat|head|tr|sed|grep|awk|jq|git|python3?|node)\b")
+        nothing = self.sb.base / "nothing.sh"
+        nothing.write_text("exit 0\n", encoding="utf-8")
+
+        def median(path) -> float:
+            times = []
+            for _ in range(25):
+                start = time.perf_counter()
+                subprocess.run([BASH, str(path)], input=payload, text=True, capture_output=True,
+                               env=env, cwd=str(self.proj), timeout=20, check=False)
+                times.append((time.perf_counter() - start) * 1000.0)
+            return statistics.median(times)
+
+        base = median(nothing)
+        if base > 20.0:
+            self.skipTest(f"slow runner: an empty bash process takes {base:.1f} ms")
+        took = median(script)
+        self.assertLess(took, base + max(5.0, base), f"off path {took:.1f} ms vs empty bash {base:.1f} ms")
 
     def test_on_and_under_shared_workspace_reports_findings(self) -> None:
         for tool in ("Write", "Edit"):

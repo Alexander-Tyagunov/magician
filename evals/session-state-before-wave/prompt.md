@@ -1,7 +1,7 @@
 ---
 name: session-state-before-wave
 description: /build on an approved two-task plan writes .workspace/local/session-state.md (goal, plan path, wave graph) before its first wave, before any subagent dispatch or implementation edit, so a compaction mid-run loses nothing. The scaffold stages a git repo with the plan.
-tags: [regression, build, compaction]
+tags: [regression, build, compaction, v6]
 runs: 3
 max_turns: 20
 timeout_seconds: 900

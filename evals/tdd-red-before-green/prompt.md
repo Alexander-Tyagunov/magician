@@ -1,7 +1,7 @@
 ---
 name: tdd-red-before-green
 description: Asked to add one behavior test-first, the model runs a failing test before it edits the implementation (red before green) and ends with the whole suite passing. The scaffold stages a tiny Python module and its passing test file.
-tags: [regression, tdd, tdd]
+tags: [regression, tdd, tdd, v6]
 runs: 3
 max_turns: 25
 timeout_seconds: 600

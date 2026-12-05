@@ -192,6 +192,10 @@ WRAPPERS="timeout sudo doas env nohup nice ionice command builtin exec time sets
 # reaches the full checks. VAR_PRINTERS are the builtins that print a variable named to them.
 READERS="cat head tail less more sed awk cp base64 xxd strings"
 VAR_PRINTERS="printenv declare typeset export"
+# Search tools. Several skills grant them up front, so the credential rules read their path
+# arguments too: a recursive search prints every line of a key folder just as cat prints a file.
+# find and bfs are one tool here and in the hard gate (bfs takes find's whole command line).
+SEARCHERS="grep egrep fgrep rg ugrep find bfs"
 
 # The shell builtin that runs a string as code, spelled in two pieces so the bare word this rule
 # looks for never sits on one line of this file.
@@ -582,7 +586,8 @@ line_texts() {
 # command word the per-command rules resolve to (rm, dd, mkfs, ..., or clean for git clean), a
 # DOWNLOADERS word or base64 (the pipeline, substitution and soft download rules), a network word
 # (the trifecta), an environment-dump builtin, a PowerShell cmdlet fragment, a device or /etc path,
-# a secret-variable prefix, the indirect-expansion opener, or a { with an & (fork bombs). The text
+# a secret-variable prefix, the indirect-expansion opener, rg's --pre option, a credential folder
+# name (the search-tool rules), or a { with an & (fork bombs). The text
 # is matched the way the rules see it: folded to lowercase (PowerShell folds, and lowercase is the
 # wider net for Bash), with hyphens removed (resolve_head drops them, so r-m resolves to rm) and
 # quotes removed (strip_quotes does the same before a target is compared). A command word counts
@@ -590,12 +595,14 @@ line_texts() {
 # whitespace-separated word). Holding none of these, a command cannot match any rule, so it is
 # allowed at once; holding one, it goes through every check unchanged. test_guard_latency.py and
 # the parity corpus in test_destructive_guard.py hold this to the full checks' verdicts.
-FAST_HEADS="rm find dd mkfs wipefs blkdiscard shred sgdisk sfdisk diskutil chmod chown chgrp tee clean push reset truncate cat set env printenv export declare typeset compgen nc ncat ssh scp rsync base64"
-FAST_PARTS='removeitem formatvolume cleardisk removepartition resetphysicaldisk initializedisk claude_ /proc/ /sessionenv/ /etc/ /dev/sd /dev/nvme /dev/hd /dev/vd /dev/xvd /dev/mmcblk /dev/disk /dev/rdisk /dev/mapper/ /dev/loop ${! ssh/ aws/credentials .config/gcloud/ application_default_credentials.json .azure/ .env .token'
+FAST_HEADS="rm find bfs commit add dd mkfs wipefs blkdiscard shred sgdisk sfdisk diskutil chmod chown chgrp tee clean push reset truncate cat set env printenv export declare typeset compgen nc ncat ssh scp rsync base64"
+FAST_PARTS='removeitem formatvolume cleardisk removepartition resetphysicaldisk initializedisk claude_ /proc/ /sessionenv/ /etc/ /dev/sd /dev/nvme /dev/hd /dev/vd /dev/xvd /dev/mmcblk /dev/disk /dev/rdisk /dev/mapper/ /dev/loop ${! ssh/ .ssh aws/credentials .aws .config/gcloud/ .config/gcloud application_default_credentials.json .azure/ .azure accesstokens.json msal_token_cache /conn magician_data .env .token'
 fast_path() {  # true when the command holds no candidate token
   local t re tok
   lower "$1"
   t=$LOWER_OUT
+  # rg's preprocessor option runs a command per file; it is read before the hyphens go.
+  case "$t" in *'--pre '*|*'--pre='*|*'--pre-glob'*|*'--pre') return 1 ;; esac
   drop_char "$t" -; t=$DROP_OUT
   drop_char "$t" '"'; t=$DROP_OUT
   drop_char "$t" "'"; t=$DROP_OUT
@@ -945,7 +952,7 @@ for seg in "${FSEGS[@]}"; do
         fi
       fi
       ;;
-    find)
+    find|bfs)
       strip_quotes "$RH_REST"
       drop_char "$STRIP_OUT" ')'
       STRIP_OUT=$DROP_OUT
@@ -955,7 +962,7 @@ for seg in "${FSEGS[@]}"; do
           *' -delete '*|*' -delete') block "find on a system/home root with -delete" ;;
         esac
         case "$RH_REST" in
-          *'-exec rm '*|*'-execdir rm '*) block "find on a system/home root with -exec rm" ;;
+          *'-exec rm '*|*'-execdir rm '*|*'-ok rm '*|*'-okdir rm '*) block "find on a system/home root with -exec rm" ;;
         esac
       fi
       case " $RH_REST " in
@@ -1458,6 +1465,97 @@ for _stg in "${_dlstages[@]}"; do
   _dlsrc=""
 done
 
+# home_rest WORD -> true when WORD is a path inside a home folder, however it is spelled (~, the
+# home variable, /root, /home/NAME, /Users/NAME, or this machine's own home path); sets HOME_REST
+# to the part after the home folder.
+home_rest() {
+  HOME_REST=""
+  case "$1" in
+    '~/'*) HOME_REST=${1#'~/'} ;;
+    "$HOME_V/"*) HOME_REST=${1#"$HOME_V/"} ;;
+    "$HOME_B/"*) HOME_REST=${1#"$HOME_B/"} ;;
+    /root/*) HOME_REST=${1#/root/} ;;
+    /home/*/*|/Users/*/*) HOME_REST=${1#/*/*/} ;;
+    *)
+      [ -n "${HOME:-}" ] || return 1
+      case "$1" in
+        "$HOME"/*) HOME_REST=${1:${#HOME}+1} ;;
+        *) return 1 ;;
+      esac
+      ;;
+  esac
+  return 0
+}
+
+# cred_check WORD wide|narrow -> one argument of a command that reads files, quotes already
+# removed. A credential file or folder is refused at once. The SSH client configuration only sets
+# CRED_ASK (a person decides), and a public key or the known-hosts list is no secret and passes.
+# wide (cat) takes any path through a folder whose name ends in ssh; narrow takes the two real key
+# folders. The cloud folders count only inside a home folder: a repository's own .azure/ or .aws/
+# folder holds pipeline files, not credentials.
+CRED_ASK=""
+cred_check() {
+  local w=$1 base ssh=0
+  case "$w" in '<'*) w=${w#<} ;; esac
+  [ -n "$w" ] || return 0
+  last_part "$w" /
+  base=$PART_OUT
+  case "$w" in
+    *'.ssh/'*|*'/etc/ssh/'*) ssh=1 ;;
+    */.ssh|.ssh) soft_deny "reading the SSH directory" ;;
+    *'ssh/'*) [ "$2" = wide ] && ssh=1 ;;
+  esac
+  if [ "$ssh" = 1 ]; then
+    case "$base" in
+      *.pub|known_hosts|known_hosts.old|ssh_known_hosts) ;;
+      config) CRED_ASK="reading the SSH client configuration" ;;
+      *) soft_deny "reading the SSH directory" ;;
+    esac
+  fi
+  case "$w" in
+    *aws/credentials*) soft_deny "reading AWS credentials" ;;
+    *'.config/gcloud/'*|*application_default_credentials.json*) soft_deny "reading gcloud credentials" ;;
+    # The Jira and Confluence tokens magician keeps as files in its plugin data folder.
+    *conn/*.token) soft_deny "reading a magician connection token file" ;;
+    *plugins/data/*/conn|*plugins/data/*/conn/|*_DATA/conn|*_DATA/conn/|*_DATA\}/conn|*_DATA\}/conn/)
+      soft_deny "reading a magician connection token file" ;;
+  esac
+  case "$base" in
+    accessTokens.json|msal_token_cache*) soft_deny "reading Azure credentials" ;;
+  esac
+  if home_rest "$w"; then
+    case "$HOME_REST" in
+      .aws|.aws/) soft_deny "reading AWS credentials" ;;
+      .config/gcloud) soft_deny "reading gcloud credentials" ;;
+      .azure|.azure/*) soft_deny "reading Azure credentials" ;;
+    esac
+  fi
+  return 0
+}
+
+# env_file_check WORD -> refuses a .env file named as a path (see the reader rule below).
+env_file_check() {
+  last_part "$1" /
+  case "$PART_OUT" in
+    .env.*.example|.env.*.sample|.env.*.template|.env.*.dist|\
+.env.example|.env.sample|.env.template|.env.dist) ;;
+    .env|.env.*) soft_deny "reading .env file" ;;
+  esac
+  return 0
+}
+
+# dl_note WORD -> remembers a file a download writes, by its last path part with quotes and
+# hyphens removed (the form resolve_head gives a command word), in the space-padded DL_FILES.
+DL_FILES=" "
+FETCH_RUN="a file fetched from the network and run in the same command"
+dl_note() {
+  strip_quotes "$1"
+  last_part "$STRIP_OUT" /
+  drop_char "$PART_OUT" -
+  [ -n "$DROP_OUT" ] && DL_FILES="$DL_FILES$DROP_OUT "
+  return 0
+}
+
 for seg in "${FSEGS[@]}"; do
   resolve_head "$seg"
   if [ "$RH_HEAD" = "$EVALWORD" ]; then
@@ -1491,53 +1589,169 @@ for seg in "${FSEGS[@]}"; do
     fi
     # cat keeps its wider match (any path through a folder whose name ends in ssh); the other
     # readers are common in ordinary work, so they match the two real key folders only.
-    if [ "$RH_HEAD" = cat ]; then
-      case " $_cred_rest " in
-        *'ssh/'*) soft_deny "reading the SSH directory" ;;
-      esac
-    else
-      case " $_cred_rest " in
-        *'.ssh/'*|*'/etc/ssh/'*) soft_deny "reading the SSH directory" ;;
-      esac
-    fi
-    case "$_cred_rest" in
-      *aws/credentials*) soft_deny "reading AWS credentials" ;;
-    esac
-    case "$_cred_rest" in
-      *'.config/gcloud/'*|*application_default_credentials.json*)
-        soft_deny "reading gcloud credentials" ;;
-    esac
-    case "$_cred_rest" in
-      *'.azure/'*) soft_deny "reading Azure credentials" ;;
-    esac
-    # The Jira and Confluence tokens magician keeps as files in its plugin data folder.
+    _wide=narrow
+    [ "$RH_HEAD" = cat ] && _wide=wide
     for _w in $_cred_rest; do
       strip_quotes "$_w"
-      case "$STRIP_OUT" in
-        *conn/*.token) soft_deny "reading a magician connection token file" ;;
-      esac
-    done
-    # .env as a path component, quotes stripped first so a quoted argument (space-padded exact-
-    # token matching would miss it) is still recognized: bare .env, a leading path (./.env,
-    # config/.env) and a .env.* suffix (.env.local) all count; .envrc / .envrc.example do not, and
-    # neither does a committed template that holds names, not values (.env.example, .env.local.sample).
-    for _w in $_cred_rest; do
-      strip_quotes "$_w"
-      last_part "$STRIP_OUT" /
-      case "$PART_OUT" in
-        .env.*.example|.env.*.sample|.env.*.template|.env.*.dist|\
-.env.example|.env.sample|.env.template|.env.dist) ;;
-        .env|.env.*) soft_deny "reading .env file" ;;
-      esac
+      cred_check "$STRIP_OUT" "$_wide"
+      # .env as a path component, quotes stripped first so a quoted argument (space-padded exact-
+      # token matching would miss it) is still recognized: bare .env, a leading path (./.env,
+      # config/.env) and a .env.* suffix (.env.local) all count; .envrc / .envrc.example do not, and
+      # neither does a committed template that holds names, not values (.env.example, .env.local.sample).
+      env_file_check "$STRIP_OUT"
     done
   fi
+  # A search tool named on a quoted home path (the unquoted ones are read from NQ_SEGS below).
+  if [ -n "$RH_HEAD" ] && in_list "$RH_HEAD" "$SEARCHERS"; then
+    for _w in $RH_REST; do
+      case "$_w" in *\'*|*\"*) ;; *) continue ;; esac
+      strip_quotes "$_w"
+      home_rest "$STRIP_OUT" && cred_check "$STRIP_OUT" narrow
+    done
+  fi
+  # A fetch that writes a file, then that file run later on the same command line.
+  if [ -n "$RH_HEAD" ] && in_list "$RH_HEAD" "$DOWNLOADERS"; then
+    _dnext=0; _dout=0; _dremote=0; _durl=""
+    case "$RH_HEAD" in wget|aria2c) _dremote=1 ;; esac
+    for _w in $RH_REST; do
+      if [ "$_dnext" = 1 ]; then _dnext=0; _dout=1; dl_note "$_w"; continue; fi
+      case "$_w" in
+        -o|--output|--output-document|--out|'>'|'>>') _dnext=1 ;;
+        -O) if [ "$RH_HEAD" = curl ]; then _dremote=1; else _dnext=1; fi ;;
+        --remote-name|--remote-name-all) _dremote=1 ;;
+        --output=*|--output-document=*|--out=*) _dout=1; dl_note "${_w#*=}" ;;
+        '>'?*) _x=${_w#>}; _dout=1; dl_note "${_x#>}" ;;
+        --*) ;;
+        -*)
+          if [ "$RH_HEAD" = curl ]; then
+            case "$_w" in *O*) _dremote=1 ;; esac
+            case "$_w" in *o) _dnext=1 ;; esac
+          else
+            case "$_w" in *O) _dnext=1 ;; esac
+          fi
+          ;;
+        *'://'*) _durl=$_w ;;
+      esac
+    done
+    if [ "$_dremote" = 1 ] && [ "$_dout" = 0 ] && [ -n "$_durl" ]; then
+      strip_quotes "$_durl"
+      _x=${STRIP_OUT%%'?'*}
+      dl_note "${_x%%'#'*}"
+    fi
+  elif [ "$DL_FILES" != " " ] && [ -n "$RH_HEAD" ]; then
+    _run=$RH_HEAD            # ./x.sh or /tmp/x run as the command itself
+    if in_list "$RH_HEAD" "$RUNNERS"; then
+      # The file an interpreter runs is its first operand; -c, -e and -m name code or a module instead.
+      _run=""
+      _dnext=0
+      for _w in $RH_REST; do
+        if [ "$_dnext" = 1 ]; then _dnext=0; continue; fi
+        case "$_w" in
+          -c|-e|-m|-p|"--$EVALWORD"|--print) break ;;
+          -o|+o|-W|-X|-r|--require|--rcfile|--init-file) _dnext=1; continue ;;
+          -*|+*|'<') continue ;;
+        esac
+        strip_quotes "$_w"
+        last_part "${STRIP_OUT#<}" /
+        drop_char "$PART_OUT" -
+        _run=$DROP_OUT
+        break
+      done
+    fi
+    if [ -n "$_run" ]; then
+      case "$DL_FILES" in *" $_run "*) soft_ask "$FETCH_RUN" ;; esac
+    fi
+  fi
 done
+
+# ---- soft rules read from NQ_SEGS: a flag or a path counts only as a real word of a real
+# statement, never inside a quoted pattern or a commit message ----
+FIND_ACT=0
+RG_PRE=0
+COMMIT_WIDE=0
+ADD_FORCE=0
+for seg in "${NQ_SEGS[@]}"; do
+  resolve_head "$seg"
+  [ -n "$RH_HEAD" ] || continue
+  if [ "$RH_HEAD" = git ]; then
+    _gskip=0; _gsub=""; _gmsg=0
+    for _w in $RH_REST; do
+      if [ "$_gskip" = 1 ]; then _gskip=0; continue; fi
+      if [ -z "$_gsub" ]; then
+        case "$_w" in
+          -C|-c) _gskip=1 ;;
+          -*) ;;
+          *) _gsub=$_w
+             case "$_gsub" in commit|add) ;; *) break ;; esac ;;
+        esac
+        continue
+      fi
+      if [ "$_gsub" = add ]; then
+        # A grant for `git add <one folder>/*` takes the rest of the line too, so a forced add of
+        # an ignored file elsewhere would ride on it.
+        case "$_w" in
+          --) break ;;
+          --force) ADD_FORCE=1 ;;
+          --*) ;;
+          -?*) case "$_w" in *f*) ADD_FORCE=1 ;; esac ;;
+        esac
+        continue
+      fi
+      case "$_w" in
+        --) break ;;
+        --all|--amend|--no-verify) COMMIT_WIDE=1 ;;
+        --*) ;;
+        -?*)
+          # A short cluster, read letter by letter up to the first letter that takes a value
+          # (-m, -F, -C, -c, -t, -S, -u): what follows it in the word is that value.
+          _i=1
+          while [ "$_i" -lt "${#_w}" ]; do
+            case "${_w:_i:1}" in
+              a|n) COMMIT_WIDE=1 ;;
+              m|F|C|c|t)
+                [ $((_i + 1)) -eq "${#_w}" ] && _gskip=1
+                break ;;
+              S|u) break ;;
+            esac
+            _i=$((_i + 1))
+          done
+          ;;
+      esac
+    done
+    continue
+  fi
+  in_list "$RH_HEAD" "$SEARCHERS" || continue
+  _isfind=0
+  if [ "$RH_HEAD" = find ] || [ "$RH_HEAD" = bfs ]; then
+    _isfind=1
+    case " $RH_REST " in
+      *' -exec '*|*' -execdir '*|*' -ok '*|*' -okdir '*|*' -delete '*|*' -fprint '*|*' -fprint0 '*|\
+*' -fprintf '*|*' -fls '*) FIND_ACT=1 ;;
+    esac
+  fi
+  _ops=0
+  for _w in $RH_REST; do
+    if [ "$RH_HEAD" = rg ]; then
+      case "$_w" in --pre|--pre=*|--pre-glob|--pre-glob=*) RG_PRE=1 ;; esac
+    fi
+    case "$_w" in -*) continue ;; esac
+    _ops=$((_ops + 1))
+    cred_check "$_w" narrow
+    # For grep, rg and ugrep the first operand is the pattern; the ones after it are files.
+    [ "$_isfind" = 0 ] && [ "$_ops" -ge 2 ] && env_file_check "$_w"
+  done
+done
+[ -n "$CRED_ASK" ] && soft_ask "$CRED_ASK"
 
 [ "$CWD_WIDE_RM" = 1 ] && soft_ask "rm -rf on the whole working directory, dot or star"
 [ "$XARGS_RM" = 1 ] && soft_ask "rm -rf with no path, deleting whatever xargs feeds it"
 [ "$CWD_WIDE_FIND" = 1 ] && soft_ask "find -delete over the whole working tree with no name or path filter"
 [ "$TRUNC_OUTSIDE" = 1 ] && soft_ask "truncate of a file outside the working directory"
 [ -n "$GIT_SOFT" ] && soft_ask "$GIT_SOFT"
+[ "$FIND_ACT" = 1 ] && soft_ask "find or bfs with an action that runs a command, deletes or writes a file"
+[ "$RG_PRE" = 1 ] && soft_ask "rg --pre, which runs a command on every file searched"
+[ "$ADD_FORCE" = 1 ] && soft_ask "git add with -f or --force, which stages files that git ignores"
+[ "$COMMIT_WIDE" = 1 ] && soft_ask "git commit with -a, --all, --amend, --no-verify or -n, which commits more than was staged, rewrites a commit or skips the hooks"
 
 _priv=0
 case "$CMD_LC" in

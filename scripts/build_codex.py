@@ -108,6 +108,9 @@ MAPPINGS += [
     ("bundled-commands", r"(?<![\w/.-])/(?:deep-research|code-review|simplify)\b",
      "`/deep-research`, `/code-review`, `/simplify`: bundled Claude Code commands that Codex does not have; "
      "research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills."),
+    ("security-review", r"(?<![\w/.-])/security-review\b",
+     "`/security-review`: a bundled Claude Code command that Codex does not have; for a diff-only security check run "
+     "the `guardian-lens` and `sentinel-lens` skills on the diff, and keep the security scan for the whole codebase."),
     ("hud", r"magician-hud|\bHUD plugin\b",
      "The HUD plugin (`magician-hud`) is a Claude Code mod and is not part of this package."),
     # 6.0 tools. They ship in tools/ and run unchanged; what Codex lacks is the hook or monitor around them.

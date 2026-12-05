@@ -10,10 +10,16 @@
 //         3  timeout (a {"type":"timeout"} line is printed); --timeout is at most 4800 s (80 minutes)
 //         4  the gate was already answered elsewhere and nothing is left to deliver
 //         2  usage error
-//   wait-event resolve <state-dir> --gate <id> --choice <c> [--source chat]
+//   wait-event resolve <state-dir> --gate <id> --choice <c> [--then plan] [--text <t>] [--source chat]
 //       Records an answer typed in the terminal. First wins: exit 0 when this call closed the gate,
-//       exit 4 (and the winning answer on stdout) when the page was first.
-//   wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>]
+//       exit 4 (and the winning answer on stdout) when the page was first. --choice by gate kind:
+//         approve gate (a mockup):  approve | reject | change
+//         plan gate (--gate plan):  approve | approve-stay | approve-build | reject
+//         decision gate:            the key of the chosen option (its data-choice value)
+//       The open page shows "Answered in the terminal" by itself, within about a second.
+//   wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>] [--then plan]
+//       --then plan adds the second button ("Approve and plan the tasks" / "Send choice and plan
+//       the tasks"); its event, and a typed `resolve --then plan`, carry "then":"plan".
 //   wait-event pause <state-dir> --gate <id>      wait-event done <state-dir>
 //   wait-event status <state-dir> [--gate <id>]
 //
@@ -40,6 +46,11 @@ const LOCK_STALE_MS = 5000;
 const GATE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const GATE_TYPES = new Set(["decision", "approve", "feedback"]);
 const CLOSING = new Set(["decision", "approve", "plan.approved", "plan.rejected"]);
+// What a typed answer may say at a gate that is not a pick among options (PROTOCOL.md).
+const RESOLVE_CHOICES = {
+  approve: ["approve", "reject", "change"],
+  plan: ["approve", "approve-stay", "approve-build", "reject"],
+};
 const STRIP = /[\u{0}-\u{8}\u{B}-\u{1F}\u{7F}-\u{9F}\u{AD}\u{61C}\u{180E}\u{200B}-\u{200F}\u{2028}-\u{202E}\u{2060}-\u{2069}\u{FEFF}\u{FFF9}-\u{FFFB}\u{E0000}-\u{E007F}]/gu;
 
 function fail(msg) { process.stderr.write(`wait-event: ${msg}\n`); process.exit(2); }
@@ -79,6 +90,7 @@ function publicEvent(ev, gate) {
     source: "page",
     id: clean(String(ev.id || ""), 64, true),
   };
+  if (ev.then === "plan") rec.then = "plan";
   if (/^(step|plan)\./.test(rec.type || "")) {
     for (const k of ["v", "step", "status", "note", "reason", "fields", "steps"]) {
       if (k in ev) rec[k] = cleanDeep(ev[k], 0);
@@ -118,7 +130,7 @@ function withLock(stateDir, fn) {
   const until = Date.now() + 10000;
   for (;;) {
     try {
-      fs.writeFileSync(lock, String(process.pid), { flag: "wx" });
+      fs.writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
       break;
     } catch (e) {
       if (e.code !== "EEXIST") throw e;
@@ -275,34 +287,42 @@ function cmdWait(args) {
 }
 
 function cmdResolve(args) {
-  const { opt, rest } = parseArgs(args, ["--gate", "--choice", "--source", "--text"], []);
+  const { opt, rest } = parseArgs(args, ["--gate", "--choice", "--source", "--text", "--then"], []);
   const stateDir = needState(rest[0]);
   const gate = needGate(opt.gate);
   const choice = clean(opt.choice === undefined ? null : opt.choice, MAX_CHOICE, true);
-  if (!choice) fail("--choice is required (for example: approve, or the option key)");
+  if (!choice) fail("--choice is required: approve, reject or change at an approve gate; approve, approve-stay, approve-build or reject at the plan gate; the option key at a decision gate");
   const source = opt.source === undefined ? "chat" : opt.source;
   if (source !== "chat") fail("--source is chat (a click is recorded by the server)");
+  // The gate record says what kind of answer fits. A gate this folder does not describe takes any choice.
+  const g = readJson(path.join(stateDir, "gate.json"));
+  const kind = (g && g.id === gate) ? g.kind : (gate === "plan" ? "plan" : null);
+  const allowed = RESOLVE_CHOICES[kind];
+  if (allowed && !allowed.includes(choice)) fail(`--choice at ${kind === "plan" ? "the plan gate" : "an approve gate"} is one of: ${allowed.join(", ")}`);
+  if (opt.then !== undefined && (opt.then !== "plan" || kind === "plan")) fail("--then takes the one value plan, at a decision or approve gate");
   const rec = { gate, type: "resolved", choice, text: clean(opt.text === undefined ? null : opt.text, MAX_TEXT, false), source, ts: new Date().toISOString() };
+  if (opt.then === "plan") rec.then = "plan";
+  // The plan gate belongs to one plan version (the server keeps it in gate.json): the answer is for that version only.
+  if (g && g.id === gate && Number.isInteger(g.v)) rec.v = g.v;
+  const shown = (r) => { const o = { gate, type: clean(r.type, 40, true) || "resolved", choice: clean(r.choice, MAX_CHOICE, true), text: clean(r.text, MAX_TEXT, false), source: clean(r.source, 16, true) || "unknown" }; if (r.then === "plan") o.then = "plan"; return o; };
   if (createExclusive(resolvedFile(stateDir, gate), JSON.stringify(rec) + "\n")) {
-    out(JSON.stringify({ gate, type: "resolved", choice, text: rec.text, source }));
+    out(JSON.stringify(shown(rec)));
     process.exit(0);
   }
-  const won = readJson(resolvedFile(stateDir, gate)) || {};
-  out(JSON.stringify({
-    gate, type: clean(won.type, 40, true) || "resolved", choice: clean(won.choice, MAX_CHOICE, true),
-    text: clean(won.text, MAX_TEXT, false), source: clean(won.source, 16, true) || "unknown",
-  }));
+  out(JSON.stringify(shown(readJson(resolvedFile(stateDir, gate)) || {})));
   process.exit(4);
 }
 
 function cmdOpen(args) {
-  const { opt, rest } = parseArgs(args, ["--gate", "--kind", "--title"], []);
+  const { opt, rest } = parseArgs(args, ["--gate", "--kind", "--title", "--then"], []);
   const stateDir = needState(rest[0]);
   const gate = needGate(opt.gate);
   const kind = opt.kind || "approve";
   if (!["decision", "approve", "plan"].includes(kind)) fail("--kind is decision or approve");
+  if (opt.then !== undefined && (opt.then !== "plan" || kind === "plan")) fail("--then takes the one value plan, with --kind decision or approve");
   if (fs.existsSync(resolvedFile(stateDir, gate))) fail(`gate ${gate} was already answered; open the next gate under a new id (for example ${gate}-2)`);
   const rec = { id: gate, kind, title: clean(opt.title === undefined ? "" : opt.title, 120, true) || "", status: "open", opened: new Date().toISOString() };
+  if (opt.then === "plan") rec.then = "plan";
   writeAtomic(path.join(stateDir, "gate.json"), JSON.stringify(rec) + "\n");
   out(JSON.stringify(rec));
 }
@@ -348,11 +368,18 @@ function cmdStatus(args) {
 
 const argv = process.argv.slice(2);
 const commands = { resolve: cmdResolve, open: cmdOpen, pause: cmdPause, done: cmdDone, status: cmdStatus };
-if (!argv.length || argv[0] === "--help" || argv[0] === "-h") {
-  process.stderr.write("usage: wait-event <state-dir> --gate <id> [--type decision|approve|feedback|any] [--timeout <s, max 4800>] [--follow]\n" +
-    "       wait-event resolve <state-dir> --gate <id> --choice <c> [--source chat]\n" +
-    "       wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>]\n" +
-    "       wait-event pause <state-dir> --gate <id> | done <state-dir> | status <state-dir> [--gate <id>]\n");
+const USAGE = "usage: wait-event <state-dir> --gate <id> [--type decision|approve|feedback|any] [--timeout <s, max 4800>] [--follow]\n" +
+  "       wait-event resolve <state-dir> --gate <id> --choice <c> [--then plan] [--text <t>] [--source chat]\n" +
+  "           --choice at an approve gate (a mockup): approve | reject | change\n" +
+  "           --choice at the plan gate (--gate plan): approve | approve-stay | approve-build | reject\n" +
+  "           --choice at a decision gate: the key of the chosen option\n" +
+  "           the open page then shows \"Answered in the terminal\" by itself\n" +
+  "       wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>] [--then plan]\n" +
+  "           --then plan: the page offers a second button, \"... and plan the tasks\"; its event carries \"then\":\"plan\"\n" +
+  "       wait-event pause <state-dir> --gate <id> | done <state-dir> | status <state-dir> [--gate <id>]\n";
+if (argv[0] === "--help" || argv[0] === "-h") { process.stdout.write(USAGE); process.exit(0); }
+if (!argv.length) {
+  process.stderr.write(USAGE);
   process.exit(2);
 }
 try {

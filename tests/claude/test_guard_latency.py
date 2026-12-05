@@ -209,6 +209,31 @@ class FastPathCoverageTests(unittest.TestCase):
                 _, proc = r.timed([BASH, str(GUARD)], _event(reader + " README.md out"))
                 self.assertEqual((proc.returncode, proc.stdout), (0, ""), reader)
 
+    def test_search_tool_rules_reach_the_full_checks(self) -> None:
+        """Final review S1/S7: grep, rg and ugrep are not fast-path heads (they run all day). Their
+        rules fire on a credential folder name, which is a FAST_PARTS entry, or on rg's --pre option,
+        which the fast path tests for itself; find, bfs and commit are heads."""
+        searchers = self._list("SEARCHERS")
+        self.assertEqual(searchers, "grep egrep fgrep rg ugrep find bfs".split())
+        heads = set(self._list("FAST_HEADS"))
+        for word in ("find", "bfs", "commit"):
+            self.assertIn(word, heads)
+        parts = set(self._list("FAST_PARTS", "'"))
+        for frag in (".ssh", ".aws", ".config/gcloud", ".azure", "accesstokens.json", "msal_token_cache", "/conn"):
+            self.assertIn(frag, parts, frag)
+        body = self.text[self.text.index("fast_path() {"):self.text.index('fast_path "$CMD" && exit 0')]
+        self.assertIn("*'--pre '*|*'--pre='*|*'--pre-glob'*|*'--pre') return 1", body)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _Runner(tmp)
+            for tool in searchers:
+                for path in ("~/.ssh", "~/.aws", "~/.azure", "~/.config/gcloud", "~/.ssh/id_ed25519"):
+                    _, proc = r.timed([BASH, str(GUARD)], _event(tool + " -r x " + path))
+                    self.assertIn('"permissionDecision":"deny"', proc.stdout, f"{tool} {path}")
+                _, proc = r.timed([BASH, str(GUARD)], _event(tool + " x src"))
+                self.assertEqual((proc.returncode, proc.stdout), (0, ""), tool)
+            _, proc = r.timed([BASH, str(GUARD)], _event("rg --pre cat x ."))
+            self.assertIn('"permissionDecision":"ask"', proc.stdout)
+
     def test_substring_rules_are_fast_path_parts(self) -> None:
         parts = set(self._list("FAST_PARTS", "'"))
         for frag in ("removeitem", "formatvolume", "cleardisk", "removepartition", "resetphysicaldisk",

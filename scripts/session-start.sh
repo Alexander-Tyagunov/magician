@@ -632,7 +632,8 @@ fi
 if [ -n "$PROJ_DIR" ] && [ "$SS_SOURCE" != compact ]; then
   _rn=".workspace/local/renamed-6.0"
   if [ ! -d .workspace/local ]; then
-    [ -d "$PROJ_DIR" ] && [ ! -e "$PROJ_DIR/since-6" ] && : > "$PROJ_DIR/since-6" 2>/dev/null
+    # The project data folder may not exist yet (a folder outside git with no stack marker).
+    [ -e "$PROJ_DIR/since-6" ] || { mkdir -p "$PROJ_DIR" 2>/dev/null && : > "$PROJ_DIR/since-6" 2>/dev/null; }
   elif [ ! -e "$PROJ_DIR/since-6" ] && [ ! -L .workspace ] && [ ! -L .workspace/local ] && [ ! -e "$_rn" ] && [ ! -L "$_rn" ]; then
     if : > "$_rn" 2>/dev/null; then
       SYS_MSG="${SYS_MSG:+$SYS_MSG

@@ -1,7 +1,7 @@
 ---
 name: perf
 description: Performance profiling and optimization, baseline first. Use when something is slow or must hit a latency/throughput target.
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(rg *), Bash(grep *), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *)
 argument-hint: "[what is slow] [target, e.g. p99<500ms]"
 ---
 
@@ -21,7 +21,7 @@ Establish a baseline measurement BEFORE making any changes. Optimization without
 
 ## Autonomy
 
-Gates: none. Everything else runs without asking.
+Gates: none. Everything else runs without asking, except one plain question when the request does not say what is slow.
 
 Benchmarks and profilers are not pre-approved, so Claude Code prompts for them outside auto mode. Apply the Phase 4 fix without a separate approval: the request to make it faster is the approval, and Phase 5 proves or disproves the fix ([lore/autonomy.md](../../lore/autonomy.md)).
 

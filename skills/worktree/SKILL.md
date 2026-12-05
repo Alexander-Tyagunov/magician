@@ -1,7 +1,7 @@
 ---
 name: worktree
 description: Creates a git worktree for isolated feature work; respects disableGit. Use to isolate a feature on its own branch.
-allowed-tools: Read, Bash(git switch -), Bash(git commit -m *), Bash(git worktree add *)
+allowed-tools: Read, Bash(git switch -), Bash(git commit -m *), Bash(git worktree add *), Bash(git add .workspace/shared/*), Bash(git check-ignore -q *)
 argument-hint: "[feature-name] [spec, plan and design paths]"
 ---
 
@@ -16,24 +16,30 @@ Read `.workspace/local/prefs.md` for `disableGit: true`. If set, skip all git op
 ## Process (git mode)
 
 1. **Get the name without asking.** Use the first word of `$ARGUMENTS` when it is non-empty. Otherwise take the feature name from the approved plan or spec of this session, else derive a kebab-case name from the request. Say the name in the confirmation line; the user renames by saying so.
-2. **Find the feature's documents.** A new worktree holds only committed files, and `/spec` and `/breakdown` leave the spec, the plan folder and the design folder uncommitted. Take their paths from `$ARGUMENTS`, else from this session, else the entries for this feature under `.workspace/shared/specs/`, `.workspace/shared/plans/` and `.workspace/shared/designs/`. Run `git status --porcelain -- <paths>`. No path, or empty output, means nothing to carry: go to step 4.
+2. **Find the feature's documents.** A new worktree holds only committed files, and `/spec` and `/breakdown` leave their documents uncommitted, at every size. Take the paths from `$ARGUMENTS`, else from this session, else the entries for this feature under `.workspace/shared/specs/`, `.workspace/shared/plans/` and `.workspace/shared/designs/`. Add, when they exist: `.workspace/shared/design-tokens.css` and `.workspace/shared/brand.md` (the mockup step writes them), the feature's decision records under `.workspace/shared/decisions/` and its intent file under `.workspace/shared/intents/`.
+   - **Ignored workspace first.** Run `git check-ignore -q <path>` for each path. Exit 0 means git ignores it (the Private workspace mode of `/setup` ignores all of `.workspace/`): `git add` would fail, so drop the path and say one line, "Not carried, git-ignored: <paths>." When every path is ignored, the worktree cannot hold the spec or the plan: say so, create it by step 4, and give the build the absolute paths of the spec and the plan folder in the main checkout.
+   - Then run `git status --porcelain -- <paths>` on the paths that are left. No path, or empty output, means nothing to carry: go to step 4.
 3. **Commit the documents on the feature branch, then come back.** Run `git diff --cached --name-only` first. When it lists a file, stop and say so: this commit must hold the documents only. Then run each line as its own plain command, so it matches this skill's pre-approval:
    ```bash
    git switch -c feature/<name>
    git add <spec path>
    git add <plan folder>
    git add <design folder>
+   git add <tokens file>
+   git add <brand book>
+   git add <decision record>
+   git add <intent file>
    git commit -m "docs: spec and plan for <feature>"
    git switch -
    git worktree add ../<repo-name>-<name> feature/<name>
    ```
-   Run one `git add` per path that exists, and stage nothing else. `git switch -c` and `git add` are not pre-approved, so Claude Code asks for each one. Other uncommitted work travels to the new branch and back with the two switches and stays uncommitted. The documents now live on `feature/<name>` only; nothing is copied. When `git switch -c` fails (the branch exists), nothing changed: report it and stop. When a later command fails or the user declines a `git add`, run `git switch -` so the user is back on the starting branch, then report it and stop. Then go to step 5.
+   Run one `git add` per path that exists (a missing path fails and stages nothing), and stage nothing else. A `git add` of a path under `.workspace/shared/` is pre-approved. `git switch -c` is not: Claude Code asks once, for the new branch, and the plan gate said so. Other uncommitted work travels to the new branch and back with the two switches and stays uncommitted. The documents now live on `feature/<name>` only; nothing is copied. When `git switch -c` fails (the branch exists), nothing changed: report it and stop. When a later command fails or the user declines a `git add`, run `git switch -` so the user is back on the starting branch, then report it and stop. Then go to step 5.
 4. **Create the worktree with a new branch**, when step 2 found nothing to carry:
    ```bash
    git worktree add ../<repo-name>-<name> -b feature/<name>
    ```
 5. **Workspace files** — tracked files (`.workspace/shared/`) come with the branch; gitignored ones such as `.workspace/local/prefs.md` don't. Worktrees that Claude Code creates itself (`claude --worktree`, subagent worktree isolation) copy the gitignored files listed in a `.worktreeinclude` file at the repo root, so listing `.workspace/local/prefs.md` there is a useful tip for the user. For this plain `git worktree add`, copy any local file the new worktree needs (that copy goes through the normal permission prompt).
-6. **Confirm** the new worktree path and branch to the user in one line, and name the documents commit when step 3 made one. The build continues in the worktree and reads the spec and plan there.
+6. **Confirm** the new worktree path and branch to the user in one line, and name the documents commit when step 3 made one. **Then work in the worktree.** The session's own folder does not change, so run every later command with the worktree as the working directory (`cd <worktree> && …`), and read and edit files by their path under it. The build reads the spec and plan there. Run state and evidence stay with the main checkout: `run-state` and `evidence` find its `.workspace/local/` from inside the worktree, and `evidence` hashes the worktree's own head and tree. Do not copy `run.json` or the evidence file. Claude Code may ask once before it edits files outside the folder the session started in.
 
 ## Alternatives at agent scale
 

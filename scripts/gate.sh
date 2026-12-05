@@ -352,6 +352,13 @@ EOF_DETAILS
   else
     echo "no recorded budget yet; this run sets the baseline"
   fi
+  # The file is the baseline the next run is measured against, so only a passing tier writes it:
+  # a run that failed the limits or the growth check leaves the recorded value where it was, and
+  # the same tree fails again.
+  if [ "$ok" != 1 ]; then
+    echo "not recorded: ${BUDGET_FILE#$ROOT/} keeps its value until this tier passes"
+    return 1
+  fi
   mkdir -p "${BUDGET_FILE%/*}" 2>/dev/null
   {
     printf '{\n  "recorded_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"

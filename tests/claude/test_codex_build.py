@@ -252,6 +252,19 @@ class CodexBuildTests(unittest.TestCase):
         self.assertIn("`/deep-research`, `/code-review`, `/simplify`", lore)
         self.assertIn("`magician-hud`", lore)
 
+    def test_the_bundled_security_review_command_is_mapped(self) -> None:
+        """Final review U7: /security-scan names the bundled, diff-only `/security-review`; on Codex its
+        footer says that command is absent and what to use instead. A skill that does not name it gets no row."""
+        scan = (self.out / "skills" / "security-scan" / "SKILL.md").read_text(encoding="utf-8")
+        body, _, footer = scan.partition("\n## On Codex\n")
+        self.assertIn("/security-review", body)
+        self.assertIn("`/security-review`: a bundled Claude Code command that Codex does not have", footer)
+        self.assertIn("`guardian-lens`", footer)
+        tdd = (self.out / "skills" / "tdd" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("/security-review", tdd)
+        src = (ROOT / "scripts" / "build_codex.py").read_text(encoding="utf-8")
+        self.assertIn('("security-review", ', src)
+
     def test_relative_layout_keeps_wrappers_working(self) -> None:
         wrapper = self.out / "skills" / "spec" / "scripts" / "vc-start.sh"
         self.assertTrue(os.access(wrapper, os.X_OK))

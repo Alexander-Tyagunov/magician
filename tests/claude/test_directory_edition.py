@@ -4,7 +4,7 @@ the plugin directory's rules for an organization that is not Verified.
 One test per rule. The rule numbers are those of the distribution review (rules 1-11 and 17), and
 each comes from a refusal the directory gave v5.0.0:
 
-  1  only Markdown, text, JSON, YAML and raster images, plus LICENSE
+  1  only Markdown, text, JSON, YAML and raster images; no file without an extension (the licence is LICENSE.md)
   2  at most 486,400 non-image bytes, every file under 256 KiB, at most 512 files
   3  no hooks, monitors, mods, scripts, tools, bin, output styles or .mcp.json; a manifest that declares none
   4  tool grants within Read, Grep, Glob, LS; no variable in frontmatter
@@ -118,11 +118,9 @@ class DirectoryRules(unittest.TestCase):
     def test_rule_01_only_accepted_file_types(self) -> None:
         for p in files():
             with self.subTest(file=rel(p)):
-                if rel(p) == "LICENSE":
-                    continue
                 self.assertIn(p.suffix.lower(), TEXT_EXT | IMAGE_EXT,
                               "only .md .txt .json .yaml .yml and PNG/JPEG/GIF/WebP ship; no .svg .ico .html .js "
-                              ".py .sh and no file without an extension except LICENSE")
+                              ".py .sh and no file without an extension (final review E2: the licence is LICENSE.md)")
                 self.assertFalse(os.access(p, os.X_OK), "no file is executable")
 
     def test_rule_02_size_and_count_limits(self) -> None:
@@ -245,8 +243,11 @@ class DirectoryRules(unittest.TestCase):
         for dropped in DROPPED_SKILLS:
             with self.subTest(missing=dropped):
                 self.assertIn(f"`/{dropped}`", readme, "the README names each skill that only the full edition has")
-        self.assertEqual((OUT / "LICENSE").read_text(encoding="utf-8").strip(),
+        self.assertFalse((OUT / "LICENSE").exists(), "E2: no extensionless file ships")
+        self.assertEqual((OUT / "LICENSE.md").read_text(encoding="utf-8").strip(),
                          (ROOT / "LICENSE").read_text(encoding="utf-8").strip())
+        self.assertIn("`LICENSE.md`", readme, "the README names the licence file that ships")
+        self.assertNotRegex(readme, r"`LICENSE`")
         privacy = (OUT / "PRIVACY.md").read_text(encoding="utf-8")
         self.assertIn("runs nothing on its own and sends nothing", privacy)
         self.assertLess(len(privacy), 3000, "the edition's privacy text is short and its own")
@@ -469,6 +470,105 @@ class EditionContents(unittest.TestCase):
 
     def test_the_generator_lint_agrees(self) -> None:
         self.assertEqual(gen.lint(OUT), [])
+
+    # ---- final review E1: text that is true in the full plugin and false in the edition ----
+    def _lint_with(self, relpath: str, change) -> list[str]:
+        """The lint's findings on a copy of the edition with one file changed by `change(text) -> text`."""
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "magician"
+            shutil.copytree(OUT, copy)
+            target = copy / relpath
+            target.write_text(change(target.read_text(encoding="utf-8")), encoding="utf-8")
+            return gen.lint(copy)
+
+    def test_the_four_passages_are_gone(self) -> None:
+        deliver = (OUT / "skills" / "deliver" / "SKILL.md").read_text(encoding="utf-8")
+        hint = [l for l in frontmatter(OUT / "skills" / "deliver" / "SKILL.md")[0] if l.startswith("argument-hint:")]
+        self.assertEqual(len(hint), 1)
+        self.assertNotIn("resume", hint[0], "the edition has no run record to resume from")
+        self.assertNotRegex(deliver.split("---", 2)[2], r"(?i)/deliver resume")
+        postmortem = (OUT / "skills" / "postmortem" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("write grant", postmortem)
+        self.assertIn(".eval.md", postmortem, "the step stays; only the grant claim goes")
+        models = (OUT / "lore" / "models.md").read_text(encoding="utf-8")
+        self.assertNotIn("llm-sdks", models)
+        self.assertNotIn("security.md", models)
+        for name in ("models.md", "model-behavior.md"):
+            text = (OUT / "lore" / name).read_text(encoding="utf-8")
+            with self.subTest(lore=name):
+                self.assertNotRegex(text, r"(?i)status ?bar|statusline|voice setting|`warrior`|`scribe`|`bard`")
+
+    def test_lint_fails_on_an_argument_hint_word_no_step_uses(self) -> None:
+        problems = self._lint_with("skills/deliver/SKILL.md", lambda t: re.sub(
+            r'(?m)^argument-hint: "?(.*?)"?$', r'argument-hint: "\1 | resume"', t, count=1))
+        self.assertTrue(any("argument-hint offers `resume`" in p for p in problems), problems)
+
+    def test_lint_fails_on_a_grant_the_frontmatter_lacks(self) -> None:
+        for claim in ("Write the file (inside this skill's write grant).", "The commit is pre-approved for this skill.",
+                      "This skill pre-approves `git add` for the three paths.", "It runs under the skill's own Edit grant."):
+            with self.subTest(claim=claim):
+                problems = self._lint_with("skills/postmortem/SKILL.md", lambda t: t + "\n" + claim + "\n")
+                self.assertTrue(any("claims a grant" in p for p in problems), problems)
+        for fine in ("The push is not pre-approved: Claude Code prompts for it.",
+                     "This edition pre-approves none of the commands below.",
+                     "This skill pre-approves reads and searches only."):
+            with self.subTest(fine=fine):
+                self.assertEqual(self._lint_with("skills/postmortem/SKILL.md", lambda t: t + "\n" + fine + "\n"), [])
+
+    def test_lint_fails_on_a_path_or_pointer_to_a_file_that_is_not_shipped(self) -> None:
+        problems = self._lint_with("lore/models.md", lambda t: t + "\nThe full table is in `lore/deep/llm-sdks.md#deprecations`.\n")
+        self.assertTrue(any("names lore/deep/llm-sdks.md" in p for p in problems), problems)
+        problems = self._lint_with("lore/models.md", lambda t: t + "\nSee llm-sdks.md (available in the full edition).\n")
+        self.assertTrue(any("points to llm-sdks.md" in p for p in problems), problems)
+        problems = self._lint_with("skills/check/SKILL.md", lambda t: t + "\nSee [the notes](references/absent-notes.md).\n")
+        self.assertTrue(any("broken link references/absent-notes.md" in p for p in problems), problems)
+        self.assertEqual(self._lint_with("lore/models.md", lambda t: t + "\nThe rules are in `lore/gates.md`.\n"), [])
+
+    def test_lint_fails_on_the_status_bar_and_the_voice_setting(self) -> None:
+        for text in ("Magician's status bar renders locally.", "The statusline shows the context.",
+                     "Magician's voice setting is the lever.", "Set the voice to `scribe`."):
+            with self.subTest(text=text):
+                problems = self._lint_with("lore/model-behavior.md", lambda t: t + "\n" + text + "\n")
+                self.assertTrue(any("status bar or the voice setting" in p for p in problems), problems)
+        self.assertEqual(self._lint_with("lore/model-behavior.md",
+                                         lambda t: t + "\nReturn the fact for its status line, one line.\n"), [])
+
+    def test_lint_fails_on_a_file_without_an_extension(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp) / "magician"
+            shutil.copytree(OUT, copy)
+            (copy / "LICENSE.md").rename(copy / "LICENSE")
+            problems = gen.lint(copy)
+        self.assertIn("LICENSE: file type the directory refuses (no extension)", problems)
+        self.assertIn("LICENSE.md is missing", problems)
+
+    # ---- final review U8: every stated count equals what a build ships ----
+    def test_every_stated_count_equals_the_build(self) -> None:
+        skills = len(list(OUT.glob("skills/*/SKILL.md")))
+        agents = len(list(OUT.glob("agents/*.md")))
+        lore = len(list((OUT / "lore").rglob("*.md")))
+        self.assertEqual((skills, agents, lore), (len(gen.SKILLS), len(gen.AGENTS), len(gen.LORE)))
+        self.assertFalse((OUT / "tools").exists(), "the edition ships no tools")
+        stated = {
+            "edition README.md": (OUT / "README.md").read_text(encoding="utf-8"),
+            "README.md": (ROOT / "README.md").read_text(encoding="utf-8"),
+            "CHANGELOG.md (6.0.0)": (ROOT / "CHANGELOG.md").read_text(encoding="utf-8").split("\n## [5.0.0]", 1)[0],
+            "tests/claude/README.md": next(l for l in (ROOT / "tests" / "claude" / "README.md").read_text(
+                encoding="utf-8").splitlines() if l.startswith("| `test_directory_edition.py`")),
+        }
+        seen = 0
+        for where, text in stated.items():
+            for sentence in text.split("\n"):          # a line: one paragraph, list item or table row
+                if not re.search(r"(?i)skills[- ]only edition|directory edition|the edition\b|\bthis edition\b", sentence) \
+                        and where != "tests/claude/README.md":
+                    continue
+                for n, noun in re.findall(r"\b(\d+) (?:of the |read-only |review |doctrine )*(skills?|agents?|lore files?|tools?)\b",
+                                          sentence):
+                    want = {"skill": skills, "agent": agents, "lore file": lore, "tool": 0}[noun.rstrip("s")]
+                    seen += 1
+                    with self.subTest(where=where, sentence=sentence.strip()[:90]):
+                        self.assertEqual(int(n), want, f"{where} states {n} {noun}; a build ships {want}")
+        self.assertGreaterEqual(seen, 4, "the count statements in README, the edition README and tests/claude/README.md")
 
     def test_the_build_leaves_the_repository_alone(self) -> None:
         self.assertIn("/dist/", (ROOT / ".gitignore").read_text(encoding="utf-8"),

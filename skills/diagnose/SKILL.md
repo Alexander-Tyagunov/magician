@@ -2,7 +2,7 @@
 name: diagnose
 description: Evidence-first debugging; one change at a time, then a regression test. Use when a bug, error, regression, failing test, or outage is reported; not for features.
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *), Bash(evidence check *), Bash(ctx recall *)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(rg *), Bash(grep *), AskUserQuestion, Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *), Bash(evidence check *), Bash(ctx recall *), Bash(ctx learn line)
 argument-hint: "<bug or error description>"
 ---
 
@@ -73,3 +73,5 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 ## Completion Signal
 
 "Root cause confirmed: <explanation>. Fix applied, regression test added, full suite <result>."
+
+In a top-level interactive run, run `ctx learn line` last and append the line it prints, unchanged. Print nothing under a parent skill or in a dispatched or headless run.

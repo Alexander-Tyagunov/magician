@@ -10,8 +10,12 @@ The spec file is the PRD (skills/spec/references/spec-format.md): requirements `
     does not, and the message names the ids that differ;
   * `plan-render all` writes `spec_sha256` when it is absent and `stamp` rewrites it;
   * a `/1` plan is untouched by all of it;
-  * the worked M example of the spec format: at most 60 lines (40 for the example), criteria in an
-    EARS pattern, and it is the spec the skill's plan example was hashed from.
+  * the worked M example of the spec format: at most 60 lines (45 for the example), criteria in an
+    EARS pattern, and it is the spec the skill's plan example was hashed from;
+  * the M-brief lint (`brief_problems`): the 60-line cap counted on a whole brief, one criterion per
+    row of the approaches table, one path per Components line. It runs on the worked example and on
+    a second, longer brief (fixtures/specs/m-brief-settings.md), so the cap is proven on a real
+    brief and not only on a compressed example.
 """
 from __future__ import annotations
 
@@ -89,8 +93,9 @@ def check_case(name: str) -> subprocess.CompletedProcess:
 def documented_hash(spec_text: str) -> str:
     """spec_sha256 as plan-schema.md defines it, written again here so the definition is pinned:
     the lines of the first `## Requirements` section that start with an id (after indentation and a
-    list marker), runs of whitespace collapsed to one space, sorted by id, joined with a newline."""
-    lines, inside = [], False
+    list marker), each with the continuation lines right under it (no blank line between) joined on
+    with one space, runs of whitespace collapsed to one space, sorted by id, joined with a newline."""
+    lines, inside, open_item = [], False, False
     for raw in spec_text.split("\n"):
         if re.match(r"^##[ \t]+Requirements[ \t]*$", raw, re.I):
             inside = True
@@ -100,7 +105,13 @@ def documented_hash(spec_text: str) -> str:
         m = ID_LINE.match(raw) if inside else None
         if m:
             a, _, b = m.group(2)[1:].partition(".")
-            lines.append(((int(a), int(b or 0)), " ".join(m.group(1).split())))
+            lines.append([(int(a), int(b or 0)), " ".join(m.group(1).split())])
+            open_item = True
+        elif inside and open_item and raw.strip() and not raw.lstrip().startswith("#"):
+            # a continuation line: text right under a requirement, with no blank line between
+            lines[-1][1] += " " + " ".join(raw.split())
+        else:
+            open_item = False
     lines.sort(key=lambda p: p[0])
     return hashlib.sha256("\n".join(n for _, n in lines).encode("utf-8")).hexdigest()
 
@@ -108,6 +119,59 @@ def documented_hash(spec_text: str) -> str:
 def fenced(text: str, after: str) -> str:
     """The body of the first ```markdown fence after the heading `after`."""
     return text.split(after, 1)[1].split("```markdown\n", 1)[1].split("\n```", 1)[0]
+
+
+BRIEF_MAX_LINES = 60
+BRIEF_SECTIONS = ("## Goals and non-goals", "## Approaches", "## Architecture", "## Requirements", "## Components",
+                  "## Assumptions", "## Risks and open questions")
+REAL_BRIEF = ROOT / "tests" / "claude" / "fixtures" / "specs" / "m-brief-settings.md"
+
+
+def brief_section(text: str, heading: str) -> list[str]:
+    """The non-blank lines under `heading`, up to the next `## ` heading."""
+    if heading + "\n" not in text:
+        return []
+    body = text.split(heading + "\n", 1)[1]
+    return [line for line in re.split(r"(?m)^## ", body, maxsplit=1)[0].split("\n") if line.strip()]
+
+
+def brief_problems(text: str) -> list[str]:
+    """What is wrong with an M Design brief, by the rules of spec-format.md. An empty list is a pass.
+
+    The line count is honest only when a line holds one fact, so the lint also refuses the two ways
+    to hide lines: two criteria in one row of the approaches table, and two paths on one Components line."""
+    out = []
+    lines = text.rstrip("\n").split("\n")
+    if len(lines) > BRIEF_MAX_LINES:
+        out.append(f"lines: {len(lines)} > {BRIEF_MAX_LINES}")
+    for heading in BRIEF_SECTIONS:
+        if not brief_section(text, heading):
+            out.append(f"section: {heading} is missing or empty")
+    rows = [l for l in brief_section(text, "## Approaches") if l.startswith("|")]
+    body = [r for r in rows[2:]]
+    if not 3 <= len(body) <= 7:
+        out.append(f"approaches: {len(body)} criterion rows, need 3 to 7")
+    for row in body:
+        label = row.strip().strip("|").split("|")[0].strip()
+        if "," in label or " and " in label or "/" in label:
+            out.append(f"approaches: the row {label!r} joins two criteria")
+    header = rows[0].strip().strip("|").split("|") if rows else []
+    if not 3 <= len(header) <= 4:
+        out.append(f"approaches: {max(len(header) - 1, 0)} approaches, need 2 or 3")
+    if rows and "(recommended)" not in header[1].lower():
+        out.append("approaches: the recommended approach is not the first column")
+    for line in brief_section(text, "## Components"):
+        if len(re.findall(r"`[^`]+`\s*\((?:new|changed)\)", line)) > 1 or ";" in line:
+            out.append(f"components: more than one path on a line: {line.strip()[:60]}")
+    reqs = re.findall(r"(?m)^- (R\d+) \((must|should)\)", text)
+    if not reqs:
+        out.append("requirements: no `- R1 (must) …` line")
+    for rid, prio in reqs:
+        if prio == "must" and not re.search(rf"(?m)^\s+- {rid}\.\d+ ", text):
+            out.append(f"requirements: {rid} is a must with no criterion")
+    if "- Open questions: none" not in text:
+        out.append("risks: `- Open questions: none` is missing")
+    return out
 
 
 class CheckRules(unittest.TestCase):
@@ -205,6 +269,52 @@ class HashNormalisation(unittest.TestCase):
         _, spec = patched(CASES["spec_requirement_changed"])
         self.assertNotEqual(documented_hash(spec), load(PLAN)["spec_sha256"])
         self.assertEqual(check_case("spec_requirement_changed").returncode, 2)
+
+    def test_a_continuation_line_under_a_requirement_changes_the_hash(self) -> None:
+        """K7: a requirement wrapped onto a second line is hashed with that line, so adding, changing
+        or removing the continuation makes `check` report the spec as changed, and names the id."""
+        spec = SPEC.read_text(encoding="utf-8")
+        first = next(l for l in spec.split("## Requirements\n", 1)[1].splitlines() if l.startswith("- R1 (must)"))
+        for extra in ("  and the export also holds every customer's home address",
+                      "and the export also holds every customer's home address"):       # indented or lazy
+            with self.subTest(extra=extra):
+                wrapped = spec.replace(first + "\n", first + "\n" + extra + "\n", 1)
+                self.assertNotEqual(wrapped, spec)
+                self.assertNotEqual(documented_hash(wrapped), load(PLAN)["spec_sha256"])
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = write_case(tmp, load(PLAN), wrapped)
+                    p = run("check", str(path), cwd=tmp)
+                    self.assertEqual(p.returncode, 2, p.stdout)
+                    self.assertIn("R1", p.stdout)
+                    self.assertEqual(run("stamp", str(path), cwd=tmp).returncode, 0)
+                    self.assertEqual(load(path)["spec_sha256"], documented_hash(wrapped))
+                    self.assertEqual(run("check", str(path), cwd=tmp).returncode, 0, "stamped with the wrapped line")
+                    changed = wrapped.replace("home address", "work address")
+                    (Path(tmp) / "v2-spec.md").write_text(changed, encoding="utf-8")
+                    self.assertEqual(run("check", str(path), cwd=tmp).returncode, 2, "an edit to the continuation counts")
+        # a line after a blank line is not part of the requirement, and neither is a heading
+        apart = spec.replace(first + "\n", first + "\n\nA note for readers, not a requirement.\n", 1)
+        self.assertEqual(documented_hash(apart), documented_hash(spec))
+
+    def test_the_v1_goldens_are_byte_identical(self) -> None:
+        """K7 changes the /2 spec hash only: every magician.plan/1 fixture still renders to its golden bytes."""
+        seen = 0
+        for src in sorted(FIX.glob("*.json")):
+            plan = load(src)
+            golden = src.with_suffix(".md")
+            if not isinstance(plan, dict) or plan.get("schema") != "magician.plan/1" or not golden.is_file():
+                continue
+            p = run("md", str(src))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(p.stdout.encode("utf-8"), golden.read_bytes(), src.name)
+            flow = src.with_suffix(".workflow.js")
+            if flow.is_file():
+                w = run("workflow", str(src))
+                self.assertEqual(w.stdout.encode("utf-8"), flow.read_bytes(), flow.name)
+            seen += 1
+        self.assertGreaterEqual(seen, 1)
+        self.assertEqual(load(PLAN)["spec_sha256"], documented_hash(SPEC.read_text(encoding="utf-8")),
+                         "the /2 fixture has no wrapped requirement, so its stored hash is unchanged")
 
     def test_ids_sort_by_number_so_line_order_does_not_matter(self) -> None:
         spec = SPEC.read_text(encoding="utf-8")
@@ -423,9 +533,49 @@ class SpecFormatExamples(unittest.TestCase):
     def test_the_m_example_fits_the_brief_and_the_example_budget(self) -> None:
         lines = self.example.split("\n")
         self.assertLessEqual(len(lines), 60, "an M brief is at most 60 lines")
-        self.assertLessEqual(len(lines), 40, "the reference keeps its example compact")
+        # W11 (final flow critic F11): the example reached 40 lines by joining two criteria in one table
+        # row and two files on one Components line. It is now written one fact per line, and the lint
+        # below holds it to that, so the compact bound moved from 40 to 45.
+        self.assertLessEqual(len(lines), 45, "the reference keeps its example compact")
         self.assertLessEqual(len(self.m_template.split("\n")), 60)
         self.assertIn("at most 60 lines", self.text)
+        self.assertIn(f"A complete brief of {len(lines)} lines", self.text, "the reference states its example's real length")
+
+    def test_the_brief_lint_passes_the_example_and_a_real_brief(self) -> None:
+        self.assertEqual(brief_problems(self.example), [])
+        real = REAL_BRIEF.read_text(encoding="utf-8")
+        self.assertEqual(brief_problems(real), [], "a realistic M brief fits the 60-line cap with one fact per line")
+        # the real brief is not a toy: three approaches, a user-facing section, five requirements
+        self.assertGreaterEqual(len(real.rstrip("\n").split("\n")), 50)
+        self.assertIn("## Users and stories\n", real)
+        self.assertGreaterEqual(len(re.findall(r"(?m)^- R\d+ \((?:must|should)\)", real)), 5)
+        for line in re.findall(r"(?m)^\s*- R\d+\.\d+ (.*)$", real):
+            self.assertRegex(line, EARS)
+
+    def test_the_brief_lint_refuses_the_ways_a_brief_hides_its_length(self) -> None:
+        real = REAL_BRIEF.read_text(encoding="utf-8")
+        long = real.replace("## Assumptions\n", "## Assumptions\n- a\n- b\n", 1)
+        self.assertEqual(len(long.rstrip("\n").split("\n")), 61)
+        self.assertEqual(brief_problems(long), ["lines: 61 > 60"])
+        joined = self.example.replace("| Rows supported | any | about 10,000 |\n", "", 1).replace(
+            "| Effort | about 1 day, 3 files |", "| Rows supported, effort | any, about 1 day |", 1)
+        self.assertNotEqual(joined, self.example)
+        problems = brief_problems(joined)
+        self.assertTrue(any("joins two criteria" in p for p in problems), problems)
+        self.assertTrue(any("criterion rows" in p for p in problems), problems)
+        packed = self.example.replace("report rows to CSV lines\n- `src/app", "report rows to CSV lines; `src/app", 1)
+        self.assertNotEqual(packed, self.example)
+        self.assertTrue(any("more than one path" in p for p in brief_problems(packed)))
+        self.assertTrue(any("is missing or empty" in p for p in brief_problems(self.example.replace("## Assumptions\n", "", 1))))
+
+    def test_the_reference_states_the_one_fact_per_line_rule_and_the_criteria_count(self) -> None:
+        self.assertIn("one criterion per table row, one path per Components line", self.text)
+        self.assertIn("Count the lines of the file (`wc -l`)", self.text)
+        self.assertIn("three to seven rows, one criterion each", self.text)
+        companion = (ROOT / "skills" / "spec" / "references" / "visual-companion.md").read_text(encoding="utf-8")
+        self.assertIn("Three to seven criteria", companion)
+        self.assertNotIn("Five to seven criteria", companion)
+        self.assertIn("count them with `wc -l`", SPEC_RUBRIC.read_text(encoding="utf-8"))
 
     def test_every_criterion_in_the_reference_is_ears(self) -> None:
         seen = 0

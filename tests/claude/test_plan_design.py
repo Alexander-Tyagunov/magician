@@ -141,10 +141,16 @@ class TargetsAndMotionTests(unittest.TestCase):
         tl = re.search(r"\n\.tl\{([^}]*)\}", SRC).group(1)
         self.assertRegex(tl, r"min-height:(4[4-9]|[5-9]\d)px")
 
-    def test_the_helper_opens_from_a_header_button_not_a_floating_one(self) -> None:
+    def test_the_helper_opens_from_a_toolbar_button_not_a_floating_one(self) -> None:
+        """6.0.0 final: the header holds only the plan decision (Reject and the approve buttons), so
+        it stays one row at 1440 with three approve actions; Ask Claude and Show plan document sit
+        in the controls row under it. Still a labelled in-flow button, never a floating one."""
         self.assertNotIn("helper-fab", SRC)
         header = SRC.split('<header class="top">')[1].split("</header>")[0]
-        self.assertIn('<button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>', header)
+        self.assertEqual(re.findall(r'<button[^>]* id="(\w+)"', header), ["reject", "approvebuild", "approvestay", "approveplan"])
+        controls = SRC.split('<div class="controls">')[1].split("</div>")[0]
+        self.assertIn('<button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>', controls)
+        self.assertIn('<button class="btn" id="showmd" aria-haspopup="dialog">Show plan document</button>', controls)
         helper = re.search(r"\n\.helper\{([^}]*)\}", SRC).group(1)
         self.assertIn("position:sticky", helper, "the panel is a docked column")
         self.assertNotIn("position:fixed", helper)
@@ -249,11 +255,47 @@ class LiveLoopA11yTests(unittest.TestCase):
         self.assertIn("const off=busy||link.readOnly||link.answered;", SRC)
         for act in ("approve", "change", "edit", "defer"):
             self.assertRegex(SRC, r'data-act="%s"[^>]*\'\+\(off\?\' disabled\':\'\'\)' % act, f"{act} button is disabled, not just styled")
-        self.assertIn("$('#approveplan').disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly;", SRC)
+        # every approve button the page shows follows the same rule (A15: there are up to three)
+        self.assertIn("approveButtons().forEach(b=>{b.disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly;", SRC)
+        self.assertIn("const approveButtons=()=>OPTIONS.map(o=>document.getElementById(APPROVE_IDS[o]));", SRC)
         self.assertIn("$('#reject').disabled=link.readOnly||PLAN.status==='approved'||PLAN.status==='rejected';", SRC)
         self.assertIn("$('#helpersend').disabled=link.readOnly;", SRC)
         self.assertIn("if(s.review.status==='revising'||link.readOnly||link.answered) return;", SRC, "keyboard shortcuts respect the same gate")
         self.assertIn(".btn:disabled{opacity:.38;cursor:default;pointer-events:none}", SRC)
+
+    def test_approve_actions_and_their_event_choices(self) -> None:
+        """A15/A11: Approve plan = approve (id #approveplan, unchanged), Approve, stay on this branch
+        = approve-stay, Approve and build = approve-build (hidden unless the companion offers it).
+        At most three approve buttons; the choice travels in the plan.approved event."""
+        header = SRC.split('<header class="top">')[1].split("</header>")[0]
+        self.assertEqual(re.findall(r'<button class="btn[^"]*" id="(\w+)" data-approve="([a-z-]+)"( hidden)?>([^<]+)</button>', header), [
+            ("approvebuild", "approve-build", " hidden", "Approve and build"),
+            ("approvestay", "approve-stay", "", "Approve, stay on this branch"),
+            ("approveplan", "approve", "", "Approve plan"),
+        ])
+        self.assertIn("const APPROVE_IDS={'approve':'approveplan','approve-stay':'approvestay','approve-build':'approvebuild'};", SRC)
+        self.assertIn("emit({type:'plan.approved',steps:map,choice:choice});", SRC)
+        self.assertIn("return o.includes('approve')?o:['approve','approve-stay']", SRC, "without the companion's list: the two default buttons")
+        self.assertIn(".btn[hidden]{display:none}", SRC, "a hidden button is not shown although .btn sets display")
+
+    def test_an_answer_in_the_terminal_reaches_the_page_through_the_state(self) -> None:
+        """A14: GET state and the stream carry the server's view of the gate; the page turns
+        read-only and says so with no click, and comes alive again when the gate reopens (K1)."""
+        self.assertIn("const m=g.source==='chat'?'Answered in the terminal':'Answered on another page'; sendNote(m);", SRC)
+        self.assertIn("else if(g&&g.state==='open'&&link.gateClosed){link.gateClosed=false; link.answered=false; link.sentFinal=false; link.readOnly=false; sendNote('')}", SRC)
+
+    def test_touch_rows_map_cue_node_focus_and_sticky_detail(self) -> None:
+        """V7: a step row is a 44 px target on a touch screen. V8: a map wider than its box says so,
+        and keyboard focus on a node has its own cue (an offset outline and an ink edge), not the
+        accent edge of "touched by the selected step". V9: the detail card follows the scroll on
+        a wide screen instead of leaving the right column empty."""
+        self.assertIn(".steptable tbody tr{height:44px}", SRC.split("@media (pointer:coarse){")[1].split("\n")[0])
+        self.assertIn('<p class="hint maphint" id="maphint" hidden>', SRC)
+        self.assertIn("h.hidden=!(m.scrollWidth>m.clientWidth+1)", SRC)
+        self.assertIn(".node:focus-visible{outline:2px solid var(--accent);outline-offset:3px}", SRC)
+        self.assertIn(".node:focus-visible>rect{stroke:var(--ink);stroke-width:2}", SRC)
+        self.assertNotIn(".node:focus>rect{stroke:var(--accent)", SRC)
+        self.assertIn('@media (min-width:1008px){html:not([data-view="present"]) #detail{position:sticky;top:var(--s3);max-height:calc(100vh - 24px);overflow:auto}}', SRC)
 
     def test_what_changed_table_is_a_real_table_with_headers(self) -> None:
         self.assertIn('<table class="changes"><thead><tr><th>Field</th><th>v', SRC)
@@ -307,7 +349,9 @@ class LayoutSourceTests(unittest.TestCase):
     def test_single_column_below_1008_and_fewer_columns_below_720(self) -> None:
         narrow = re.search(r"@media \(max-width:1007px\)\{(.*)\}\n", SRC).group(1)
         self.assertIn(".main{grid-template-columns:minmax(0,1fr)}", narrow)
-        self.assertIn(".lcol{display:contents}.steps{order:1}#detail{order:2}", narrow, "the table comes first, then the detail")
+        # .rcol wraps the detail card (it bounds the sticky card on a wide screen, V9); both columns dissolve here
+        self.assertIn(".lcol,.rcol{display:contents}.steps{order:1}#detail{order:2}", narrow, "the table comes first, then the detail")
+        self.assertIn('<div class="rcol">\n  <section class="card detail" id="detail"', SRC)
         self.assertIn("@media (max-width:719px){.steptable .opt{display:none}}", SRC)
 
     def test_the_transport_lives_in_present_mode(self) -> None:

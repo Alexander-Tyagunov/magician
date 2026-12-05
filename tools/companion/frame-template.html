@@ -55,6 +55,7 @@ hr{border:0;border-top:1px solid var(--line);margin:var(--s5) 0}
 .vc-word{font-weight:600}
 .vc-meta{color:var(--ink-2)}
 .vc-status{margin-left:auto;font-size:13px;color:var(--ink-3)}
+.vc-status:empty{display:none}
 .vc-status[data-state="ok"]{color:var(--ok)}
 .vc-status[data-state="warn"]{color:var(--warn)}
 .vc-status[data-state="picked"]{color:var(--ink)}
@@ -68,6 +69,7 @@ main{flex:1;min-width:0;max-width:1120px;margin:0 auto;padding:var(--s5) var(--s
 .vc-gate-title{font-weight:600}
 .vc-gate-form{display:flex;flex:1;gap:var(--s2);min-width:240px;margin:0}
 .vc-gate-form input{flex:1;min-width:0}
+.vc-gate-actions{display:inline-flex;flex-wrap:wrap;gap:var(--s2)}
 .vc-gate-note{flex-basis:100%;font-size:13px;color:var(--ink-3)}
 .vc-gate-note:empty{display:none}
 .vc-gate-note[data-state="ok"]{color:var(--ok)}
@@ -85,6 +87,9 @@ button:hover,.button:hover{background:var(--sunk)}
 button.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent);font-weight:600}
 button.primary:hover{background:var(--accent)}
 button:disabled{color:var(--ink-3);border-color:var(--line);cursor:default}
+button.primary:disabled,button.primary:disabled:hover{background:var(--sunk);border-color:var(--line);font-weight:400}
+button:disabled:hover{background:var(--surface)}
+input[type=text]:disabled{border-color:var(--line);background:var(--sunk);color:var(--ink-3)}
 input[type=radio],input[type=checkbox]{accent-color:var(--accent);margin:0}
 input[type=text],textarea{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-ctl);min-height:32px;padding:var(--s1) var(--s2)}
 label{cursor:pointer}
@@ -142,6 +147,8 @@ table.compare label:has(input:checked){color:var(--accent)}
 @media (pointer:coarse){button,.button,input[type=text]{min-height:44px}}
 @media (max-width:720px){
   .vc-shell{display:block}
+  [data-vc-chrome] .vc-shell{display:flex;flex-direction:column}
+  .vc-gate-form{flex-basis:100%}
   table.compare,table.compare thead,table.compare tbody,table.compare tr,table.compare th,table.compare td{display:block}
   table.compare colgroup{display:none}
   table.compare tbody th{width:auto;padding-bottom:0;border-top:1px solid var(--line-strong);font-weight:600;color:var(--ink)}

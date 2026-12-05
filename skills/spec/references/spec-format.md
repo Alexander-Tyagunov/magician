@@ -20,7 +20,7 @@ Contents: Size decides the content · Requirements and acceptance criteria · M:
 | Error Handling, Testing Strategy, Rollout | | only after a risk bump | required |
 
 - **XS and S** write no spec. The request is the requirement.
-- **M** is the Design brief: at most 60 lines, so it reads on one screen. It is the same single approval as before. The extra sections add no gate and no question.
+- **M** is the Design brief: at most 60 lines, so it reads on one screen. Count the lines of the file (`wc -l`); do not estimate. Keep one fact per line: one criterion per table row, one path per Components line. A brief that passes 60 lines that way has too many requirements for one brief: say so and write the L spec. It is the same single approval as before. The extra sections add no gate and no question.
 - **L** is the Spec: every row, at the length the risk needs.
 
 ## Requirements and acceptance criteria
@@ -74,7 +74,9 @@ Recommended: <approach A>, because <one sentence>.
 
 | | <Approach A> (recommended) | <Approach B> |
 |---|---|---|
-| <criterion> | … | … |
+| <criterion 1> | … | … |
+| <criterion 2> | … | … |
+| <criterion 3> | … | … |
 
 ## Architecture
 <the recommended approach in 3–6 lines: components added or changed, and the main flow>
@@ -94,11 +96,11 @@ Recommended: <approach A>, because <one sentence>.
 - Open questions: none
 ```
 
-In a brief, Problem and Success metric are one field each in the header. Add `## Users and stories` after the goals when the feature is user-facing: one line per story, "As <who> I want <what> so that <why>". Add Error Handling, Testing Strategy and Rollout from the L format only when triage applied a risk bump. Open questions must read `none` at the gate: resolve each one in the Clarify step or turn it into an assumption.
+The table has three to seven rows, one criterion each: the rows that separate the approaches. The decision screen shows the same rows. In a brief, Problem and Success metric are one field each in the header. Add `## Users and stories` after the goals when the feature is user-facing: one line per story, "As <who> I want <what> so that <why>". Add Error Handling, Testing Strategy and Rollout from the L format only when triage applied a risk bump. Open questions must read `none` at the gate: resolve each one in the Clarify step or turn it into an assumption.
 
 ### Example
 
-A complete brief. It has all five criterion patterns and one criterion that cites the mockup.
+A complete brief of 43 lines. It has all five criterion patterns and one criterion that cites the mockup. `tests/claude/test_prd_coverage.py` lints it, and a second, longer brief, against the rules above.
 
 ```markdown
 # CSV export — Design brief
@@ -117,7 +119,9 @@ Recommended: a streaming endpoint, because memory stays flat at any row count.
 
 | | Streaming endpoint (recommended) | Build the file in the browser |
 |---|---|---|
-| Rows supported, effort | any, about 1 day | about 10,000, about 0.5 day |
+| Rows supported | any | about 10,000 |
+| Peak memory | 12 MB at any row count | grows with the row count |
+| Effort | about 1 day, 3 files | about 0.5 day, 2 files |
 
 ## Architecture
 `ExportButton` opens `GET /api/reports/export`. The route pipes a CSV stream that reads the report query in pages of 1,000 rows.
@@ -133,7 +137,8 @@ Recommended: a streaming endpoint, because memory stays flat at any row count.
   - R3.1 WHILE the table is empty THE SYSTEM SHALL show the Export button disabled (mockup: reports-toolbar).
 
 ## Components
-- `src/reports/csv/stream.ts` (new): report rows to CSV lines; `src/app/api/reports/export/route.ts` (new): the endpoint
+- `src/reports/csv/stream.ts` (new): report rows to CSV lines
+- `src/app/api/reports/export/route.ts` (new): the export endpoint
 
 ## Assumptions
 - The columns are the table's visible columns: `ReportsTable.tsx` defines no others.

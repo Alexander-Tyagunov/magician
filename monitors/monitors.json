@@ -8,13 +8,13 @@
   {
     "name": "gate-watch-breakdown",
     "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/gate-watch.sh",
-    "description": "Checks the newest open browser gate under .workspace/local/ (its events.jsonl) every second for up to 3 h and prints each new page event once as one gate-event line; moves to the next gate when one closes",
+    "description": "Checks the newest open browser gate under .workspace/local/ (its events.jsonl) every 2 s for up to 3 h; prints gate-watch: listening once at start, then each new page event once as one whole gate-event line; moves to the next gate when one closes",
     "when": "on-skill-invoke:breakdown"
   },
   {
     "name": "gate-watch-spec",
     "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/gate-watch.sh",
-    "description": "Checks the newest open browser gate under .workspace/local/ (its events.jsonl) every second for up to 3 h and prints each new page event once as one gate-event line; moves to the next gate when one closes",
+    "description": "Checks the newest open browser gate under .workspace/local/ (its events.jsonl) every 2 s for up to 3 h; prints gate-watch: listening once at start, then each new page event once as one whole gate-event line; moves to the next gate when one closes",
     "when": "on-skill-invoke:spec"
   }
 ]

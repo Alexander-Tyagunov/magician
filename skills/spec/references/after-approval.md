@@ -1,4 +1,4 @@
-# The close — spec write-up, design-only close, the L commit, sharing
+# The close — spec write-up, design-only close, when the spec is committed, sharing
 
 Read this for step 6 of `/spec`. The approvals are done; nothing here asks the user anything. Placeholder: `<design-dir>` is `.workspace/shared/designs/YYYY-MM-DD-<feature>` (`.workspace/shared/mockups/…` with `--design-only`).
 
@@ -13,17 +13,12 @@ The spec file was approved at the decision gate. Do not ask about it again.
 
 ## When the spec is committed
 
-- **M:** do not commit. The spec ships with the feature. When the build runs in a worktree, `/worktree` commits the spec, the plan folder and the design folder on the feature branch after the plan approval, because a new worktree holds only committed files. When the build stays on the current branch, `/land` stages them with the code.
-- **L:** commit now, because the plan and several build sessions read the spec from the branch.
+One rule for M and L: `/spec` does not commit. The branch is chosen at the plan approval, which comes later, and a spec committed now would sit on the wrong branch when the build goes to a worktree.
 
-```bash
-git add .workspace/shared/specs/YYYY-MM-DD-<feature>.md
-git add .workspace/shared/decisions/YYYY-MM-DD-<feature>-<decision>.md
-git add .workspace/shared/intents/YYYY-MM-DD-<feature>.md
-git commit -m "docs: add spec for <feature>"
-```
-
-Run one `git add` per file, and only for a file that exists: `git add` of a missing path fails and stages nothing. Repeat the decisions line once per decision record. Run the intents line only when `/deliver` wrote an intent file. Stage nothing else. Claude Code asks before each `git add` (only the commit is pre-approved). If the user declines, stop without committing and say the spec is uncommitted.
+- **The build runs in a worktree:** `/worktree` commits the feature's documents on the feature branch after the plan approval, because a new worktree holds only committed files: the spec, the plan folder, the design folder, and for L the decision records under `.workspace/shared/decisions/` and the intent file under `.workspace/shared/intents/`.
+- **The build stays on the current branch:** `/land` stages the same paths with the code.
+- **`.workspace/` is git-ignored (the Private workspace mode of `/setup`):** nothing is committed and nothing can be. The documents stay in the working folder, and the build stays on the current branch, where it can read them.
+- **A standalone `/spec` whose user wants the spec committed now:** say the two commands (`git add <spec path>`, then `git commit`); run them only when asked.
 
 ## Design-only close (`--design-only`)
 

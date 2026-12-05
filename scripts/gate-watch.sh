@@ -1,19 +1,25 @@
 #!/usr/bin/env bash
 # Monitor gate-watch (starts the first time the user runs /magician:spec or /magician:breakdown in
 # a session; monitors/monitors.json has one entry per skill, both run this script).
-# Every 2 s it looks for the newest open browser gate: a gate.json under
-# .workspace/local/<kind>/<name>/state/ (or in the folder MAGICIAN_GATE_STATE names) that says
-# open or paused and has no resolved-<gate> file beside it. It prints each page event of that gate
-# once, as one line that starts with "gate-event: " and holds the stored JSON line: control
-# characters removed, cut at 2,048 bytes. Gate events are decision, approve and feedback lines that
-# name the gate, and for the gate "plan" every step.* and plan.* line.
+# It prints the one line "gate-watch: listening" when it starts, so the session knows a listener
+# is active and need not arm another one. Then, every 2 s, it looks for the newest open browser
+# gate: a gate.json under .workspace/local/<kind>/<name>/state/ (or in the folder
+# MAGICIAN_GATE_STATE names) that says open or paused and has no resolved-<gate> file beside it.
+# It prints each page event of that gate once, as one line that starts with "gate-event: " and
+# holds the WHOLE stored JSON line with control characters removed. The line is never cut: the
+# server caps an event at 8 KiB, and a line over 16 KiB (not written by the server) is skipped and
+# not recorded, exactly as wait-event skips it. Gate events are decision, approve and feedback
+# lines that name the gate, and for the gate "plan" every step.* and plan.* line.
 # A monitor starts once per session, so this one process serves every later gate too: when a gate
 # closes it moves to the next open one. The ids already printed are kept in the file "cursor"
 # beside the log, one per line, under the lock file "cursor.lock". The companion's wait-event
-# reader uses the same two files, so an event is printed by one reader only.
+# reader uses the same two files, so an event is printed by one reader only. An id goes into the
+# cursor only after its whole line was printed.
 # Stops after 3 h (MAGICIAN_GATE_WATCH_MAX_SECONDS shortens that) or at session end; stops after
 # 5,400 checks too, should the clock not move. Prints nothing else. Plain bash; always exits 0.
 export LC_ALL=C
+umask 077   # the cursor holds event ids of a private review: owner only
+MAX_LINE=16384
 
 MAX=${MAGICIAN_GATE_WATCH_MAX_SECONDS:-10800}
 case "$MAX" in ''|*[!0-9]*) MAX=10800 ;; esac
@@ -118,13 +124,16 @@ emit() {
       id=${id%%\"*}
       case "$id" in ''|*[!A-Za-z0-9._-]*) continue ;; esac
       [ -f "$DIR/cursor" ] && grep -qxF -- "$id" "$DIR/cursor" 2>/dev/null && continue
-      printf 'gate-event: %s\n' "${line:0:2048}"
+      # LC_ALL=C: the length is in bytes. An over-long line is not ours: skip it, record nothing.
+      [ "${#line}" -le "$MAX_LINE" ] || continue
+      printf 'gate-event: %s\n' "$line" || continue
       printf '%s\n' "$id" >> "$DIR/cursor" 2>/dev/null
     done
   }
   return 0
 }
 
+printf 'gate-watch: listening\n'
 LOG=""; OFF=0; KEY=""
 SECONDS=0; i=0
 while [ "$i" -lt "$POLLS" ] && [ "$SECONDS" -lt "$MAX" ]; do

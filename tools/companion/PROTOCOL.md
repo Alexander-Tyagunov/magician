@@ -1,7 +1,9 @@
 # Companion server — protocol
 
-Contents: plan mode (start, routes, `POST events`, `state.json`) · gates and the decision loop
-(`wait-event`, first wins, the plugin monitor) · design mode (page, sandboxed screen, `POST event`).
+Contents: plan mode (start, approve buttons and choices, routes, `POST events`, `state.json`, a
+re-plan in the same folder) · gates and the decision loop (`wait-event`, the choices a typed answer
+may use, first wins, the plugin monitor) · design mode (page, sandboxed screen, `POST event`,
+the second button).
 
 The contract between `tools/companion/server.cjs` and its pages: in plan mode the walkthrough page
 `tools/plan-render` renders (`plan.html`), in design mode the `/spec` screens. `/breakdown` starts
@@ -13,17 +15,37 @@ Rules for both modes: the server binds `127.0.0.1` only; every URL carries a per
 request whose `Host` is not `127.0.0.1:<port>` is refused (`403`; a `GET` for `localhost:<port>` is
 redirected to the same path on `127.0.0.1`); a POST needs the server's own `Origin`; no CORS header
 is ever sent; only the documented fields of an event are stored; the process exits after 90 minutes
-without a request and without an open page.
+without a request and without an open page. A `GET` never creates a file or a folder. The state
+folder is owner-only (`0700`) and every file in it is created `0600`: the records hold the URL token
+and the log holds typed text. `<project>` is letters, digits, `.`, `_`, `-` only (at most 64) in
+both modes; `vc-start.sh` and the server refuse any other name before anything is created, and the
+page escapes it wherever it is shown.
 
 # Plan mode
 
 ## Start, record, stop
 
 ```
-tools/companion/vc-start.sh .workspace/shared/plans/<date>-<feature> <project> --plan
+tools/companion/vc-start.sh .workspace/shared/plans/<date>-<feature> <project> --plan [--options <list>]
 ```
 
-prints one JSON object (also kept as `<state>/server.json`):
+It serves a plan of any size. `--options` names the approve buttons of the page, a comma list in
+display order of importance: the first is the primary button; `approve` must be in it.
+
+| option | button on the page | `choice` in the event | meaning for the session |
+|---|---|---|---|
+| `approve` | **Approve plan** (`#approveplan`) | `approve` | the default approval. Under a parent run: build in the worktree. Standalone: stop with the plan |
+| `approve-stay` | **Approve, stay on this branch** (`#approvestay`) | `approve-stay` | approved; do not create a worktree |
+| `approve-build` | **Approve and build** (`#approvebuild`) | `approve-build` | a standalone `/breakdown`: approved, go on to the build in the same turn |
+
+Without `--options` the page shows `approve,approve-stay`. Under a parent run pass
+`--options approve,approve-stay`; standalone pass `--options approve-build,approve,approve-stay`.
+At most these three; a list with another word, a repeat, or without `approve` is refused
+(`{"error":…}` on stderr, exit 1). A page opened from `file://` (static) shows the two default
+buttons and composes the chat line `plan: approved v<n>`, with ` — stay on this branch` for the
+second one.
+
+The start command prints one JSON object (also kept as `<state>/server.json`):
 
 | key | value |
 |---|---|
@@ -39,11 +61,24 @@ prints one JSON object (also kept as `<state>/server.json`):
 `vc-stop.sh <plan-dir>` stops it. The server exits by itself after 90 min without a request and
 without an open event stream. Node ≥ 18, no dependencies.
 
-The server writes `<state_dir>/events.jsonl` and, once, `<state_dir>/resolved-plan` when the plan
-is approved or rejected on the page. Nothing else: `state.json` is written by Claude and only read
-here; `server.json`, `server.pid`, `server.log` (the server's stderr), `gate.json`
-(`{"id":"plan","kind":"plan","status":"open"}`) and a `.gitignore` are written by `vc-start.sh`;
-`cursor` and `cursor.lock` belong to the readers. Nothing is written into the plan folder.
+The server writes `<state_dir>/events.jsonl`, `<state_dir>/gate.json`
+(`{"id":"plan","kind":"plan","status":"open","v":<plan.version>}`) and, once per plan version,
+`<state_dir>/resolved-plan` when the plan is approved or rejected on the page. Nothing else:
+`state.json` is written by Claude and only read here; `server.json`, `server.pid`, `server.log`
+(the server's stderr) and a `.gitignore` are written by `vc-start.sh`; `cursor` and `cursor.lock`
+belong to the readers. Nothing is written into the plan folder.
+
+## A re-plan in the same folder
+
+The gate `plan` belongs to ONE plan version. `gate.json` records it (`v`), and so does every
+answer: `resolved-plan` holds `"v"`, whether a click or `wait-event resolve` wrote it. When
+`plan.json` in the folder has a higher `version` than the answer (a re-plan after an approval or a
+rejection, with a restart of the companion or while it runs), the server moves the old answer, its
+`events.jsonl` and its `cursor` to `<state_dir>/history/v<n>-<time>/` and the gate is open again.
+So an approval of v1 never approves v2, a rejection of v1 never blocks v2, and a reader started for
+v2 waits for a click on v2. The same version stays answered across a restart. A `plan.approved` or
+`plan.rejected` whose `v` is not the version on disk gets `400` (the page shows the newer version
+first).
 
 ## Base and routes
 
@@ -55,24 +90,34 @@ The page detects live mode by the global the server injects before `</head>` of 
 `plan.html`:
 
 ```html
-<script>window.__MAGICIAN_LIVE={"v":<plan.version>,"token":"<token>","base":"<base>","gate":"plan","nonce":"<32 hex>"};</script>
+<script>window.__MAGICIAN_LIVE={"v":<plan.version>,"token":"<token>","base":"<base>","gate":"plan","options":["approve","approve-stay"],"nonce":"<32 hex>"};</script>
 ```
+
+`options` is the `--options` list. The `nonce` is there only when the browser loads the page as a
+top-level document (`Sec-Fetch-Dest: document`, or a client that sends no such header): a request
+for a frame, an image or a script gets the page without it, as in design mode.
 
 and builds every request as `base + "/<route>"`:
 
 | route | method | response |
 |---|---|---|
-| `<base>/` (also `<base>`) | GET | `plan.html`, `text/html`, with the `__MAGICIAN_LIVE` script injected; `Cache-Control: no-store` |
+| `<base>/` (also `<base>`) | GET | `plan.html`, `text/html`, with the `__MAGICIAN_LIVE` script injected; `Cache-Control: no-store`, `X-Frame-Options: DENY`, `Content-Security-Policy: frame-ancestors 'none'`, `Referrer-Policy: no-referrer` |
 | `<base>/plan.json` | GET | the current `plan.json`, `application/json` (reload it when `state.version` changes) |
 | `<base>/plan.md` | GET | the current `plan.md`, `text/markdown` |
-| `<base>/state` | GET | `state.json` as JSON with an `ETag`; `If-None-Match` → `304`. When `state.json` does not exist yet: `{"version": <plan.version>, "status": <plan.status>, "steps": {}}` |
-| `<base>/events-stream` | GET | `text/event-stream`: one `data: <line>` per new `events.jsonl` line (from connection time on) and `data: {"type":"state","state":<state.json>}` on every `state.json` change; a `: ping` comment every 15 s |
+| `<base>/state` | GET | `state.json` as JSON plus the server's own key `gate` (below), with an `ETag`; `If-None-Match` → `304`. When `state.json` does not exist yet: `{"version": <plan.version>, "status": <plan.status>, "steps": {}, "gate": {…}}` |
+| `<base>/events-stream` | GET | `text/event-stream`: one `data: <line>` per new `events.jsonl` line (from connection time on) and `data: {"type":"state","state":<the GET state body>}` on every change of `state.json` or of the gate; a `: ping` comment every 15 s |
 | `<base>/events` | POST | validates and appends one event (below); `200 {"id": "<uuid>"}` |
 
 Everything else under the listener is `404 {"error":"not found"}` — a wrong token, a wrong
 project, a path with `..`, any other file name. A known route with the wrong method is `405` with
 `Allow`. There are no path parameters: the three files are served by fixed name from the plan
 folder, and a name that resolves (symlinks followed) outside that folder is `404`.
+
+`gate` in the state is `{"state":"open"|"resolved","source":null|"page"|"chat","choice":<the answer's choice or null>,"v":<plan.version>}`.
+The server writes it from its own files; a `gate` key inside `state.json` is ignored. This is how
+an answer typed in the terminal reaches an open page with no click: within about a second (stream)
+or at its next poll or reload the page shows **Answered in the terminal** and turns read-only.
+When the gate opens again for a newer plan version, the page's controls come back.
 
 Polling guidance for the page: `GET state` every 2 s while a revision is pending (a step is
 `revising`), every 10 s otherwise; prefer `EventSource(base + "/events-stream")` when available and
@@ -96,7 +141,7 @@ terminal, gets `409`.
 | status | when |
 |---|---|
 | `200 {"id"}` | appended |
-| `400 {"error"}` | not JSON, not an object, wrong `Content-Type`, unknown `type`, missing or wrong field, unknown `step`, `v` not a positive integer, a text field over 2,000 characters |
+| `400 {"error"}` | not JSON, not an object, wrong `Content-Type`, unknown `type`, missing or wrong field, unknown `step`, `v` not a positive integer, a text field over 2,000 characters, a `choice` the page does not show, an answer for a plan version that is not the one on disk |
 | `403` | missing or foreign `Origin` (a sandboxed frame sends `null`), foreign `Host`, a missing or wrong `nonce` (the body's `error` says to reload, or to render a 5.x page again) |
 | `409 {"error":"already answered","gate":"plan","source":"page"\|"chat"}` | the plan was already approved or rejected, on the page or in the terminal. The page shows "Already answered in the terminal" when `source` is `chat` |
 | `404` | wrong token, project or path |
@@ -111,7 +156,7 @@ Accepted `type` values and their fields (anything else in the body is dropped, n
 | `step.change_request` | `step`, `text` | |
 | `step.edit` | `step`, `fields` — non-empty object whose keys ⊆ `intent`, `files`, `verify`, `red.code`; each value a string or a list of strings | |
 | `plan.change_request` | `text` | |
-| `plan.approved` | `steps` — object `{<step id>: approved \| deferred \| edited}` (a `{status}` object per id is accepted too) | |
+| `plan.approved` | `steps` — object `{<step id>: approved \| deferred \| edited}` (a `{status}` object per id is accepted too) | `choice` — `approve` (the default when absent) \| `approve-stay` \| `approve-build`; one of the `--options` in force. Stored in the event and in `resolved-plan`; the reader prints it as `choice` |
 | `plan.rejected` | `reason` | |
 
 Common optional fields: `v` (positive integer; defaults to the current `plan.version`) and `id`
@@ -157,14 +202,14 @@ text for the session is in `skills/breakdown/references/live-loop.md` and
 
 | file | written by | content |
 |---|---|---|
-| `gate.json` | `wait-event open` / `pause` / `done` (design), `vc-start.sh` (plan) | `{"id","kind","title","status"}`: `kind` is `decision`, `approve` or `plan`; `status` is `open`, `paused` or `done`. One open gate at a time. No nonce |
+| `gate.json` | `wait-event open` / `pause` / `done` (design), the server (plan) | `{"id","kind","title","status"}`: `kind` is `decision`, `approve` or `plan`; `status` is `open`, `paused` or `done`. Optional: `"then":"plan"` (design, the second button), `"v"` (plan, the plan version). One open gate at a time. No nonce |
 | `events.jsonl` | the server | one line per page event, append-only |
-| `resolved-<gate>` | the server on `decision`, `approve`, `plan.approved`, `plan.rejected`; or `wait-event resolve` | `{"gate","type","choice","source":"page"\|"chat","event_id","ts"}`. Created exclusively (hard link of a finished temp file, `O_EXCL` as the fallback): whoever creates it first wins |
+| `resolved-<gate>` | the server on `decision`, `approve`, `plan.approved`, `plan.rejected`; or `wait-event resolve` | `{"gate","type","choice","source":"page"\|"chat","event_id","ts"}`, plus `"then":"plan"` and, for the plan gate, `"v"`. Created exclusively (hard link of a finished temp file, `O_EXCL` as the fallback): whoever creates it first wins |
 | `cursor`, `cursor.lock` | every reader | the ids of the events already printed, one per line; changed only while holding the lock (exclusive creation; a lock older than 5 s is stale) |
 
 The nonce of a gate (32 hex characters) exists only in the server process and in the top-level
-page it serves. It is required on every design-mode gate event, is checked on a plan event that
-sends it, is never written to disk or to the log, and stops being handed out when the gate is
+page it serves. It is required on every gate event in both modes, is never written to disk or to
+the log, and stops being handed out when the gate is
 answered. A restart of the server makes new nonces; an old page then gets `403` and says "This page
 is out of date. Reload it."
 
@@ -172,11 +217,27 @@ is out of date. Reload it."
 
 ```
 wait-event <state-dir> --gate <id> [--type decision|approve|feedback|any] [--timeout <s>] [--follow]
-wait-event resolve <state-dir> --gate <id> --choice <c> [--source chat]
-wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>]
+wait-event resolve <state-dir> --gate <id> --choice <c> [--then plan] [--text <t>] [--source chat]
+wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>] [--then plan]
 wait-event pause <state-dir> --gate <id>      wait-event done <state-dir>
 wait-event status <state-dir> [--gate <id>]
+wait-event --help
 ```
+
+`--choice` for a typed answer, by the kind of the gate:
+
+| gate | `--choice` |
+|---|---|
+| approve gate (a mockup: `--kind approve`) | `approve`, `reject` or `change` (a change request typed in the terminal; put its words in `--text`). Each closes the gate; after `change` or `reject` the next screen gets a new gate id |
+| plan gate (`--gate plan`) | `approve`, `approve-stay`, `approve-build` or `reject` (the same words the page's buttons send) |
+| decision gate (`--kind decision`) | the key of the chosen option (its `data-choice` value) |
+
+Another word at an approve or plan gate is a usage error (exit `2`, the allowed words on stderr).
+`--then plan` (decision and approve gates) is the typed form of the second button; see "The second
+button" under design mode. After a typed answer the open page shows **Answered in the terminal**
+by itself (design mode: at once over the WebSocket, and on a reload; plan mode: over the stream, at
+the next poll, and on a reload). A click that arrives after it gets `409` and the page then says
+"Already answered in the terminal".
 
 The reader prints ONE JSON line per event, keys in this order, then the event `id`:
 
@@ -184,8 +245,9 @@ The reader prints ONE JSON line per event, keys in this order, then the event `i
 {"gate":"brief","type":"decision","choice":"b","text":"Stream page by page","source":"page","id":"c8f9…"}
 ```
 
-A plan event (`step.*`, `plan.*`) belongs to the gate `plan` and keeps `v`, `step`, `status`, `note`,
-`reason`, `fields`, `steps` after those keys. `--type` also takes a comma list and plan event types.
+An event of the second button has `"then":"plan"` after `id`. A plan event (`step.*`, `plan.*`)
+belongs to the gate `plan` and keeps `v`, `step`, `status`, `note`, `reason`, `fields`, `steps`
+after those keys; for `plan.approved`, `choice` is `approve`, `approve-stay` or `approve-build`. `--type` also takes a comma list and plan event types.
 
 | exit | meaning |
 |---|---|
@@ -214,8 +276,11 @@ runs, evaluates or opens anything named in an event.
 `scripts/gate-watch.sh` (plugin monitors `gate-watch-breakdown` and `gate-watch-spec`,
 `on-skill-invoke:breakdown` / `on-skill-invoke:spec`; plain bash) follows the newest open gate under
 `.workspace/local/<kind>/<name>/state/` and prints each of its events once as
-`gate-event: <stored line>` (control characters removed, at most 2,048 bytes of payload). It checks
-every 2 s, shares `cursor` and `cursor.lock` with `wait-event`, moves to the next open gate when
+`gate-event: <stored line>`: the whole stored JSON line with control characters removed, never cut
+(the server caps an event at 8 KiB; a line over 16 KiB is not the server's and is skipped without
+being recorded, as `wait-event` skips it). An id goes into `cursor` only after its whole line was
+printed. When it starts it prints the one line `gate-watch: listening`: a session that saw that
+line has a listener and does not arm another one. It checks every 2 s, shares `cursor` and `cursor.lock` with `wait-event`, moves to the next open gate when
 one closes (a monitor starts once per session), and exits after 3 h.
 `MAGICIAN_GATE_STATE=<state_dir>` pins the folder; `MAGICIAN_GATE_WATCH_MAX_SECONDS` shortens the
 cap (tests). Plugin monitors run only in interactive sessions.
@@ -229,8 +294,8 @@ now `404`.
 
 | route (under `url_base`) | method | response |
 |---|---|---|
-| `/v<n>/` | GET | **The page.** The frame (`frame-template.html`): header, gate controls, and the newest screen of the set (or `?screen=<file>`) in `<iframe sandbox="allow-scripts allow-forms">`. Sent with `X-Frame-Options: DENY` and `frame-ancestors 'none'`. Carries `window.__VC_GATE = {id, kind, title, state, source, nonce}`; the nonce only when the browser loads the page as a top-level document |
-| `/v<n>/<file>` | GET | **A screen**, as the frame loads it: a fragment wrapped in the frame's styles, a full document as it is, other files by type. Sent with `Content-Security-Policy: sandbox allow-scripts allow-forms`. A name that resolves outside the set's folder is `404` |
+| `/v<n>/` | GET | **The page.** `404` for a set that does not exist (nothing is created by a GET), except the newest set's page, which says "No screen yet" until the first screen is written. The frame (`frame-template.html`): header, gate controls, and the newest screen of the set (or `?screen=<file>`) in `<iframe sandbox="allow-scripts allow-forms">`. Sent with `X-Frame-Options: DENY` and `frame-ancestors 'none'`. Carries `window.__VC_GATE = {id, kind, title, state, source, nonce}`; the nonce only when the browser loads the page as a top-level document |
+| `/v<n>/<file>` | GET | **A screen**, as the frame loads it: a fragment wrapped in the frame's styles, a full document as it is, other files by type. Sent with `Content-Security-Policy: sandbox allow-scripts allow-forms`. A name that resolves outside the set's folder, or a set that does not exist, is `404` |
 | `/v<n>/event` | POST | one gate event (below); `200 {"ok":true,"id"}` |
 | `/v<n>/chat` | POST | `{text}` from the opt-in chat panel; own `Origin` required; stored as `{type:"chat", version, text}` |
 | `/v<n>/events.json?since=<line>` | GET | `{cursor, events}`: the log from that line on |
@@ -250,19 +315,46 @@ Same request rules and size cap as plan mode. Body fields (anything else is drop
 
 | `type` | required | optional | closes the gate |
 |---|---|---|---|
-| `decision` | `gate`, `nonce`, `choice` (≤ 200 characters) | `text` (the option's label, ≤ 200) | yes |
-| `approve` | `gate`, `nonce` | | yes |
+| `decision` | `gate`, `nonce`, `choice` (≤ 200 characters) | `text` (the option's label, ≤ 200), `then` | yes |
+| `approve` | `gate`, `nonce` | `then` | yes |
 | `feedback` | `gate`, `nonce`, `text` (≤ 2,000 characters, not blank) | | no |
 
 | status | when |
 |---|---|
 | `200` | stored as `{"id","ts","type","gate","version"[,"choice"][,"text"]}` |
-| `400` | not JSON, wrong `Content-Type`, unknown `type`, a missing or wrong-typed field, `text` too long |
+| `400` | not JSON, wrong `Content-Type`, unknown `type`, a missing or wrong-typed field, `text` too long, a `then` the gate does not offer |
 | `403` | missing or foreign `Origin` or `Host`, missing or wrong `nonce`, unknown `gate` |
 | `409 {"error","gate","source"}` | the gate is already answered (`source` says where), or it is no longer the open gate |
 | `413` | body over 8,192 bytes |
 
+## The second button (`--then plan`)
+
+A standalone `/spec` may offer to go on to the task plan from the page. The session opens the gate
+with `wait-event open <state-dir> --gate <id> --kind decision|approve --then plan`; `gate.json`
+then holds `"then":"plan"` and the page shows two answer buttons:
+
+| gate kind | first button (primary) | second button |
+|---|---|---|
+| `decision` | **Send choice** | **Send choice and plan the tasks** |
+| `approve` | **Approve** | **Approve and plan the tasks** |
+
+The second button posts the same event as the first plus `"then":"plan"`; the stored line, the
+`resolved-<gate>` record and the reader's line carry it (`…,"id":"…","then":"plan"`). `choice` is
+unchanged: the option key at a decision gate, `approve` in the record of an approve gate. A gate
+opened without `--then plan` shows one button and refuses a posted `then` with `400`. Typed in the
+terminal: `wait-event resolve <state-dir> --gate <id> --choice <c> --then plan`. No screen markup
+is involved: a screen is model-written and sandboxed, so it cannot add a button.
+
+## What the page says
+
 After a click the page disables its controls and shows "Sent to Claude, continuing"; it reloads by
 itself when the session writes the next screen or opens the next gate. After an answer in the
-terminal it shows "Already answered in the terminal". After `wait-event done` it shows "Done here.
-You can close this tab."
+terminal it shows "Answered in the terminal" with no click (a click that lost that race gets `409`
+and "Already answered in the terminal"). After `wait-event done` it shows "Done here. You can close
+this tab." The header status shows the connection ("Connected to the session") until an option is
+selected in the screen, then always "Selected: …"; the 404 page shows no status.
+
+The page is a column: header, gate bar, then the screen frame, which takes all the remaining
+height at every window width and scrolls inside. So a long screen (a decision with its full
+Requirements list, a tall mockup) never pushes the gate bar out of the window. Under 720 px the
+feedback field has a row of its own above the answer buttons.

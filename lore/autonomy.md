@@ -76,9 +76,12 @@ owns and controls. Magician versions up to 4.14 added a read-only allow list (an
 `bfs`/`ugrep` binaries **through Bash**; the `Glob`/`Grep` tools come back only via `--tools`/`--allowedTools`,
 when Bash is denied, or in a subagent's `tools:` list. Consequence: a skill whose `allowed-tools` says
 `Read, Grep, Glob` pre-approves nothing Claude actually runs for a search, so in manual mode every `ugrep`/
-`bfs`/`rg`/`grep`/`find` call prompts (auto mode is unaffected — reads are auto-approved). Skills therefore
-carry read-only `Bash(ugrep *)`, `Bash(bfs *)`, `Bash(rg *)`, `Bash(grep *)`, `Bash(find *)` grants next to
-`Grep, Glob` (kept for sessions that restore the tools), and the destructive guard still screens `-exec`
+`rg`/`grep` call prompts (auto mode is unaffected — reads are auto-approved). Skills therefore
+carry read-only `Bash(ugrep *)`, `Bash(rg *)`, `Bash(grep *)` grants next to
+`Grep, Glob` (kept for sessions that restore the tools). No skill pre-approves `find` or `bfs`: both can
+run a command (`-exec`) and delete files (`-delete`), so a pre-approved `find` is a pre-approved shell.
+List files with `Glob`, or with `rg --files -g '<glob>'` when `Glob` is absent; a `find` or `bfs` call goes
+through the normal permission prompt. The destructive guard still screens `rg --pre`, `-exec`, `-delete`
 and redirect shapes. Agents are unaffected: a subagent `tools:` list that names `Grep`/`Glob` restores them.
 
 **Retrieve, don't grind.** When a repository has a **knowledge-graph** index, `kg query`/`blast`/`neighbors`

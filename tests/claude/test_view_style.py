@@ -21,9 +21,11 @@ One token block is shared by the frame and the plan page; a test keeps the two c
 from __future__ import annotations
 
 import colorsys
+import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -722,6 +724,212 @@ class BrowserRuleTests(unittest.TestCase):
         self.assertTrue(got["text"].startswith("+ "))
         self.assertNotEqual(got["dash"], "none")
         self.assertEqual(got["width"], "2px")
+
+
+DECISION_SCREEN = """<h1>Export: pick an approach</h1>
+<form><table class="compare"><colgroup><col><col class="pick"><col></colgroup>
+<thead><tr><th scope="col">Criterion</th>
+<th scope="col"><label data-choice="a" data-text="Buffer, then send"><input type="radio" name="approach" value="a" checked> Buffer, then send <span class="note">Recommended</span></label></th>
+<th scope="col"><label data-choice="b" data-text="Stream page by page"><input type="radio" name="approach" value="b"> Stream page by page</label></th></tr></thead>
+<tbody><tr><th scope="row">Memory</th><td data-option="Buffer">180 MB</td><td data-option="Stream">12 MB</td></tr></tbody></table></form>
+<h2>Requirements</h2>
+<table><thead><tr><th scope="col">Id</th><th scope="col">Requirement and acceptance criteria</th></tr></thead><tbody>
+""" + "".join(f'<tr><th scope="row">R{i}</th><td>(must) The export keeps column {i}.<br>R{i}.1 WHEN a row has column {i} THE SYSTEM SHALL write it.</td></tr>\n' for i in range(1, 41)) + "</tbody></table>\n"
+
+MOCKUP_SCREEN = "<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Mockup</title></head><body style='margin:0;font:16px system-ui'>" \
+    + "".join(f"<section style='height:400px;border-bottom:1px solid #999;padding:16px'>Section {i}</section>" for i in range(1, 13)) + "</body></html>"
+
+NODE_BIN = shutil.which("node")
+VC_START = ROOT / "tools" / "companion" / "vc-start.sh"
+VC_STOP = ROOT / "tools" / "companion" / "vc-stop.sh"
+WAIT_EVENT = ROOT / "tools" / "companion" / "wait-event"
+BASH_BIN = "/bin/bash" if os.path.exists("/bin/bash") else (shutil.which("bash") or "bash")
+
+
+@unittest.skipIf(sync_playwright is None, "playwright is not importable")
+@unittest.skipUnless(os.path.exists(CHROME), "no Chrome at " + CHROME)
+@unittest.skipIf(NODE_BIN is None, "node is not installed; the companion needs Node >= 18")
+class CompanionBrowserTests(unittest.TestCase):
+    """The real companion (vc-start.sh, wait-event) in a real browser: the layout defects of the
+    final visual review (V1, V4, V5, V6), the long decision screen (W4), the second button (A11)
+    and an answer typed in the terminal (A14)."""
+
+    REL = ".workspace/shared/designs/2026-12-05-export"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.pw = sync_playwright().start()
+        cls.browser = cls.pw.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.browser.close()
+        cls.pw.stop()
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="magician-vc-browser-"))
+        p = subprocess.run([BASH_BIN, str(VC_START), self.REL, "demo"], cwd=self.tmp, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.info = json.loads(p.stdout)
+        self.state = self.tmp / self.info["state_dir"]
+        self.screens = self.tmp / self.REL / "screens" / "v1"
+        self.url = self.info["url_base"] + "/v1/"
+        self.pages = []
+
+    def tearDown(self) -> None:
+        for page in self.pages:
+            page.close()
+        subprocess.run([BASH_BIN, str(VC_STOP), self.REL], cwd=self.tmp, capture_output=True, timeout=30)
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def screen(self, name: str, text: str) -> None:
+        self.screens.mkdir(parents=True, exist_ok=True)
+        (self.screens / name).write_text(text, encoding="utf-8")
+
+    def gate(self, *args: str) -> subprocess.CompletedProcess:
+        p = subprocess.run([NODE_BIN, str(WAIT_EVENT), *args], capture_output=True, text=True, timeout=30)
+        return p
+
+    def open(self, width: int, height: int, url: str | None = None, touch: bool = False, scheme: str = "light"):
+        ctx = self.browser.new_context(viewport={"width": width, "height": height}, has_touch=touch, color_scheme=scheme)
+        page = ctx.new_page()
+        self.pages.append(ctx)
+        page.goto(url or self.url)
+        page.wait_for_timeout(500)
+        return page
+
+    BOX = "(s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return {top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width, height: r.height}; })"
+
+    def test_the_screen_frame_fills_the_page_at_every_width(self) -> None:
+        """V1: at 720 px and narrower the frame was 150 px high (the flex chain was broken)."""
+        self.screen("mockup.html", MOCKUP_SCREEN)
+        self.assertEqual(self.gate("open", str(self.state), "--gate", "mockup", "--kind", "approve").returncode, 0)
+        for width, height in ((390, 844), (700, 900), (720, 900), (721, 900), (1440, 900)):
+            with self.subTest(width=width):
+                page = self.open(width, height, touch=width == 390)
+                frame = page.evaluate(f"{self.BOX}('#__vc_screen')")
+                gate = page.evaluate(f"{self.BOX}('#__vc_gate')")
+                self.assertGreater(frame["height"], height * 0.55, "the screen frame is collapsed")
+                self.assertAlmostEqual(frame["bottom"], height, delta=1, msg="the frame ends at the bottom of the window")
+                self.assertAlmostEqual(frame["top"], gate["bottom"], delta=1)
+                self.assertEqual(page.evaluate("document.documentElement.scrollHeight - window.innerHeight"), 0, "the page itself does not scroll")
+                self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - window.innerWidth"), 0)
+                inner = next(f for f in page.frames if f != page.main_frame)
+                self.assertGreater(inner.evaluate("document.documentElement.scrollHeight"), 4000, "the tall mockup scrolls inside the frame")
+
+    def test_feedback_field_has_its_own_row_on_a_narrow_window(self) -> None:
+        """V6: at 390 the field was 125 px wide and its placeholder was cut."""
+        self.screen("mockup.html", MOCKUP_SCREEN)
+        self.gate("open", str(self.state), "--gate", "mockup", "--kind", "approve", "--then", "plan")
+        page = self.open(390, 844, touch=True)
+        field = page.evaluate(f"{self.BOX}('#__vc_gate_text')")
+        send = page.evaluate(f"{self.BOX}('#__vc_gate_send')")
+        ok = page.evaluate(f"{self.BOX}('#__vc_gate_ok')")
+        then = page.evaluate(f"{self.BOX}('#__vc_gate_then')")
+        self.assertGreater(field["width"], 200)
+        self.assertGreaterEqual(ok["top"], field["bottom"], "the answer buttons sit under the field")
+        self.assertGreaterEqual(min(ok["height"], then["height"], send["height"], field["height"]), 44, "touch targets")
+        self.assertLessEqual(max(ok["right"], then["right"], send["right"]), 390)
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - window.innerWidth"), 0)
+        wide = self.open(1440, 900)
+        self.assertAlmostEqual(wide.evaluate(f"{self.BOX}('#__vc_gate_ok')")["top"], wide.evaluate(f"{self.BOX}('#__vc_gate_send')")["top"], delta=1,
+                               msg="one row on a wide window")
+
+    def test_selection_wins_over_the_connection_message_and_empty_pages_say_nothing_false(self) -> None:
+        """V5: with a preselected option the header said "Connected…" or "Selected: …" depending on
+        which arrived last; the 404 and the empty page said "Nothing selected yet"."""
+        empty = self.open(1440, 900)
+        self.assertIn("No screen yet", empty.text_content("main"))
+        self.assertNotIn("Nothing selected", empty.text_content(".vc-head"))
+        missing = self.open(1440, 900, url=self.info["url_base"] + "/v1/none.html")
+        self.assertIn("Page not found", missing.text_content("main"))
+        self.assertFalse(missing.is_visible("#__vc_selection"), "a page with no session behind it shows no status")
+        self.screen("decision.html", DECISION_SCREEN)
+        self.gate("open", str(self.state), "--gate", "brief", "--kind", "decision")
+        for width in (1440, 390, 1440, 390):
+            with self.subTest(width=width):
+                page = self.open(width, 844)
+                page.wait_for_timeout(700)
+                self.assertEqual(page.text_content("#__vc_selection"), "Selected: Buffer, then send")
+                self.assertFalse(page.is_disabled("#__vc_gate_ok"), "the recommended option can be sent as it is")
+
+    def test_a_long_requirements_list_scrolls_in_the_frame_and_the_gate_bar_stays(self) -> None:
+        """W4: the decision screen lists the requirements with their criteria (40 here). The frame
+        scrolls; the gate bar with Send choice never leaves the window."""
+        self.screen("decision.html", DECISION_SCREEN)
+        self.gate("open", str(self.state), "--gate", "brief", "--kind", "decision", "--then", "plan")
+        for width, height in ((1440, 900), (390, 844)):
+            with self.subTest(width=width):
+                page = self.open(width, height, touch=width == 390)
+                inner = next(f for f in page.frames if f != page.main_frame)
+                self.assertIn("R40.1", inner.text_content("body"))
+                self.assertGreater(inner.evaluate("document.documentElement.scrollHeight - window.innerHeight"), 500, "the list is longer than the frame")
+                inner.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+                page.wait_for_timeout(100)
+                self.assertGreater(inner.evaluate("window.scrollY"), 500, "the frame scrolls")
+                gate = page.evaluate(f"{self.BOX}('#__vc_gate')")
+                self.assertGreaterEqual(gate["top"], 0)
+                self.assertLess(gate["bottom"], height * 0.5, "the gate bar leaves at least half of the window to the screen")
+                for sel in ("#__vc_gate_ok", "#__vc_gate_then"):
+                    box = page.evaluate(f"{self.BOX}({sel!r})")
+                    self.assertTrue(page.is_visible(sel))
+                    self.assertTrue(0 <= box["top"] and box["bottom"] <= height and box["right"] <= width, f"{sel} is outside the window")
+                self.assertEqual(page.evaluate("window.scrollY"), 0)
+
+    def test_the_second_button_sends_then_plan_and_a_disabled_primary_is_readable(self) -> None:
+        """A11: a gate opened with --then plan shows "Send choice and plan the tasks"; its click
+        carries "then":"plan". V4: after the answer the disabled primary button is no longer an
+        accent block with a faint label."""
+        self.screen("decision.html", DECISION_SCREEN)
+        self.gate("open", str(self.state), "--gate", "brief", "--kind", "decision", "--then", "plan")
+        page = self.open(1440, 900)
+        self.assertEqual(page.text_content("#__vc_gate_ok"), "Send choice")
+        self.assertEqual(page.text_content("#__vc_gate_then"), "Send choice and plan the tasks")
+        self.assertEqual(page.evaluate("document.querySelectorAll('#__vc_gate button.primary').length"), 1, "one primary button")
+        page.click("#__vc_gate_then")
+        page.wait_for_function("document.querySelector('#__vc_gate_note').textContent.startsWith('Sent to Claude')", timeout=5000)
+        rd = self.gate(str(self.state), "--gate", "brief", "--timeout", "3")
+        event = json.loads(rd.stdout.splitlines()[0])
+        self.assertEqual((event["type"], event["choice"], event["then"]), ("decision", "a", "plan"))
+        self.assertTrue(page.is_disabled("#__vc_gate_ok") and page.is_disabled("#__vc_gate_then"))
+        for scheme in ("light", "dark"):
+            with self.subTest(scheme=scheme):
+                page.emulate_media(color_scheme=scheme)
+                got = page.evaluate("""(() => { const lum = c => { const v = c.match(/[\d.]+/g).slice(0, 3).map(Number).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+                  const cs = getComputedStyle(document.querySelector('#__vc_gate_ok')); const a = lum(cs.color), b = lum(cs.backgroundColor);
+                  const probe = document.createElement('i'); probe.style.color = 'var(--accent)'; document.body.appendChild(probe); const accent = getComputedStyle(probe).color; probe.remove();
+                  return {ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05), accentFill: cs.backgroundColor === accent}; })()""")
+                self.assertFalse(got["accentFill"], "a disabled button does not keep the accent fill")
+                self.assertGreaterEqual(got["ratio"], 4.5, "disabled label contrast")
+        # an approve gate words the pair as Approve / Approve and plan the tasks; without --then there is one button
+        self.screen("mockup.html", MOCKUP_SCREEN)
+        self.gate("open", str(self.state), "--gate", "mockup", "--kind", "approve", "--then", "plan")
+        page = self.open(1440, 900)
+        self.assertEqual((page.text_content("#__vc_gate_ok"), page.text_content("#__vc_gate_then")), ("Approve", "Approve and plan the tasks"))
+        page.click("#__vc_gate_ok")
+        page.wait_for_function("document.querySelector('#__vc_gate_note').textContent.startsWith('Sent to Claude')", timeout=5000)
+        self.assertNotIn("then", json.loads(self.gate(str(self.state), "--gate", "mockup", "--timeout", "3").stdout.splitlines()[0]))
+        self.gate("open", str(self.state), "--gate", "mockup-2", "--kind", "approve")
+        page = self.open(1440, 900)
+        self.assertFalse(page.is_visible("#__vc_gate_then"))
+
+    def test_an_answer_in_the_terminal_shows_on_the_open_page_without_a_click(self) -> None:
+        """A14: `wait-event resolve` → the open page says "Answered in the terminal" within 3 s
+        and its controls are disabled; a reload says the same."""
+        self.screen("mockup.html", MOCKUP_SCREEN)
+        self.gate("open", str(self.state), "--gate", "mockup", "--kind", "approve")
+        page = self.open(1440, 900)
+        self.assertFalse(page.is_disabled("#__vc_gate_ok"))
+        r = self.gate("resolve", str(self.state), "--gate", "mockup", "--choice", "approve")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        page.wait_for_function("document.querySelector('#__vc_gate_note').textContent === 'Answered in the terminal'", timeout=3000)
+        self.assertTrue(page.is_disabled("#__vc_gate_ok") and page.is_disabled("#__vc_gate_send") and page.is_disabled("#__vc_gate_text"))
+        page.reload()
+        page.wait_for_timeout(400)
+        self.assertEqual(page.text_content("#__vc_gate_note"), "Answered in the terminal")
+        self.assertTrue(page.is_disabled("#__vc_gate_ok"))
+        self.assertEqual([l for l in (self.state / "events.jsonl").read_text().splitlines() if l.strip()] if (self.state / "events.jsonl").exists() else [], [],
+                         "nothing was posted by the page")
 
 
 if __name__ == "__main__":

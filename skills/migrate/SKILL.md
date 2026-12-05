@@ -1,7 +1,7 @@
 ---
 name: migrate
 description: Understands an existing feature, then ports it or swaps its vendor, same UX. Use to port, clone, re-implement, or vendor-swap a feature; not for a new one (/spec).
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Agent, Workflow, AskUserQuestion, Edit(./.workspace/shared/research/**), Edit(./.workspace/local/session-state.md), Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *), mcp__context7__resolve-library-id, mcp__context7__query-docs
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(rg *), Bash(grep *), Agent, Workflow, AskUserQuestion, Edit(./.workspace/shared/research/**), Edit(./.workspace/local/session-state.md), Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *), mcp__context7__resolve-library-id, mcp__context7__query-docs
 argument-hint: "<feature/URL to comprehend> · [port | integrate | audit] · [target app/path]"
 disable-model-invocation: true
 ---
@@ -50,7 +50,7 @@ Non-negotiables in every mode:
 
 **Phase B — CONTRACT.** Research the upgrade and the cost, then write the parity contract at `.workspace/shared/research/<feature>-parity.md`: behavioral parity, UX invariants, budgets, the recommended upgrade decision with its trade-off, the cost delta, the boundary design (anti-corruption layer or target seam map) and the rollback. It lists the findings taken as assumptions. Templates: [`references/parity-contract.md`](references/parity-contract.md). Show it, then call **AskUserQuestion** with header: "Contract" and options: **Approve** (build to this contract), **Stop here** (keep the dossier, write no code). When the contract recommends an upgrade or a vendor, add the alternative it names as a third option, for example "Port as is". This one approval covers the dossier, the upgrade decision and the cost.
 
-**Phase C — DELIVER.** The delivery spine, with no approval asked twice. `/spec` only when the UX changes: the contract is its approved spec, so it shows the mockup gate and nothing else. `/breakdown` takes the dossier and contract paths; its plan approval carries the branch line. `/jira` on request. Then `/build` builds the approved plan without a second go, with the evaluator-optimizer parity loop; `/goal` + `/loop` carry a long unattended run. Engine: [`references/delivery.md`](references/delivery.md), with the mode delta in [`references/port-mode.md`](references/port-mode.md) or [`references/integrate-mode.md`](references/integrate-mode.md).
+**Phase C — DELIVER.** The delivery spine, with no approval asked twice. `/spec --contract <contract path>` only when the UX changes: the contract is its approved spec, so it shows the mockup gate and nothing else. `/breakdown` takes the dossier and contract paths; its plan approval carries the branch line. `/jira` on request. Then `/build` builds the approved plan without a second go, with the evaluator-optimizer parity loop; `/goal` + `/loop` carry a long unattended run. Engine: [`references/delivery.md`](references/delivery.md), with the mode delta in [`references/port-mode.md`](references/port-mode.md) or [`references/integrate-mode.md`](references/integrate-mode.md).
 
 **AUDIT** stops after Phase A: it writes ranked recommendations and changes nothing ([`references/audit-mode.md`](references/audit-mode.md)). It ends with the report and one closing line that says how to act on an item. It asks nothing.
 

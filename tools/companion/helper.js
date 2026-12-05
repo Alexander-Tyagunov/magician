@@ -92,7 +92,9 @@
 
   function connect() {
     ws = new WebSocket(`ws://127.0.0.1:${PORT}${BASE}/`);
-    ws.onopen  = function () { updateBar("Connected to the session", "ok"); };
+    // A selection always wins over the connection message: both orders of "frame loaded" and
+    // "socket open" end with the selection shown.
+    ws.onopen  = function () { if (selectedText) updateBar(selectedText, "picked"); else updateBar("Connected to the session", "ok"); };
     ws.onclose = function () { updateBar("Reconnecting to the session", "warn"); setTimeout(connect, 1500); };
     ws.onerror = function () { ws.close(); };
     ws.onmessage = function (e) {
@@ -126,7 +128,10 @@
   }
 
   // state: "ok" | "warn" | "picked" | undefined. The words carry the meaning; colour only backs them up.
+  let selectedText = null;   // the last "Selected: …" line, shown again after a reconnect
   function updateBar(text, state) {
+    if (state === "picked") selectedText = text;
+    else if (state === "ok" && selectedText) return;
     const bar = document.getElementById("__vc_selection");
     if (!bar) return;
     bar.textContent = text;
@@ -208,9 +213,10 @@
     if (state) n.setAttribute("data-state", state); else n.removeAttribute("data-state");
   }
   function gateEnable(on) {
-    ["__vc_gate_ok", "__vc_gate_send", "__vc_gate_text"].forEach(function (id) {
+    ["__vc_gate_ok", "__vc_gate_then", "__vc_gate_send", "__vc_gate_text"].forEach(function (id) {
       const el = document.getElementById(id);
-      if (el) el.disabled = !on || (id === "__vc_gate_ok" && GATE && GATE.kind === "decision" && !picked);
+      const answers = id === "__vc_gate_ok" || id === "__vc_gate_then";
+      if (el) el.disabled = !on || (answers && GATE && GATE.kind === "decision" && !picked);
     });
   }
   function gatePost(body) {
@@ -241,7 +247,7 @@
     if (!next) { if (GATE) location.reload(); return; }
     if (GATE && GATE.id && next.id === GATE.id && next.state === "resolved") {
       gateEnable(false);
-      if (!gateSent) gateNote(next.source === "chat" ? "Already answered in the terminal" : "Sent to Claude, continuing", next.source === "chat" ? undefined : "ok");
+      if (!gateSent) gateNote(next.source === "chat" ? "Answered in the terminal" : "Sent to Claude, continuing", next.source === "chat" ? undefined : "ok");
       gateSent = true;
       return;
     }
@@ -254,25 +260,35 @@
     const ok = document.getElementById("__vc_gate_ok");
     const form = document.getElementById("__vc_gate_form");
     bar.hidden = false;
+    const then = document.getElementById("__vc_gate_then");
     if (GATE.state === "done") {
-      form.hidden = true; ok.hidden = true;
+      form.hidden = true; ok.hidden = true; if (then) then.hidden = true;
       gateNote("Done here. You can close this tab.");
       return;
     }
     title.textContent = GATE.title || (GATE.kind === "decision" ? "Pick an option in the screen, then send it." : "Approve this screen, or describe a change.");
     ok.textContent = GATE.kind === "decision" ? "Send choice" : "Approve";
+    // The session opened the gate with --then plan: a second button answers and goes on to the task plan.
+    if (then && GATE.then === "plan") {
+      then.textContent = GATE.kind === "decision" ? "Send choice and plan the tasks" : "Approve and plan the tasks";
+      then.hidden = false;
+    }
     if (GATE.state === "resolved") {
       gateSent = true; gateEnable(false);
-      gateNote(GATE.source === "chat" ? "Already answered in the terminal" : "Sent to Claude, continuing", GATE.source === "chat" ? undefined : "ok");
+      gateNote(GATE.source === "chat" ? "Answered in the terminal" : "Sent to Claude, continuing", GATE.source === "chat" ? undefined : "ok");
       return;
     }
     if (!GATE.nonce) { gateEnable(false); gateNote("Open this page in its own tab to answer.", "warn"); return; }
     gateEnable(true);
     if (GATE.state === "paused") gateNote("The session paused this review. An answer here is saved; you can also answer in the terminal.");
-    ok.addEventListener("click", function () {
-      if (GATE.kind === "decision") { if (picked) gateAnswer({ type: "decision", choice: picked.choice, text: picked.text }); }
-      else gateAnswer({ type: "approve" });
-    });
+    function answer(extra) {
+      const body = GATE.kind === "decision" ? (picked ? { type: "decision", choice: picked.choice, text: picked.text } : null) : { type: "approve" };
+      if (!body) return;
+      if (extra) body.then = extra;
+      gateAnswer(body);
+    }
+    ok.addEventListener("click", function () { answer(null); });
+    if (then) then.addEventListener("click", function () { if (GATE.then === "plan") answer("plan"); });
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       const input = document.getElementById("__vc_gate_text");

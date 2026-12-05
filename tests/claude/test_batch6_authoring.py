@@ -550,10 +550,14 @@ class SweepFlowTests(unittest.TestCase):
 
     def test_seal_does_not_pre_approve_push_merge_or_add_all(self) -> None:
         # D11: the push and the merge are the human gate, so they prompt.
+        # Final fix W6: the one staging rule is a document under .workspace/shared/; the feature's own
+        # files, the push and the merge still prompt.
         g = grants("land")
         for entry in g:
             with self.subTest(grant=entry):
-                self.assertNotRegex(entry, r"git push|gh pr merge|git add")
+                self.assertNotRegex(entry, r"git push|gh pr merge|git switch")
+                if "git add" in entry:
+                    self.assertEqual(entry, "Bash(git add .workspace/shared/*)")
         for kept in ("Bash(git commit -m *)", "Bash(gh pr create *)", "Bash(gh pr checks *)", "Bash(gh pr view *)",
                      "Bash(gh run view *)", "Bash(gh run list *)", "Agent", "AskUserQuestion"):
             self.assertIn(kept, g)

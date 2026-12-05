@@ -22,16 +22,19 @@
 //       • outbound (session → browser): append to <state>/outbox.jsonl → broadcast chat_reply/toast
 //       • frames   (session → browser): write .html into screens/v<n>/ → WS reload
 //
-//   plan mode (/breakdown)   server.cjs --plan <plan-dir> <project-name> [state-dir]
+//   plan mode (/breakdown)   server.cjs --plan <plan-dir> [--options <list>] <project-name> [state-dir]
 //     Serves the plan walkthrough (plan.html with live mode injected) under a per-run token path and
 //     relays reviewer events to <state>/events.jsonl; see PROTOCOL.md next to this file for the exact
-//     routes. In plan mode the server writes <state>/events.jsonl and, when the plan is approved or
-//     rejected, <state>/resolved-plan (state.json is Claude's); it prints one JSON line with
-//     pid/port/token on stdout for vc-start.sh to record.
+//     routes. In plan mode the server writes <state>/events.jsonl, <state>/gate.json (the gate "plan"
+//     with the plan version it belongs to) and, when the plan is approved or rejected,
+//     <state>/resolved-plan; an answer to an OLDER plan version is moved to <state>/history/
+//     together with its log and cursor, so it never answers the next version (state.json is
+//     Claude's). It prints one JSON line with pid/port/token on stdout for vc-start.sh to record.
 //
 // <state> defaults to <dir>/state; vc-start.sh passes the matching folder under .workspace/local/.
 // Both modes listen on 127.0.0.1 only, answer only requests whose Host is that address, accept a
 // POST only from their own Origin, send no CORS headers and never serve outside their folder.
+// A GET never creates a file or a folder. Every file the server writes is owner-only (0600).
 
 const http   = require("http");
 const fs     = require("fs");
@@ -43,9 +46,11 @@ const crypto = require("crypto");
 const argv = process.argv.slice(2);
 let PLAN_MODE = false;
 let planFlagDir = null;
+let optionsArg = null;
 const positional = [];
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--plan") { PLAN_MODE = true; planFlagDir = argv[i + 1] || null; i++; }
+  else if (argv[i] === "--options") { optionsArg = argv[i + 1] || ""; i++; }
   else positional.push(argv[i]);
 }
 if (!PLAN_MODE && process.env.MAGICIAN_PLAN_DIR) { PLAN_MODE = true; planFlagDir = process.env.MAGICIAN_PLAN_DIR; }
@@ -55,12 +60,26 @@ const PROJECT_NAME = (PLAN_MODE ? positional[0] : positional[1]) || "project";
 const STATE_ARG    = PLAN_MODE ? positional[1] : positional[2];
 
 if (!BASE_DIR) {
-  console.error("Usage: server.cjs <design-dir> <project-name> [state-dir]\n       server.cjs --plan <plan-dir> <project-name> [state-dir]");
+  console.error("Usage: server.cjs <design-dir> <project-name> [state-dir]\n       server.cjs --plan <plan-dir> [--options <list>] <project-name> [state-dir]");
   process.exit(1);
 }
-if (PLAN_MODE && !/^[A-Za-z0-9._-]+$/.test(PROJECT_NAME)) {
-  console.error("project-name may hold only letters, digits, . _ - (it is part of the plan URL)");
+// Both modes: the name is part of the URL and is shown in the page.
+if (!/^[A-Za-z0-9._-]{1,64}$/.test(PROJECT_NAME)) {
+  console.error("project-name may hold only letters, digits, . _ - (at most 64; it is part of the page URL)");
   process.exit(1);
+}
+
+// Plan mode: which approve buttons the page shows, first = the primary one (PROTOCOL.md).
+const APPROVE_CHOICES = ["approve", "approve-stay", "approve-build"];
+let PLAN_OPTIONS = ["approve", "approve-stay"];
+if (optionsArg !== null) {
+  const list = optionsArg.split(",").map(x => x.trim()).filter(Boolean);
+  const bad = list.filter(x => !APPROVE_CHOICES.includes(x));
+  if (!PLAN_MODE || !list.length || bad.length || new Set(list).size !== list.length || !list.includes("approve")) {
+    console.error("--options (plan mode only) is a comma list of approve, approve-stay, approve-build, without repeats; approve must be in it");
+    process.exit(1);
+  }
+  PLAN_OPTIONS = list;
 }
 
 const DESIGN_DIR  = BASE_DIR;
@@ -74,9 +93,14 @@ const STATE_FILE  = path.join(STATE_DIR, "state.json");     // Claude → page (
 
 if (PLAN_MODE) {
   if (!fs.existsSync(path.join(PLAN_DIR, "plan.json"))) { console.error(`no plan.json in ${PLAN_DIR}`); process.exit(1); }
-  fs.mkdirSync(STATE_DIR, { recursive: true });
 } else {
-  for (const d of [SCREENS_DIR, STATE_DIR]) fs.mkdirSync(d, { recursive: true });
+  fs.mkdirSync(SCREENS_DIR, { recursive: true });   // the shared design folder keeps the user's umask
+}
+// Everything below is private state: the event log holds typed text, the records hold the URL token.
+process.umask(0o077);
+fs.mkdirSync(STATE_DIR, { recursive: true });
+for (const name of ["events.jsonl", "server-info", "gate.json", "cursor"]) {
+  try { fs.chmodSync(path.join(STATE_DIR, name), 0o600); } catch {}
 }
 
 const FRAME_TEMPLATE = PLAN_MODE ? "" : fs.readFileSync(path.join(SCRIPT_DIR, "frame-template.html"), "utf8");
@@ -94,7 +118,7 @@ const touch = () => { lastActivity = Date.now(); };
 
 function appendEvent(obj) {
   const rec = { id: crypto.randomUUID(), ts: Date.now(), ...obj };
-  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n"); } catch {}
+  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n", { mode: 0o600 }); } catch {}
   return rec;
 }
 
@@ -159,7 +183,7 @@ function escapeHtml(s) {
 // Wrap page content in the frame. Function replacers: a "$&" inside a screen must stay literal.
 function framed(content, versionLabel) {
   return FRAME_TEMPLATE
-    .replace(/\{\{PROJECT\}\}/g, () => PROJECT_NAME)
+    .replace(/\{\{PROJECT\}\}/g, () => escapeHtml(PROJECT_NAME))
     .replace(/\{\{VERSION\}\}/g, () => versionLabel)
     .replace("<!-- CONTENT -->", () => content);
 }
@@ -167,7 +191,8 @@ function framed(content, versionLabel) {
 function serve404(res, msg) {
   res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
   const body = `<h1>Page not found</h1>\n<p>${escapeHtml(msg)}</p>\n<p>The link changes each time the companion starts. Ask Claude for the current link.</p>`;
-  res.end(FRAME_TEMPLATE ? framed(body, "v" + latestVersion()) : `<!DOCTYPE html><title>Not found</title><p>${escapeHtml(msg)}</p>`);
+  // No screen and no session behind this page: the header status ("Nothing selected yet") is dropped.
+  res.end(FRAME_TEMPLATE ? framed(body, "v" + latestVersion()).replace(/(<span class="vc-status"[^>]*>)[^<]*/, "$1") : `<!DOCTYPE html><title>Not found</title><p>${escapeHtml(msg)}</p>`);
 }
 
 // Companion chat is opt-in: the /spec skill writes <state>/companion.json {"chat":true}
@@ -201,6 +226,7 @@ function readResolved(id) {
 
 // The gate as the page may know it (no nonce): { id, kind, title, state, source }.
 function gatePublic() {
+  if (PLAN_MODE) syncPlanGate();
   const g = PLAN_MODE ? { id: "plan", kind: "plan", status: "open" } : readJsonFile(path.join(STATE_DIR, "gate.json"));
   if (!g || typeof g !== "object") return null;
   if (g.status === "done") return { id: null, kind: null, title: "", state: "done", source: null };
@@ -212,7 +238,68 @@ function gatePublic() {
     title: clean(typeof g.title === "string" ? g.title : "", 120, true),
     state: res ? "resolved" : (g.status === "paused" ? "paused" : "open"),
     source: res ? (res.source === "chat" ? "chat" : "page") : null,
+    // "plan": the session opened the gate with --then plan, so the page offers the second button.
+    then: (!PLAN_MODE && g.then === "plan") ? "plan" : null,
   };
+}
+
+// Plan mode: the gate "plan" belongs to ONE plan version. gate.json records that version; a
+// resolved-plan marker records the version it answered. When plan.json has moved on (a re-plan
+// after an approval or a rejection, with or without a restart), the old answer is history: the
+// marker, the log and the cursor of that review move to <state>/history/v<n>-<time>/ and the gate
+// is open again. So an old approval never approves the next version, and an old rejection never
+// blocks it. Cheap when nothing changed: one stat of plan.json.
+let planGateSeen = "";
+function syncPlanGate() {
+  if (!PLAN_MODE) return;
+  let stamp;
+  try { const st = fs.statSync(path.join(PLAN_DIR, "plan.json")); stamp = `${st.mtimeMs}:${st.size}`; } catch { return; }
+  const marker = resolvedPath("plan");
+  const gateFile = path.join(STATE_DIR, "gate.json");
+  const key = `${stamp}|${fs.existsSync(marker) ? 1 : 0}|${fs.existsSync(gateFile) ? 1 : 0}`;
+  if (key === planGateSeen) return;
+  const plan = readPlan();
+  if (!plan) return;                       // being written: look again on the next call
+  const cur = planVersion(plan);
+  const g = readJsonFile(gateFile);
+  const gateV = (g && g.id === "plan" && Number.isInteger(g.v)) ? g.v : null;
+  if (fs.existsSync(marker)) {
+    const r = readJsonFile(marker) || {};
+    let answered = Number.isInteger(r.v) ? r.v : gateV;
+    if (answered === null) {
+      // A marker from before versions were recorded: it is older than the plan file when the plan was written again after it.
+      try { if (fs.statSync(marker).mtimeMs < fs.statSync(path.join(PLAN_DIR, "plan.json")).mtimeMs && cur > 1) answered = cur - 1; } catch {}
+    }
+    if (answered !== null && answered < cur) {
+      try {
+        const dir = path.join(STATE_DIR, "history", `v${answered}-${Date.now()}`);
+        fs.mkdirSync(dir, { recursive: true });
+        for (const name of ["events.jsonl", "cursor"]) {
+          try { fs.renameSync(path.join(STATE_DIR, name), path.join(dir, name)); } catch {}
+        }
+        fs.renameSync(marker, path.join(dir, "resolved-plan"));   // last: readers see the answer until the log is gone
+      } catch {}
+    }
+  }
+  if (!g || g.id !== "plan" || gateV !== cur) {
+    const rec = { id: "plan", kind: "plan", status: (g && gateV === cur && g.status === "paused") ? "paused" : "open", v: cur };
+    try {
+      const tmp = `${gateFile}.${process.pid}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(rec) + "\n", { mode: 0o600 });
+      fs.renameSync(tmp, gateFile);
+    } catch {}
+  }
+  planGateSeen = `${stamp}|${fs.existsSync(marker) ? 1 : 0}|1`;
+}
+
+// Plan mode: what the page may know about the gate (no nonce). Part of GET state and the stream,
+// so an answer typed in the terminal reaches an open page without a click.
+function planGateState() {
+  syncPlanGate();
+  const r = readResolved("plan");
+  const v = planVersion(readPlan());
+  if (!r) return { state: "open", source: null, choice: null, v };
+  return { state: "resolved", source: r.source === "chat" ? "chat" : "page", choice: clean(typeof r.choice === "string" ? r.choice : "", 40, true) || null, v };
 }
 
 // Exclusive creation with the content already in place: true when this call created the marker.
@@ -252,7 +339,10 @@ const GATE_BAR = `
         <input type="text" id="__vc_gate_text" maxlength="2000" aria-label="Change request for Claude" placeholder="Describe a change" autocomplete="off">
         <button type="submit" id="__vc_gate_send">Send feedback</button>
       </form>
-      <button type="button" class="primary" id="__vc_gate_ok">Approve</button>
+      <span class="vc-gate-actions">
+        <button type="button" class="primary" id="__vc_gate_ok">Approve</button>
+        <button type="button" id="__vc_gate_then" hidden>Approve and plan the tasks</button>
+      </span>
       <span class="vc-gate-note" id="__vc_gate_note" role="status"></span>
     </div>`;
 
@@ -268,6 +358,8 @@ function serveChrome(req, res, version, screenName) {
           <p>Claude writes the first screen into this folder, and this page then reloads by itself. Keep the tab open.</p>
     </div>`;
   let html = framed(body, `v${version}`).replace('<html lang="en">', () => '<html lang="en" data-vc-chrome>');
+  // The status starts empty: helper.js writes the connection state, and a selection replaces it.
+  html = html.replace(/(<span class="vc-status"[^>]*>)[^<]*/, "$1");
   const gate = gatePublic();
   const dest = req.headers["sec-fetch-dest"];
   const topLevel = typeof dest !== "string" || dest === "document";
@@ -421,6 +513,12 @@ function validateEvent(body, plan) {
           ev.steps[k] = st;
         }
       }
+      // Which approve button: approve (the default), approve-stay, approve-build. Only the ones this page shows.
+      if (!err) {
+        const c = body.choice === undefined || body.choice === null ? "approve" : body.choice;
+        if (typeof c !== "string" || !PLAN_OPTIONS.includes(c)) err = `choice must be one of ${PLAN_OPTIONS.join(", ")}`;
+        else ev.choice = c;
+      }
       break;
     }
     case "plan.rejected":
@@ -456,28 +554,36 @@ function readStateText() {
 }
 
 function currentState() {
+  let state = null;
   const raw = readStateText();
   if (raw !== null) {
-    try { const obj = JSON.parse(raw); if (obj && typeof obj === "object") return obj; } catch {}
+    try { const obj = JSON.parse(raw); if (obj && typeof obj === "object" && !Array.isArray(obj)) state = obj; } catch {}
   }
-  const plan = readPlan();
-  return { version: planVersion(plan), status: (plan && typeof plan.status === "string") ? plan.status : "in_review", steps: {} };
+  if (!state) {
+    const plan = readPlan();
+    state = { version: planVersion(plan), status: (plan && typeof plan.status === "string") ? plan.status : "in_review", steps: {} };
+  }
+  // The server's own view of the gate, never taken from state.json.
+  return Object.assign({}, state, { gate: planGateState() });
 }
 
 function etagOf(text) { return `"${crypto.createHash("sha1").update(text).digest("hex").slice(0, 32)}"`; }
 
 // Serve one of the three fixed plan files; the name is never taken from the URL.
-function servePlanFile(res, name, type, transform) {
+function servePlanFile(res, name, type, transform, headers) {
   const file = path.join(PLAN_DIR, name);
   if (!fs.existsSync(file) || !insideDir(PLAN_DIR, file) || !fs.statSync(file).isFile()) { sendJson(res, 404, { error: "not found" }); return; }
   let body = fs.readFileSync(file, "utf8");
   if (transform) body = transform(body);
-  res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+  res.writeHead(200, Object.assign({ "Content-Type": type, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" }, headers || {}));
   res.end(body);
 }
 
-function liveScript(plan) {
-  const live = { v: planVersion(plan), token: TOKEN, base: planBase(), gate: "plan", nonce: nonceFor("plan") };
+// The nonce goes only to a page the browser loads as a document of its own (as in design mode):
+// a request that says it is for a frame, an image or a script gets the page without it.
+function liveScript(plan, topLevel) {
+  const live = { v: planVersion(plan), token: TOKEN, base: planBase(), gate: "plan", options: PLAN_OPTIONS };
+  if (topLevel) live.nonce = nonceFor("plan");
   return `<script>window.__MAGICIAN_LIVE=${JSON.stringify(live).replace(/</g, "\\u003c")};</script>\n`;
 }
 
@@ -508,11 +614,14 @@ function handlePlan(req, res, url) {
     case "":
       if (!only("GET")) return;
       servePlanFile(res, "plan.html", "text/html; charset=utf-8", html => {
+        syncPlanGate();
         const plan = readPlan();
+        const dest = req.headers["sec-fetch-dest"];
+        const topLevel = typeof dest !== "string" || dest === "document";
         const i = html.indexOf("</head>");
-        const add = liveScript(plan) + oldPageNotice(html);
+        const add = liveScript(plan, topLevel) + oldPageNotice(html);
         return i < 0 ? add + html : html.slice(0, i) + add + html.slice(i);
-      });
+      }, { "X-Frame-Options": "DENY", "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer" });
       return;
     case "plan.json":
       if (!only("GET")) return;
@@ -591,15 +700,18 @@ function storePlanEvent(body, res) {
   if (!plan) { sendJson(res, 400, { error: "plan.json is unreadable" }); return; }
   const v = validateEvent(body, plan);
   if (!v.ok) { sendJson(res, 400, { error: v.error }); return; }
-  if (body.nonce !== nonceFor("plan")) { sendJson(res, 403, { error: OLD_PAGE_NOTE }); return; }
+  if (typeof body.nonce !== "string" || body.nonce !== nonceFor("plan")) { sendJson(res, 403, { error: OLD_PAGE_NOTE }); return; }
+  syncPlanGate();
   if (readResolved("plan")) { alreadyAnswered(res, "plan"); return; }
   const rec = { id: crypto.randomUUID(), ts: new Date().toISOString(), ...v.event };
   if (rec.type === "plan.approved" || rec.type === "plan.rejected") {
-    const won = createResolved("plan", { gate: "plan", type: rec.type, choice: rec.type === "plan.approved" ? "approve" : "reject",
-                                         source: "page", event_id: rec.id, ts: rec.ts });
+    // An answer is for the plan on disk now: a page still showing an older version is told to catch up.
+    if (rec.v !== planVersion(plan)) { sendJson(res, 400, { error: `this page shows plan v${rec.v}, the plan is v${planVersion(plan)}: wait for the page to update, then answer` }); return; }
+    const won = createResolved("plan", { gate: "plan", type: rec.type, choice: rec.type === "plan.approved" ? rec.choice : "reject",
+                                         v: rec.v, source: "page", event_id: rec.id, ts: rec.ts });
     if (!won) { alreadyAnswered(res, "plan"); return; }
   }
-  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n"); }
+  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n", { mode: 0o600 }); }
   catch { sendJson(res, 500, { error: "could not append the event" }); return; }
   touch();
   sendJson(res, 200, { id: rec.id });
@@ -625,6 +737,11 @@ function storeGateEvent(version, body, res) {
   for (const key of ["choice", "text"]) {
     if (body[key] !== undefined && typeof body[key] !== "string") { sendJson(res, 400, { error: `${key} must be a string` }); return; }
   }
+  // "then":"plan" is the second button ("… and plan the tasks"); only a gate opened with --then plan takes it.
+  if (body.then !== undefined && body.then !== null) {
+    if (type === "feedback" || body.then !== "plan" || gate.then !== "plan") { sendJson(res, 400, { error: "then is not offered at this gate" }); return; }
+    rec.then = "plan";
+  }
   if (type === "decision") {
     rec.choice = clean(body.choice, 200, true);
     if (!rec.choice) { sendJson(res, 400, { error: "choice is required" }); return; }
@@ -639,10 +756,10 @@ function storeGateEvent(version, body, res) {
   }
   if (type !== "feedback") {
     const won = createResolved(id, { gate: id, type, choice: rec.choice || "approve", text: rec.text || null,
-                                     source: "page", event_id: rec.id, ts: rec.ts });
+                                     then: rec.then || null, source: "page", event_id: rec.id, ts: rec.ts });
     if (!won) { alreadyAnswered(res, id); return; }
   }
-  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n"); }
+  try { fs.appendFileSync(EVENTS_FILE, JSON.stringify(rec) + "\n", { mode: 0o600 }); }
   catch { sendJson(res, 500, { error: "could not append the event" }); return; }
   touch();
   if (type !== "feedback") announceGate();
@@ -673,7 +790,7 @@ function cleanTarget(t) {
 function openStream(req, res) {
   res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-store", Connection: "keep-alive", "X-Accel-Buffering": "no" });
   res.write(": connected\n\n");
-  const client = { res, offset: fileSize(EVENTS_FILE), partial: "", stateTag: etagOf(readStateText() || "") };
+  const client = { res, offset: fileSize(EVENTS_FILE), partial: "", stateTag: etagOf(JSON.stringify(currentState())) };
   sseClients.add(client);
   const ping = setInterval(() => { try { res.write(": ping\n\n"); } catch {} }, 15000);
   const close = () => { clearInterval(ping); sseClients.delete(client); };
@@ -686,8 +803,8 @@ function fileSize(file) { try { return fs.statSync(file).size; } catch { return 
 function pumpStreams() {
   if (!sseClients.size) return;
   const size = fileSize(EVENTS_FILE);
-  const stateText = readStateText();
-  const stateTag = etagOf(stateText || "");
+  const state = currentState();              // state.json plus the server's view of the gate
+  const stateTag = etagOf(JSON.stringify(state));
   for (const c of sseClients) {
     if (size < c.offset) { c.offset = 0; c.partial = ""; }   // file replaced
     if (size > c.offset) {
@@ -705,9 +822,7 @@ function pumpStreams() {
     }
     if (stateTag !== c.stateTag) {
       c.stateTag = stateTag;
-      let state = null;
-      try { state = stateText === null ? null : JSON.parse(stateText); } catch {}
-      if (state) { try { c.res.write(`data: ${JSON.stringify({ type: "state", state })}\n\n`); } catch {} }
+      try { c.res.write(`data: ${JSON.stringify({ type: "state", state })}\n\n`); } catch {}
     }
   }
 }
@@ -762,8 +877,12 @@ const server = http.createServer((req, res) => {
     return;
   }
 
+  // A GET never creates anything: a set that does not exist is a 404, except the newest set's
+  // page itself, which shows "No screen yet" until Claude writes the first screen.
   const vDir = versionDir(version);
-  fs.mkdirSync(vDir, { recursive: true });
+  let vExists = false;
+  try { vExists = fs.statSync(vDir).isDirectory(); } catch {}
+  if (!vExists && (file || version !== latestVersion())) { serve404(res, file ? "Screen not found." : `Screen set v${version} does not exist.`); return; }
 
   if (file) {
     let name;
@@ -883,8 +1002,9 @@ function announceGate() {
 if (PLAN_MODE) {
   // events.jsonl / state.json → SSE clients. fs.watch gives the fast path; the 1 s poll is the
   // portable fallback (recursive/inotify limits, editors that replace files).
+  syncPlanGate();
   try { fs.watch(STATE_DIR, () => { touch(); pumpStreams(); }); } catch {}
-  setInterval(pumpStreams, 1000).unref();
+  setInterval(() => { syncPlanGate(); pumpStreams(); }, 1000).unref();
 } else {
   let reloadTimer;
   fs.watch(SCREENS_DIR, { recursive: true }, (event, filename) => {
@@ -958,7 +1078,7 @@ function start(candidatePort) {
       design_dir: DESIGN_DIR, screens_dir: SCREENS_DIR, state_dir: STATE_DIR,
       events_file: EVENTS_FILE, outbox_file: OUTBOX_FILE,
     };
-    fs.writeFileSync(path.join(STATE_DIR, "server-info"), JSON.stringify(info, null, 2));
+    fs.writeFileSync(path.join(STATE_DIR, "server-info"), JSON.stringify(info, null, 2), { mode: 0o600 });
     console.log(`Magician design companion: ${urlBase}/v1/`);
   });
 }

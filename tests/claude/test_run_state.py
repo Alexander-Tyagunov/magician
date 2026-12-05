@@ -220,9 +220,190 @@ class RunStateTests(unittest.TestCase):
         self.assertTrue(src.startswith("#!/usr/bin/env python3\n"))
         self.assertTrue(os.access(TOOL, os.X_OK))
         imports = set(re.findall(r"(?m)^(?:import|from) ([a-z_]+)", src))
-        self.assertLessEqual(imports, {"__future__", "argparse", "datetime", "json", "os", "re", "secrets", "sys", "tempfile"})
+        self.assertLessEqual(imports, {"__future__", "argparse", "datetime", "json", "os", "re", "secrets", "sys",
+                                       "tempfile", "time"})
         for banned in ("subprocess", "os.system", "eval(", "exec(", "urllib", "socket"):
             self.assertNotIn(banned, src)
+
+
+class FinalReviewTests(RunStateTests):
+    """Final review K4, S7b, S9c, W1/A16 and the A6 guarantee for run-state."""
+
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        env = dict(os.environ, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_AUTHOR_NAME="t",
+                   GIT_AUTHOR_EMAIL="t@example.test", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.test")
+        p = subprocess.run(["git", *args], cwd=cwd or self.cwd, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
+    def repo(self, ignore: str | None = ".workspace/local/\n") -> None:
+        self.git("init", "-q", "-b", "main", ".")
+        (self.cwd / "app.py").write_text("x = 1\n", encoding="utf-8")
+        if ignore is not None:
+            (self.cwd / ".gitignore").write_text(ignore, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "one")
+
+    # K4
+    def test_a_result_for_a_stage_that_is_not_current_is_refused_unless_forced(self) -> None:
+        self.start()
+        rc, out, err = self.run_tool("stage", "breakdown", "--result", "plan approved")
+        self.assertEqual((rc, out), (1, ""))
+        self.assertIn("the current stage is spec", err)
+        self.assertIn("--force", err)
+        self.assertEqual([s["status"] for s in self.data()["stages"]], ["running", "pending", "pending", "pending", "pending"])
+        rc, out, err = self.run_tool("stage", "breakdown", "--result", "plan approved", "--force")
+        self.assertEqual((rc, err), (0, ""))
+        self.assertRegex(out.strip(), STATUS_LINE)
+        d = self.data()
+        self.assertEqual([s["status"] for s in d["stages"]], ["skipped", "done", "running", "pending", "pending"])
+        self.assertEqual(d["stage"], "build")
+        # the critic's sequence: the last stage finished out of order never leaves a stage `running`
+        rc, _, _ = self.run_tool("stage", "land", "--result", "PR opened")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.data()["status"], "running")
+        self.assertEqual(self.run_tool("stage", "land", "--result", "PR opened", "--force")[0], 0)
+        d = self.data()
+        self.assertEqual(d["status"], "done")
+        self.assertNotIn("running", [s["status"] for s in d["stages"]])
+        self.assertEqual([s["status"] for s in d["stages"]], ["skipped", "done", "skipped", "skipped", "done"])
+
+    def test_parallel_writers_lose_nothing(self) -> None:
+        self.start()
+        e = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+        e.pop("MAGICIAN_RUN_STATE", None)
+        procs = [subprocess.Popen([sys.executable, "-I", str(TOOL), "gate", f"g{i}", "--object", f"object {i}"],
+                                  cwd=self.cwd, env=e, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                 for i in range(8)]
+        for p in procs:
+            _, err = p.communicate(timeout=60)
+            self.assertEqual(p.returncode, 0, err)
+        self.assertEqual(sorted(g["name"] for g in self.data()["gates"]), [f"g{i}" for i in range(8)])
+        self.assertEqual(sorted(p.name for p in self.file.parent.iterdir()), ["run.json"], "no lock or temp file left")
+
+    def test_a_stale_lock_does_not_block_and_a_held_lock_is_reported(self) -> None:
+        self.start()
+        lock = self.file.parent / "run.json.lock"
+        lock.write_text("", encoding="utf-8")
+        old = os.path.getmtime(lock) - 120
+        os.utime(lock, (old, old))
+        self.assertEqual(self.run_tool("gate", "a", "--object", "x")[0], 0, "a lock older than 30 s is a dead writer's")
+        lock.write_text("", encoding="utf-8")
+        rc, _, err = self.run_tool("gate", "b", "--object", "x", env={"MAGICIAN_RUN_STATE_LOCK_WAIT": "0.3"})
+        self.assertEqual(rc, 1)
+        self.assertIn("another run-state command holds", err)
+        self.assertNotIn("Traceback", err)
+
+    # K4 + S9c
+    def test_a_damaged_record_is_reported_without_a_traceback(self) -> None:
+        self.file.parent.mkdir(parents=True)
+        damaged = ('{"stages": [1, 2]}', '{"stages": [{"name": 5, "status": "running"}]}', "not json",
+                   '{"stages": [{"name": "spec"}]}', '{"stages": [{"name": "spec", "status": "odd", "result": null}]}',
+                   '{"stages": "spec"}', "[]", '{"run_id": 7, "stages": [{"name": "a", "status": "running", "result": {}}]}')
+        for text in damaged:
+            self.file.write_text(text, encoding="utf-8")
+            for args, want in ((("show",), 1), (("show", "--json"), 1), (("show", "--line"), 0),
+                               (("stage", "spec", "--result", "x"), 1), (("gate", "g", "--object", "o"), 1),
+                               (("done",), 1)):
+                with self.subTest(text=text, args=args):
+                    rc, out, err = self.run_tool(*args)
+                    self.assertEqual(rc, want, err)
+                    self.assertNotIn("Traceback", err)
+                    self.assertEqual(out, "")
+                    if want:
+                        self.assertIn("run-state:", err)
+            self.assertEqual(self.file.read_text(encoding="utf-8"), text, "a damaged record is never rewritten")
+        self.assertEqual(self.start("--force")[0], 0, "start --force replaces a damaged record")
+
+    # S7b
+    def test_file_outside_workspace_local_is_refused(self) -> None:
+        victim = self.cwd / "victim.rc"
+        victim.write_text("export KEEP=1\n", encoding="utf-8")
+        outside = Path(tempfile.mkdtemp(dir=self._tmp.name)) / "x.json"
+        for target in (str(victim), "victim.rc", str(outside), "../x.json", ".workspace/local/../../victim.rc",
+                       ".workspace/shared/run.json"):
+            with self.subTest(target=target):
+                rc, _, err = self.start("--file", target)
+                self.assertEqual(rc, 2)
+                self.assertIn("--file must be inside .workspace/local/", err)
+        self.assertEqual(victim.read_text(encoding="utf-8"), "export KEEP=1\n")
+        self.assertFalse(outside.exists())
+        (self.cwd / ".workspace" / "local").mkdir(parents=True, exist_ok=True)
+        os.symlink(self.cwd, self.cwd / ".workspace" / "local" / "out")
+        self.assertEqual(self.start("--file", ".workspace/local/out/victim.rc")[0], 2, "not through a link either")
+        self.assertEqual(victim.read_text(encoding="utf-8"), "export KEEP=1\n")
+        rc, _, err = self.start("--file", ".workspace/local/other-run.json")
+        self.assertEqual(rc, 0, err)
+        self.assertTrue((self.cwd / ".workspace" / "local" / "other-run.json").is_file())
+
+    # W1 / A16
+    @unittest.skipUnless(__import__("shutil").which("git"), "git is not installed")
+    def test_a_linked_worktree_uses_the_main_checkouts_record(self) -> None:
+        self.repo()
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual(self.run_tool("stage", "spec", "--result", "brief approved")[0], 0)
+        self.assertEqual(self.run_tool("stage", "breakdown", "--result", "plan approved")[0], 0)
+        wt = self.cwd.parent / (self.cwd.name + "-wt")
+        self.git("worktree", "add", "-q", str(wt), "-b", "feature/x")
+        try:
+            e = dict(os.environ, PYTHONDONTWRITEBYTECODE="1")
+            e.pop("MAGICIAN_RUN_STATE", None)
+
+            def in_wt(*args: str, cwd: Path = wt):
+                p = subprocess.run([sys.executable, "-I", str(TOOL), *args], cwd=cwd, env=e, capture_output=True,
+                                   text=True, encoding="utf-8", timeout=30, check=False)
+                return p.returncode, p.stdout, p.stderr
+
+            rc, out, err = in_wt("stage", "build", "--result", "7 of 7 tasks done")
+            self.assertEqual((rc, err), (0, ""))
+            self.assertEqual(out, "Stage 3/5 build: 7 of 7 tasks done \u2192 check\n")
+            self.assertEqual(self.data()["stage"], "check", "the main checkout's record moved")
+            self.assertFalse((wt / ".workspace").exists(), "nothing is written in the worktree")
+            (wt / "pkg").mkdir()
+            rc, out, _ = in_wt("show", cwd=wt / "pkg")
+            self.assertEqual(rc, 0)
+            self.assertIn("Current: stage 4/5 check", out)
+            self.assertEqual(in_wt("gate", "ship", "--object", "PR summary")[0], 0)
+            self.assertEqual([g["name"] for g in self.data()["gates"]], ["ship"])
+            rc, _, err = in_wt("start", "--request", "x", "--size", "S", "--stages", "build", "--file",
+                               ".workspace/local/w.json")
+            self.assertEqual(rc, 0, err)
+            self.assertTrue((self.cwd / ".workspace" / "local" / "w.json").is_file(), "--file is read against the main checkout")
+        finally:
+            self.git("worktree", "remove", "--force", str(wt))
+
+    # A6 / A16: the state folder is kept out of git without touching .gitignore
+    @unittest.skipUnless(__import__("shutil").which("git"), "git is not installed")
+    def test_state_is_excluded_locally_when_git_does_not_ignore_it(self) -> None:
+        self.repo(ignore=None)
+        self.assertEqual(self.start()[0], 0)
+        self.assertEqual(self.git("status", "--porcelain"), "", "the record is not an untracked file")
+        self.assertFalse((self.cwd / ".gitignore").exists(), ".gitignore is never created or edited")
+        exclude = (self.cwd / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertEqual(exclude.count("/.workspace/local/\n"), 1)
+        self.run_tool("gate", "g", "--object", "o")
+        self.assertEqual((self.cwd / ".git" / "info" / "exclude").read_text(encoding="utf-8"), exclude, "added once")
+
+    @unittest.skipUnless(__import__("shutil").which("git"), "git is not installed")
+    def test_an_ignore_rule_in_gitignore_leaves_the_exclude_file_alone(self) -> None:
+        for rule in (".workspace/local/\n", ".workspace/\n", "/.workspace\n"):
+            with self.subTest(rule=rule):
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.cwd = Path(self._tmp.name)
+                self.file = self.cwd / ".workspace" / "local" / "run.json"
+                self.repo(ignore=rule)
+                info = self.cwd / ".git" / "info" / "exclude"
+                before = info.read_text(encoding="utf-8") if info.exists() else None
+                self.assertEqual(self.start()[0], 0)
+                self.assertEqual(info.read_text(encoding="utf-8") if info.exists() else None, before)
+                self.assertEqual((self.cwd / ".gitignore").read_text(encoding="utf-8"), rule)
+
+    def test_help_states_the_rules(self) -> None:
+        doc = TOOL.read_text(encoding="utf-8").split('"""')[1]
+        for needle in ("linked git worktree", "main checkout", "--force", ".git/info/exclude", "inside .workspace/local/",
+                       "run.json.lock"):
+            self.assertIn(needle, doc)
 
 
 class ProgressionLoreTests(unittest.TestCase):

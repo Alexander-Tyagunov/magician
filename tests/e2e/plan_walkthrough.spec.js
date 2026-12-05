@@ -7,6 +7,8 @@
 //   (the real capability only exists inside the Artifact host): events land in the `events` collection,
 //   state/current and plan/current snapshots drive the revising ring and the v2 hot-swap, an
 //   invalid_argument write turns the controls read-only, and a null capability falls back to static.
+// Parts 2b–2d (live page): a click after an answer in the terminal (409); an answer in the terminal
+//   shown with no click; the approve buttons and their choices, and a re-plan in the same folder.
 // Part 2 (live page): starts tools/companion/vc-start.sh --plan when it exists and node is present,
 //   opens the served page, posts a change request from the toolbar, writes a plan.json + state.json
 //   revision into the plan dir exactly as the /breakdown skill would, asserts the card hot-swaps with
@@ -204,6 +206,10 @@ async function answeredPass(browser, tmp) {
   catch (e) { console.log('  skip: companion did not start — ' + (e.stderr || e.message)); return; }
   try {
     const page = await browser.newPage();
+    // This part is the click that loses the race: the page must not have heard of the answer yet,
+    // so its two ways of hearing (the stream and the state poll) are cut. Part 2c is the other case.
+    await page.route('**/events-stream', route => route.abort());
+    await page.route('**/plan/state', route => route.abort());
     await page.goto(info.plan_url);
     check('transport resolves to local', (await page.evaluate(() => window.__magicianPage.link())) === 'local');
     const r = spawnSync('node', [WAIT, 'resolve', path.dirname(info.state_file), '--gate', 'plan', '--choice', 'approve'], { encoding: 'utf8' });
@@ -218,6 +224,109 @@ async function answeredPass(browser, tmp) {
   } finally {
     try { execFileSync('bash', [VC_STOP, planDir], { stdio: 'ignore' }); } catch (_) { try { process.kill(info.pid); } catch (__) {} }
   }
+}
+
+// An answer typed in the terminal reaches the open page by itself (A14): no click, then a reload.
+async function terminalPass(browser, tmp) {
+  console.log('Part 2c — live page, answered in the terminal, no click');
+  const WAIT = path.join(ROOT, 'tools', 'companion', 'wait-event');
+  if (!fs.existsSync(VC_START) || !fs.existsSync(WAIT)) { console.log('  skip: companion or wait-event not present'); return; }
+  if (spawnSync('node', ['--version']).status !== 0) { console.log('  skip: node not present'); return; }
+  const planDir = path.join(tmp, 'plans', '2026-12-05-terminal');
+  fs.mkdirSync(planDir, { recursive: true });
+  fs.copyFileSync(FIXTURE, path.join(planDir, 'plan.json'));
+  execFileSync('python3', [TOOL, 'all', path.join(planDir, 'plan.json')], { cwd: planDir });
+  let info;
+  try { info = JSON.parse(execFileSync('bash', [VC_START, planDir, 'e2e3', '--plan'], { encoding: 'utf8' })); }
+  catch (e) { console.log('  skip: companion did not start — ' + (e.stderr || e.message)); return; }
+  try {
+    const page = await browser.newPage();
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.goto(info.plan_url);
+    check('approve buttons are live before the answer', !(await page.isDisabled('#approveplan')) && !(await page.isDisabled('#approvestay')));
+    const r = spawnSync('node', [WAIT, 'resolve', path.dirname(info.state_file), '--gate', 'plan', '--choice', 'approve-stay'], { encoding: 'utf8' });
+    check('wait-event resolve --choice approve-stay answers the plan gate', r.status === 0 && JSON.parse(r.stdout).choice === 'approve-stay', (r.stdout || '') + (r.stderr || ''));
+    check('the page says "Answered in the terminal" without a click', await waitFor(async () => (await page.textContent('#sendnote')) === 'Answered in the terminal', 5000), await page.textContent('#sendnote'));
+    await page.keyboard.press('ArrowRight');
+    check('every control is read-only', await page.isDisabled('#approveplan') && await page.isDisabled('#approvestay') && await page.isDisabled('#reject') && await page.isDisabled('[data-act="approve"]') && await page.isDisabled('#helpersend'));
+    await page.reload();
+    check('a reload says the same', await waitFor(async () => (await page.textContent('#sendnote')) === 'Answered in the terminal', 5000), await page.textContent('#sendnote'));
+    check('and stays read-only', await page.isDisabled('#approveplan'));
+    check('the page posted nothing', !fs.existsSync(info.events_file) || fs.readFileSync(info.events_file, 'utf8').trim() === '');
+    check('no page errors', errors.length === 0, errors.join(' | '));
+    await page.close();
+  } finally {
+    try { execFileSync('bash', [VC_STOP, planDir], { stdio: 'ignore' }); } catch (_) { try { process.kill(info.pid); } catch (__) {} }
+  }
+}
+
+// The approve buttons and their choices (A15/A11), and a re-plan in the same folder (K1): an answer
+// to plan v1 never answers v2, with a restart of the companion and without one.
+async function replanPass(browser, tmp) {
+  console.log('Part 2d — approve choices, then a re-plan in the same folder');
+  const WAIT = path.join(ROOT, 'tools', 'companion', 'wait-event');
+  if (!fs.existsSync(VC_START) || !fs.existsSync(WAIT)) { console.log('  skip: companion or wait-event not present'); return; }
+  if (spawnSync('node', ['--version']).status !== 0) { console.log('  skip: node not present'); return; }
+  const planDir = path.join(tmp, 'plans', '2026-12-05-replan');
+  fs.mkdirSync(planDir, { recursive: true });
+  fs.copyFileSync(FIXTURE, path.join(planDir, 'plan.json'));
+  const render = () => execFileSync('python3', [TOOL, 'all', path.join(planDir, 'plan.json')], { cwd: planDir });
+  const bump = () => { const plan = JSON.parse(fs.readFileSync(path.join(planDir, 'plan.json'), 'utf8')); plan.version += 1; plan.status = 'in_review'; fs.writeFileSync(path.join(planDir, 'plan.json'), JSON.stringify(plan, null, 1)); render(); return plan.version; };
+  const start = (...extra) => JSON.parse(execFileSync('bash', [VC_START, planDir, 'e2e4', '--plan', ...extra], { encoding: 'utf8' }));
+  const stop = () => { try { execFileSync('bash', [VC_STOP, planDir], { stdio: 'ignore' }); } catch (_) {} };
+  const lastApproved = (file) => { const l = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(x => x.includes('"plan.approved"')) : []; return l.length ? JSON.parse(l[l.length - 1]) : null; };
+  const approveWith = async (page, sel) => { await page.click(sel); if (await page.isVisible('#sheet')) await page.click('#sheet-ok'); };
+  render();
+  let info;
+  try { info = start(); } catch (e) { console.log('  skip: companion did not start — ' + (e.stderr || e.message)); return; }
+  const stateDir = path.dirname(info.state_file);
+  try {
+    let page = await browser.newPage();
+    const errors = []; page.on('pageerror', e => errors.push(e.message));
+    await page.goto(info.plan_url);
+    check('default buttons: Approve plan and Approve, stay on this branch', (await page.isVisible('#approveplan')) && (await page.isVisible('#approvestay')) && !(await page.isVisible('#approvebuild')));
+    check('button labels', (await page.textContent('#approveplan')) === 'Approve plan' && (await page.textContent('#approvestay')) === 'Approve, stay on this branch');
+    check('Approve plan is the one primary button', JSON.stringify(await page.$$eval('.actions .btn.primary', b => b.map(x => x.id))) === '["approveplan"]');
+    await approveWith(page, '#approvestay');
+    const ev1 = await waitFor(() => lastApproved(info.events_file));
+    check('Approve, stay on this branch sends choice approve-stay', !!ev1 && ev1.choice === 'approve-stay' && ev1.v === 1, JSON.stringify(ev1).slice(0, 160));
+    check('status line: Sent to Claude, continuing', await waitFor(async () => (await page.textContent('#sendnote')) === 'Sent to Claude, continuing'));
+    check('the marker records the choice and the version', (() => { const m = JSON.parse(fs.readFileSync(path.join(stateDir, 'resolved-plan'), 'utf8')); return m.choice === 'approve-stay' && m.v === 1 && m.source === 'page'; })());
+    await page.close();
+    // the session never read that click; the user asks for a re-plan; the companion is started again
+    stop();
+    check('re-plan writes v2 into the same folder', bump() === 2);
+    info = start('--options', 'approve-build,approve,approve-stay');
+    check('the v1 answer is history', !fs.existsSync(path.join(stateDir, 'resolved-plan')) && fs.readdirSync(path.join(stateDir, 'history')).some(n => n.startsWith('v1-')));
+    const rd = spawnSync('node', [WAIT, stateDir, '--gate', 'plan', '--follow', '--timeout', '1'], { encoding: 'utf8' });
+    check('the reader is NOT answered by the old approval (timeout, exit 3)', rd.status === 3 && !rd.stdout.includes('plan.approved'), rd.status + ' ' + rd.stdout);
+    page = await browser.newPage();
+    page.on('pageerror', e => errors.push(e.message));
+    await page.goto(info.plan_url);
+    check('v2 page is in review, its buttons live', (await page.evaluate(() => window.__magicianPage.version())) === 2 && !(await page.isDisabled('#approveplan')) && (await page.textContent('#sendnote')) === '');
+    check('standalone options: three approve buttons, Approve and build is primary', (await page.isVisible('#approvebuild')) && (await page.textContent('#approvebuild')) === 'Approve and build' && JSON.stringify(await page.$$eval('.actions .btn.primary', b => b.map(x => x.id))) === '["approvebuild"]');
+    check('at most three approve buttons', (await page.$$eval('#approves .btn', b => b.filter(x => !x.hidden).length)) === 3);
+    await page.setViewportSize({ width: 390, height: 844 });
+    check('390 wide: no sideways scroll, every header button inside the window', await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth && Array.from(document.querySelectorAll('.actions .btn')).filter(b => !b.hidden).every(b => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth && r.width > 0; })));
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await approveWith(page, '#approvebuild');
+    const ev2 = await waitFor(() => lastApproved(info.events_file));
+    check('the v2 approval is accepted: choice approve-build, v2', !!ev2 && ev2.choice === 'approve-build' && ev2.v === 2, JSON.stringify(ev2).slice(0, 160));
+    const rd2 = spawnSync('node', [WAIT, stateDir, '--gate', 'plan', '--follow', '--timeout', '3'], { encoding: 'utf8' });
+    const got = rd2.stdout.trim().split('\n').filter(Boolean).map(l => JSON.parse(l));
+    check('the reader prints exactly the v2 approval', rd2.status === 0 && got.length === 1 && got[0].type === 'plan.approved' && got[0].choice === 'approve-build' && got[0].v === 2, rd2.stdout.slice(0, 200));
+    check('buttons disabled after the answer', await waitFor(() => page.isDisabled('#approvebuild')) && await page.isDisabled('#approveplan'));
+    // a re-plan while this page and this companion stay open
+    check('re-plan writes v3 while the page is open', bump() === 3);
+    fs.writeFileSync(info.state_file, JSON.stringify({ version: 3, status: 'in_review', revising: null, changed: [], hint: '', notice: '', messages: [], steps: {} }));
+    check('the open page moves to v3 and its approve buttons are live again', await waitFor(async () => (await page.evaluate(() => window.__magicianPage.version())) === 3 && !(await page.isDisabled('#approveplan')), 15000));
+    check('the old "Sent" note is gone', (await page.textContent('#sendnote')) === '');
+    await approveWith(page, '#approveplan');
+    const ev3 = await waitFor(() => { const e = lastApproved(info.events_file); return e && e.v === 3 ? e : null; });
+    check('plain Approve plan sends choice approve for v3', !!ev3 && ev3.choice === 'approve', JSON.stringify(ev3).slice(0, 160));
+    check('no page errors', errors.length === 0, errors.join(' | '));
+    await page.close();
+  } finally { stop(); }
 }
 
 // A tiny in-page stand-in for the artifact `db` capability (collections of docs, add(), doc().onSnapshot()).
@@ -276,7 +385,7 @@ async function artifactPass(browser, tmp) {
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'plan-e2e-'));
   const browser = await chromium.launch();
-  try { await staticPass(browser, tmp); await artifactPass(browser, tmp); await livePass(browser, tmp); await answeredPass(browser, tmp); }
+  try { await staticPass(browser, tmp); await artifactPass(browser, tmp); await livePass(browser, tmp); await answeredPass(browser, tmp); await terminalPass(browser, tmp); await replanPass(browser, tmp); }
   catch (e) { failed++; console.log('  ERROR ' + (e.stack || e)); }
   finally { await browser.close(); fs.rmSync(tmp, { recursive: true, force: true }); }
   console.log(`\n${passed} passed, ${failed} failed`);

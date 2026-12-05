@@ -16,7 +16,8 @@ A question costs the user a turn. Ask only when the answer changes what you do a
 - A header of 12 characters or fewer.
 - The recommended option first, with "(Recommended)" in its label and a one-clause reason in its description.
 - At most 4 questions per call, and one call per gate. Batch the questions of one gate.
-- An approval is **Approve** plus one real alternative. The tool always offers free text, so a change request needs no option. A free-form "yes" or "looks good" counts as approval.
+- An approval is **Approve** plus real alternatives, 2 to 4 choices in all. The tool always offers free text, so a change request needs no option. A free-form "yes" or "looks good" counts as approval.
+- A skill that runs with no parent puts the hand-off into its approval: the choice that approves and also starts the next stage (**Approve and plan the tasks**, **Approve and build**) stands next to the plain **Approve**. It goes first when the request was to build something. The label says what happens, in the user's words, and names no skill. Under a parent skill the choice is left out, because the run continues anyway.
 
 ## No deferral options
 

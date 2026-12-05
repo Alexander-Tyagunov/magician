@@ -80,7 +80,8 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.git("status", "--porcelain").strip(), "", "the record is ignored, never committed")
         row = self.rows()[0]
         self.assertEqual(row["head"], self.git("rev-parse", "HEAD").strip())
-        self.assertEqual({"v", "ts", "kind", "cmd", "exit", "summary", "head", "tree"}, set(row))
+        self.assertEqual({"v", "ts", "kind", "cmd", "exit", "summary", "head", "tree", "wt"}, set(row))
+        self.assertEqual(row["wt"], str(self.repo), "the worktree the check ran in")
         self.assertEqual(sorted(p.name for p in (self.repo / RECORD).parent.iterdir()), ["evidence.jsonl"])
 
     def test_the_tool_never_runs_the_command(self) -> None:
@@ -270,13 +271,71 @@ class EvidenceTests(unittest.TestCase):
         self.assertFalse((sub / ".workspace").exists())
         self.assertEqual(len(self.rows()), 2)
 
-    def test_warns_when_the_record_is_not_ignored(self) -> None:
+    def test_a_record_git_does_not_ignore_is_excluded_locally(self) -> None:
+        """A6/A16: when /setup never ran, the record is still kept out of git: the rule goes into
+        .git/info/exclude, a local file, and .gitignore is not touched."""
         (self.repo / ".gitignore").write_text(".env\n", encoding="utf-8")
         self.git("commit", "-q", "-am", "no ignore rule")
         p = self.ev("record", "--kind", "tests", "--cmd", "pytest", "--exit", "0")
         self.assertEqual(p.returncode, 0)
-        self.assertIn("does not ignore .workspace/local/", p.stderr)
+        self.assertIn("was added to .git/info/exclude", p.stderr)
+        self.assertEqual((self.repo / ".gitignore").read_text(encoding="utf-8"), ".env\n")
+        exclude = (self.repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
+        self.assertEqual(exclude.count("/.workspace/local/\n"), 1)
+        self.assertEqual(self.git("status", "--porcelain"), "", "the record is not an untracked file")
         self.assertEqual(self.ev("check").returncode, 0, "the record itself is never part of the tree hash")
+        again = self.ev("record", "--kind", "lint", "--cmd", "ruff check .", "--exit", "0")
+        self.assertEqual(again.stderr, "", "added once")
+        self.assertEqual((self.repo / ".git" / "info" / "exclude").read_text(encoding="utf-8"), exclude)
+
+    def test_an_ignored_record_changes_no_git_file(self) -> None:
+        info = self.repo / ".git" / "info" / "exclude"
+        before = info.read_text(encoding="utf-8") if info.exists() else None
+        p = self.ev("record", "--kind", "tests", "--cmd", "pytest", "--exit", "0")
+        self.assertEqual((p.returncode, p.stderr), (0, ""))
+        self.assertEqual(info.read_text(encoding="utf-8") if info.exists() else None, before)
+
+    # ── a linked worktree (final review W1 / A16) ──
+    def test_a_linked_worktree_shares_the_record_and_keeps_its_own_tree(self) -> None:
+        wt = self.tmp / "repo-wt"
+        self.git("worktree", "add", "-q", str(wt), "-b", "feature/x")
+        self.record(cmd="pytest -q main")                      # in the main checkout, at commit one
+        (wt / "app.py").write_text("x = 2\n", encoding="utf-8")  # the worktree's tree now differs
+        p = self.ev("check", cwd=wt)
+        self.assertEqual(p.returncode, 1, "the main checkout's row does not hold for the worktree's edit")
+        self.assertIn("tests: stale (tree changed", p.stdout)
+        p = self.ev("record", "--kind", "tests", "--cmd", "pytest -q wt", "--exit", "0", cwd=wt)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((wt / ".workspace").exists(), "the record stays in the main checkout")
+        rows = self.rows()
+        self.assertEqual([r["cmd"] for r in rows], ["pytest -q main", "pytest -q wt"])
+        self.assertEqual((rows[0]["wt"], rows[1]["wt"]), (str(self.repo), str(wt)))
+        self.assertNotEqual(rows[0]["tree"], rows[1]["tree"], "each row hashes the tree of the worktree it ran in")
+        found = self.ev("check", cwd=wt)
+        self.assertEqual(found.returncode, 0, found.stdout)
+        self.assertIn("`pytest -q wt`", found.stdout)
+        main = self.ev("check")
+        self.assertEqual(main.returncode, 0)
+        self.assertIn("`pytest -q main`", main.stdout, "the main checkout still matches its own row")
+        self.assertNotIn("pytest -q wt", main.stdout)
+        # a commit in the worktree: head and tree are the worktree's, never the main checkout's
+        subprocess.run(["git", "commit", "-q", "-am", "two"], cwd=wt, env=self.env, check=True, capture_output=True)
+        (wt / "pkg").mkdir()
+        p = self.ev("record", "--kind", "lint", "--cmd", "ruff wt", "--exit", "0", cwd=wt / "pkg")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        wt_head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=wt, env=self.env, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(self.rows()[-1]["head"], wt_head)
+        self.assertNotEqual(wt_head, self.git("rev-parse", "HEAD").strip())
+        self.assertEqual(self.ev("check", "--kind", "lint", cwd=wt).returncode, 0)
+        refused = self.ev("check", "--kind", "lint")
+        self.assertEqual(refused.returncode, 1, "a worktree's row is not accepted for the main checkout's different tree")
+        self.assertIn("lint: stale (head moved", refused.stdout)
+        self.assertIn("pytest -q wt", self.ev("show", cwd=wt).stdout)
+        # the same content checked out elsewhere is the same code: the row holds and names its worktree
+        self.git("merge", "-q", "--ff-only", "feature/x")
+        same = self.ev("check", "--kind", "lint")
+        self.assertEqual(same.returncode, 0, same.stdout)
+        self.assertIn(f"recorded in the worktree {wt}, same content", same.stdout)
 
     def test_tool_is_stdlib_python_and_executable(self) -> None:
         src = TOOL.read_text(encoding="utf-8")

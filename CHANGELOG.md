@@ -23,6 +23,139 @@ to 5/6 for a six-story epic. A blind judge preferred the new flow in all four pa
 lost; those items are fixed below (assumptions list, explicit merge wait). Nothing in phase 2 (the
 sections from "Renamed skills" to "Evals") has an A/B or a paid eval behind it: see "Not verified here".
 
+### Fixed after the final review
+
+Five final critics (correctness, distribution and security, platform currency, flow, views) and a
+last A/B simulation read the release candidate. What they found and what was fixed:
+
+**Decision loop**
+
+- An answer to one plan was read as the answer to the next plan in the same folder (a re-plan after a
+  reject closed at once; an old approval could approve a new plan with no click). An answer now
+  carries the plan version, and an answer for an older version is moved to `history/`.
+- `gate-watch` cut a long page event at 2,048 bytes and still marked it delivered. It prints the whole
+  line, skips a line over 16 KiB without marking it, and says `gate-watch: listening` once.
+- A typed terminal answer now shows on the open page as "Answered in the terminal" with no click, and
+  `wait-event resolve` refuses a choice the gate does not have.
+- The plan page carries the branch choice: **Approve plan**, **Approve, stay on this branch** and, for a
+  standalone `/breakdown`, **Approve and build**. A `/spec` gate can offer **… and plan the tasks**.
+
+**Guard**
+
+- `find` and `bfs` with an action that deletes, runs a command or writes a file (`-delete`, `-exec`,
+  `-execdir`, `-ok`, `-okdir`, `-fprint`, `-fprint0`, `-fprintf`, `-fls`) and `rg --pre` passed with
+  no verdict although several skills pre-approve search tools. Each is now an ask, and `bfs` is read
+  exactly as `find` in the hard gate.
+- A recursive search of a credential folder (`grep -r`, `rg`, `ugrep`, `find`, `bfs` on the SSH, AWS,
+  gcloud or Azure folder, a `.env` file or a token file) passed. The credential rule now covers the
+  search tools.
+- `git commit -m` is pre-approved in seven skills and also matched `-a`, `--all`, `--amend`,
+  `--no-verify` and `-n`. The guard asks on those flags; a flag inside a quoted message is not read.
+- `git add .workspace/shared/*`, pre-approved in `/worktree` and `/land`, also matched a forced add of
+  any other path. The guard asks on `git add` with `-f` or `--force`.
+- Reading a public key (`*.pub`) or `known_hosts` was refused with no override. Both pass, and
+  `~/.ssh/config` is an ask.
+- The Azure rule refused ordinary reads of a repository's `.azure/` pipeline files. It, and the AWS
+  folder rule, now match the folders in a home folder only.
+- A download that writes a file which the same command line then runs (an interpreter, `source`, or
+  `chmod +x` and the file itself) passed. It is an ask; a downloaded file that is only read is not.
+
+**Hooks**
+
+- `pre-compact.sh` printed JSON, which Claude Code handed to the compaction summary as raw text. It
+  now prints plain-text instructions for the summary.
+- The StopFailure hook is removed: Claude Code ignores what a hook prints on that event, so its line
+  was never shown. `setup-init.sh` no longer prints a message that the Setup event discards.
+- `compact-context.sh` put the branch name, changed file names and commit subjects into the context
+  as they were. Each is now cut to 120 characters, loses control, zero-width and bidi characters,
+  backquotes and links, and sits under an untrusted-data label.
+- `session-start.sh` showed the "renamed its skills" line to a new user in a folder with no project
+  data yet. It creates that folder before it writes its mark.
+- `ste-lint-hook.sh` stays synchronous, because its findings are for the same turn. A test now proves
+  that with STE-lite off it ends before it starts any process.
+- Cloud sessions: `CLAUDE_CODE_REMOTE=true` is still read as a cloud session by the credential hook
+  only. Reading it in the launcher hook too would remove the launchers that cloud sessions get today,
+  so the behaviour is unchanged and SECURITY.md states the limit.
+
+**Tools**
+
+- `run-state` and `evidence`, run inside a linked git worktree, use the main checkout's
+  `.workspace/local/`. `evidence` still hashes the worktree's own commit and files and stores the
+  worktree path in the row, so a row from a worktree is not accepted for a different tree.
+- `run-state` refuses `--result` for a stage that is not the current one unless `--force` is given
+  (unfinished earlier stages are then marked skipped), holds a lock around each change (8 parallel
+  calls kept 3 of 8 gates), reports a damaged `run.json` in one line and refuses a `--file` outside
+  `.workspace/local/`.
+- `run-state`, `evidence` and `ctx` keep `.workspace/local/` out of git when `/setup` never ran: they
+  add the path to `.git/info/exclude` and never edit `.gitignore`. `ctx` creates
+  `.workspace/local/memory/` itself.
+- `ctx signal` counts a key at most once per session and no longer takes its session id from another
+  project's start file. A quiet key (shown in 3 sessions with no answer) stays pending and no longer
+  blocks the next proposal. `ctx learn line` prints at most one line per session in one fixed wording,
+  which `ctx --help` quotes together with the ledger row fields and `ctx signal --list`.
+- `plan-render` hashes a requirement together with its continuation lines, so an edit to a wrapped
+  requirement makes `check` report the spec as changed.
+- The Atlassian server scrubs a reply before any length cap (a reflected credential cut by a cap left
+  a prefix), and a request id that holds a lone surrogate no longer stops it.
+- `scripts/gate.sh` records `budget.json` only when the token-budget tier passed, so a failing tier
+  stays failing on the next run.
+
+**Pages**
+
+- The design preview's screen frame collapsed to 150 px under 720 px wide. It fills the page at every
+  width; the feedback field has its own row on a narrow window.
+- A disabled primary button was unreadable (1.22:1). It now meets 4.5:1 in both themes.
+- The header said "Connected" over a selection, and an empty page said "Nothing selected yet".
+- Plan page: 44 px rows under a coarse pointer, a cue when the map scrolls sideways, a focus ring
+  that differs from "touched", and a detail card that stays in view on a wide window.
+- The project name is escaped and restricted in both modes; a `GET` no longer creates a screen
+  folder; state files are owner-only; the plan page refuses to be framed and gives its nonce only to
+  a top-level document.
+- The status line prints `magician` and `skill:<name>` instead of two glyphs.
+- Browser spec: 117 of 117 (was 88).
+
+**Flow text**
+
+- XS is one source file plus its test file, 30 changed lines in total; a small fix that changes
+  behaviour is test-first, and only a change with no behaviour skips the test.
+- A skill run on its own hands over with an option of its own approval (**Approve and plan the
+  tasks**, **Approve and build**); under `/deliver` nothing changes.
+- An M plan stays on the page when the spec gates were answered there, and the brief approval shows
+  the requirements it approves.
+- `/spec` no longer commits, at any size: `/worktree` carries the documents (spec, plan, design
+  files, tokens, brand book, decision records) to the branch, or `/land` stages them.
+- A run that moves into a worktree: commands run there, and run state and evidence stay with the
+  main checkout. A private (git-ignored) workspace is detected by `/breakdown`, `/worktree` and
+  `/land`, which then stay on the current branch or skip the ignored paths with one line.
+- `find` and `bfs` grants are removed from 10 skills. `/worktree` and `/land` pre-approve `git add`
+  only under `.workspace/shared/`, and creating the branch prompts once.
+- `/tdd`, `/check` and `/diagnose` print the learning line too. `/check` runs the UI check only for a
+  change that touches UI and never reports an unverified browser check as passed.
+- The mockup gate follows the page-gate rule, the wait rungs are ordered by cost, and every stop
+  outside the budget table has a row. `/spec --contract <path>` serves `/migrate`.
+- Review depth, the High-tier rerun and the `/land` gate options are stated once and agree.
+- Version facts corrected (MCP-served skills 2.1.332, the REVIEW.md size fix 2.1.337); `/setup`
+  says that a project `simplify` skill replaces the bundled one; `/security-scan` names the bundled
+  `/security-review`.
+
+**Evals**
+
+- Four `llm` graders judged the trace, of which a judge sees only the first and last 12 messages. They
+  are replaced by deterministic graders (a `regex` over the whole trace, `tool_order`) or by an `llm`
+  grader on a file or the final message, and a test fails on any `llm` grader with `focus: trace`.
+  19 of the 21 cases carry the `v6` tag.
+
+**Directory edition**
+
+- The edition ships `LICENSE.md` (the directory takes no file without an extension).
+- Four passages that were true only in the full plugin are cut (a `resume` argument with no step, a
+  write grant the skill does not have, a pointer to a lore file that is not shipped, the status bar
+  and the voice setting), and the edition lint now fails the build on each class.
+- The Codex package maps the bundled `/security-review` command.
+- Both optional plugins state in their README that they are distributed from this marketplace only,
+  so the missing directory icon is expected. Every count of what the edition ships is checked
+  against a build.
+
 ### Renamed skills (breaking)
 
 The old names are removed, with no alias. A prompt that starts with an old name gets a one-line hint,

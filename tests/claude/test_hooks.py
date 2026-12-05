@@ -72,12 +72,13 @@ EXPECTED_WIRING = {
     "PostModelSwitch": [(None, [("post-model-switch.sh", {"timeout": 10})])],
     "Notification": [("agent_completed|agent_needs_input|plugin_notification", [("notify.sh", {})])],
     "Stop": [(None, [("chronicle-stop.sh", {"async": True})])],
-    "StopFailure": [("max_output_tokens", [("stop-failure.sh", {"timeout": 10})])],
+    # No StopFailure entry: that event ignores everything a hook prints except terminalSequence,
+    # so the 5.0 hook's one-line message was never shown (final review U3).
 }
 
 REMOVED_SCRIPTS = ("access-tracker.sh", "agent-lifecycle.sh", "worktree-init.sh",
-                   "jira-mcp-nudge.sh", "kg-nudge.sh", "pre-model-switch.sh")
-REMOVED_EVENTS = ("SubagentStart", "WorktreeCreate", "PreModelSwitch")
+                   "jira-mcp-nudge.sh", "kg-nudge.sh", "pre-model-switch.sh", "stop-failure.sh")
+REMOVED_EVENTS = ("SubagentStart", "WorktreeCreate", "PreModelSwitch", "StopFailure")
 
 ALLOWED_HOOK_KEYS = {"type", "command", "timeout", "async", "onFailure"}
 
@@ -226,8 +227,7 @@ class HookWiringTests(unittest.TestCase):
         self.assertTrue(re.search(hooks["SubagentStop"][0]["matcher"], "magician:reviewer"))
         self.assertIsNone(re.search(hooks["SubagentStop"][0]["matcher"], "reviewer"))
         self.assertIsNone(re.search(hooks["SubagentStop"][0]["matcher"], "other:magician:x"))
-        # StopFailure matchers are a fixed list; context_overflow is not one of them.
-        self.assertEqual(hooks["StopFailure"][0]["matcher"], "max_output_tokens")
+        self.assertNotIn("StopFailure", hooks, "a StopFailure hook's output is ignored, so none is wired")
         self.assertNotIn("matcher", hooks["PostModelSwitch"][0], "PostModelSwitch fires for every target model")
 
     def test_env_file_writers_have_a_short_timeout(self) -> None:

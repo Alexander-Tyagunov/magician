@@ -9,7 +9,7 @@ Do this silently, before any question.
 - Read the files the request names and what they touch (`kg query`), the recent git log, the specs in `.workspace/shared/specs/` and the research in `.workspace/shared/research/` (from `/research`, or a `/migrate` dossier when an existing feature is redesigned: design against its recorded UX contract).
 - Take the stack and archetype from the session context. Read `.workspace/local/prefs.md` when it exists.
 - When `.workspace/shared/north-star.md` exists, read it and check each approach against it. The spec carries one line, `**North star:** fits` or `**North star:** conflicts because <reason>`. Show a conflict to the user at the decision gate. Do not hide it.
-- When a decision depends on outside facts you do not have (a library choice, an API's limits), say so and suggest `/research` first. Do not guess.
+- When the design depends on a library or vendor choice the repository has not made, or on an API's limits you do not know, say so and suggest `/research` first. Do not guess. A choice between options you can already compare from the code and the docs at hand is a row of the approaches table, not a research run.
 
 Keep a note of the facts you found. The questions and the brief cite them.
 
@@ -43,12 +43,13 @@ One approval covers the approach, the architecture, and the requirements with th
 
 **4. Show it.**
 
-- **Screens (companion or artifact page):** write `<design-dir>/screens/v1/approaches.html`. It is the decision screen: the comparison table with a radio in each column head, then the recommended approach's architecture sketch as inline SVG. No script from a CDN. The template is in visual-companion.md. Give the URL or the artifact link and a one-sentence summary per approach.
+- **Screens (companion or artifact page):** write `<design-dir>/screens/v1/approaches.html`. It is the decision screen: the comparison table with a radio in each column head, then the recommended approach's architecture sketch as inline SVG, then the Requirements table (every id with its criteria, copied from the spec file). No script from a CDN. The template is in visual-companion.md. Give the URL or the artifact link and a one-sentence summary per approach.
 - **Text:** print the table and the sketch (a short component list and the main flow) in the chat.
+- **Requirements, on every surface:** the approval covers the requirement ids, so the user must see them. Print the spec's `## Requirements` block (ids, priorities and criteria, as written in the file) in the chat message that carries the question, above the Assumptions. On the companion page the decision screen also holds them. For an L spec with more than 12 requirements, print the requirement lines with the count of criteria each has, and give the spec path for the criteria.
 - **L, and any UI work:** write the screen file even in text mode, and the architecture as code (`architecture.mmd`, convention in architecture.md), so the record outlives the surface that showed it. M work without UI needs only the spec file.
 - **Assumptions, on every surface:** print the Assumptions list in the chat message that carries the question, under the line "Assumed without asking; say so to change any of these:". The user overturns an assumption at this approval, not after the build.
 
-**5. Ask once.** On the local companion the page asks instead: follow "The gate on the page" in design-mode.md and skip this call. The rest of this step is the chat gate. Call `AskUserQuestion` with header: "Design" and one option per approach, the recommended one first:
+**5. Ask once.** On the local companion the page asks instead: follow "The gate on the page" in design-mode.md and skip this call. The rest of this step is the chat gate, also when the screens are on an artifact page. Call `AskUserQuestion` with header: "Design" and one option per approach, the recommended one first:
 
 ```text
 header: "Design"
@@ -59,9 +60,19 @@ options:
   "<Approach C>": only when there is a third approach.
 ```
 
+**With no parent skill, offer the hand-off in the same call.** `/spec` run by the user alone would end with a line that tells the user to type the next command. Offer the recommended approach twice instead, and keep at most 4 choices (drop a third approach before you drop these):
+
+```text
+  "<Approach A>, then plan the tasks (Recommended)": approve the brief and go on to the task plan in this turn.
+  "<Approach A>, stop at the spec": approve the brief; the plan is a later step.
+  "<Approach B>": <its main trade-off>.
+```
+
+Put "then plan the tasks" first when the request was to build something, and "stop at the spec" first when it asked only for a design. On the page the same choice is the second send button, **Send choice and plan the tasks** (`--then plan`, design-mode.md). Under `/deliver`, `/migrate` or another parent, show neither: the parent continues anyway.
+
 End the turn at the call. On the next turn, read the answer. A `click` line in the events file is a selection, not an answer.
 
-- **The recommended approach, or a free-form "yes":** approved. Go on.
+- **The recommended approach, or a free-form "yes":** approved. Go on. When the answer was "then plan the tasks" (or the second button on the page), finish steps 5 and 6 and then invoke `/breakdown` on this spec in the same turn, without the `Next:` line.
 - **Another approach:** redraw the sketch for it, rewrite the affected sections of the spec file, show it and ask again with that approach first. Write a revision as `approaches-v2.html`. Never overwrite a screen.
 - **Free text:** it is a change request, also when it overturns an assumption. Apply it, show the result, ask again.
 
@@ -83,4 +94,4 @@ For L work, write `.workspace/shared/decisions/YYYY-MM-DD-<feature>-approach.md`
 **Consequences:** <what this makes easier, and what it rules out>
 ```
 
-One file per decision. A later reversal gets a new file with `Status: supersedes <old file>`, never an edit. The L commit stages these files with the spec.
+One file per decision. A later reversal gets a new file with `Status: supersedes <old file>`, never an edit. The file is committed with the spec: by `/worktree` on the feature branch, or by `/land` on the current branch.

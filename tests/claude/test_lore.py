@@ -496,5 +496,27 @@ class PlatformCurrencyTests(unittest.TestCase):
             self.assertNotRegex(head, r"\bREPL\b", f"{agent.name}: the lore says no agent lists REPL")
 
 
+class FinalFixLoreTests(unittest.TestCase):
+    """Final fix U5 (currency critic K5): three version facts differed from the Claude Code changelog,
+    read on 2026-12-05. Each line failed on commit b84b431."""
+
+    def test_mcp_served_skills_are_dated_to_2_1_332(self) -> None:
+        for rel in ("deep/llm-sdks.md", "research.md"):
+            text = (LORE / rel).read_text(encoding="utf-8")
+            with self.subTest(file=rel):
+                self.assertIn("2.1.332 and later", text)
+                self.assertNotIn("2.1.331", text)
+
+    def test_the_review_md_size_fix_is_2_1_337_and_cleanup_reporting_is_qualified(self) -> None:
+        text = (LORE / "deep" / "review.md").read_text(encoding="utf-8")
+        size = next(l for l in text.splitlines() if l.startswith("- **Size.**"))
+        self.assertIn("reads past the limit only from 2.1.337", size)
+        self.assertNotIn("2.1.336", size)
+        simplify = next(l for l in text.splitlines() if l.startswith("**`/simplify`**"))
+        self.assertIn("On most models `/code-review` no longer reports those", simplify)
+        self.assertNotRegex(simplify, r"(?<!On most models )`/code-review` no longer reports those\.")
+        self.assertIn("A project skill named `simplify`", simplify)
+
+
 if __name__ == "__main__":
     unittest.main()

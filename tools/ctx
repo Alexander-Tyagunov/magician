@@ -33,19 +33,41 @@ Commands:
                             fenced under one fixed line that calls it reference data. The legacy
                             learnings and the global reference list are searched too, labelled
                             legacy.
+  signal --list             Prints the closed vocabulary: the correction slugs, the finding
+                            classes, and the runners and tasks of a verification key.
   signal finding <class> | correction <slug> | verify-cmd <command> [--session ID]
                             Appends one row {key, kind, session, day} to
-                            .workspace/local/memory/signals.jsonl. A key comes from a closed
-                            vocabulary (`ctx signal --list`); anything else is refused and nothing
-                            is stored. A verification command is reduced to <runner>-<task>.
+                            .workspace/local/memory/signals.jsonl. A key comes from the closed
+                            vocabulary; anything else is refused and nothing is stored. A
+                            verification command is reduced to <runner>-<task>. A key is counted
+                            at most once per session: a second signal with the same key in the
+                            same session is not added. The session is --session, else the
+                            session id Claude Code sets in the environment, else `day-<date>`
+                            (never another project's session). `ctx` creates
+                            .workspace/local/memory/ itself, in a git repository or beside an
+                            existing .workspace folder; when git does not ignore the folder it
+                            adds `.workspace/local/` to .git/info/exclude (a local file) and never
+                            edits .gitignore.
   learn propose | line | accept <key> [--target T] | decline <key> | measure | revert <key>
-                            propose: at most one proposal (a key seen 3 or more times across 2 or
-                            more sessions within 30 days) with its counts and the text to add.
-                            line: the same candidate as one passive line, once per session.
-                            accept and decline write the ledger (proposals.jsonl); a declined key
-                            is final. measure: marks an accepted key effective or no-effect after
-                            5 sessions or 14 days. revert: prints the line to remove; it edits
-                            nothing.
+                            propose: at most one proposal (a key seen at least 3 times across at
+                            least 2 sessions within 30 days) with its counts and the text to add.
+                            line: the same candidate as one passive line, at most one line and at
+                            most once per session, always in this wording and nothing else:
+                              Noticed <count>× across <sessions> sessions: <key>. `/magician:remember lessons` shows a one-line rule to add.
+                            Quiet: a key that `line` or `propose` showed in 3 sessions with no
+                            accept or decline is no longer shown by `line`; it stays pending, and
+                            it never blocks the next key: `line` and `propose` take the best key
+                            that is not quiet, and `propose` shows a quiet key (marked quiet) only
+                            when no other is left.
+                            accept and decline write the ledger; a declined key is final.
+                            measure: marks an accepted key effective or no-effect after 5 sessions
+                            or 14 days. revert: prints the line to remove; it edits nothing.
+                            The ledger, .workspace/local/memory/proposals.jsonl, holds one row per
+                            event with these fields and no others: key, status (shown, accepted,
+                            declined or measured), day (YYYY-MM-DD) and session; an accepted row
+                            adds target, base_count and base_sessions; a measured row has no
+                            session and adds result, after_count, after_sessions, before_rate and
+                            after_rate. A row of any other shape is ignored.
   stats                     Session-start characters, recall calls, proposals shown, accepted
                             and declined, and the repeat rate after acceptance.
   learn --from-git [--session ID | --since ISO]
@@ -75,7 +97,8 @@ Data directory: $MAGICIAN_DATA, else $CLAUDE_PLUGIN_DATA, else ~/.local/share/ma
 Learnings live in <data>/projects/<first 12 hex of md5(cwd)>/learnings.jsonl (the same key the
 hooks use); the session start time comes from <data>/sessions/<session id>.start.
 Project memory is relative to the current directory: .workspace/shared/memory/ (committed) and
-.workspace/local/memory/ (this machine).
+.workspace/local/memory/ (this machine; the hooks write their rows to the same relative path, so
+it is not redirected from a linked git worktree as the run-state and evidence records are).
 Env: CTX_MAX (hard override of the context window), CLAUDE_CODE_DISABLE_1M_CONTEXT (holds
 native-1M models to 200K, matching Claude Code), MAGICIAN_LEARNING=off or the plugin option
 `learning` set to false (no signal is written and nothing is proposed), MAGICIAN_CTX_TODAY (the
@@ -1220,18 +1243,55 @@ def _append(path, row):
 
 
 def session_id(a=()):
+    """--session, else the id Claude Code sets, else one id per day. The plugin data folder's
+    sessions/*.start files are shared by every project, so the newest of them is never used here."""
     sid = (argval(list(a), "--session") or os.environ.get("CLAUDE_SESSION_ID")
            or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
     if _SESSION.match(sid):
         return sid
-    d = os.path.join(PLUGIN_DATA, "sessions")
-    try:
-        files = [f for f in os.listdir(d) if f.endswith(".start") and _SESSION.match(f[:-6])]
-        if files:
-            return max(files, key=lambda f: os.path.getmtime(os.path.join(d, f)))[:-6]
-    except OSError:
-        pass
     return "day-" + today().replace("-", "")
+
+
+def _in_git():
+    try:
+        p = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], capture_output=True, text=True, timeout=8)
+        return p.returncode == 0 and p.stdout.strip() == "true"
+    except Exception:
+        return False
+
+
+def keep_local_out_of_git():
+    """When the current folder is in a git work tree that does not ignore .workspace/local/, adds
+    the folder to <git common dir>/info/exclude. Never touches .gitignore; a failure changes nothing."""
+    try:
+        p = subprocess.run(["git", "check-ignore", "-q", ".workspace/local/x"], capture_output=True, timeout=8)
+        if p.returncode != 1:          # 0: ignored already; 128 and others: not a work tree, or git cannot say
+            return False
+        common = _git(["rev-parse", "--git-common-dir"])
+        top = _git(["rev-parse", "--show-toplevel"])
+        if not common or not top:
+            return False
+        rel = os.path.relpath(os.path.join(os.path.realpath(os.getcwd()), ".workspace", "local"),
+                              os.path.realpath(top)).replace(os.sep, "/")
+        if rel.startswith(".."):
+            return False
+        info = os.path.join(common, "info")
+        exclude = os.path.join(info, "exclude")
+        if os.path.islink(info) or os.path.islink(exclude):
+            return False
+        os.makedirs(info, exist_ok=True)
+        lead = ""
+        try:
+            with open(exclude, "rb") as f:
+                data = f.read()
+            lead = "" if not data or data.endswith(b"\n") else "\n"
+        except OSError:
+            pass
+        with open(exclude, "a", encoding="utf-8") as f:
+            f.write(f"{lead}# magician: local state of this machine, never committed\n/{rel}/\n")
+        return True
+    except Exception:
+        return False
 
 
 def verify_key(words):
@@ -1284,10 +1344,15 @@ def c_signal(a):
     if not learning_on():
         print("learning is off (plugin option `learning`); nothing was recorded")
         return
-    if not os.path.isdir(".workspace"):
-        print("no .workspace folder here; nothing was recorded")
+    if not os.path.isdir(".workspace") and not _in_git():
+        print("not a project folder (no git repository and no .workspace folder here); nothing was recorded")
         return
-    _append(SIGNALS, {"key": key, "kind": kind, "session": session_id(a), "day": today()})
+    sid = session_id(a)
+    if any(o["key"] == key and o["session"] == sid for o in signals()):
+        print(f"already counted {key} in this session (a key counts once per session); nothing was added")
+        return
+    _append(SIGNALS, {"key": key, "kind": kind, "session": sid, "day": today()})
+    keep_local_out_of_git()
     _prune_signals()
     _refresh_pending()
     print(f"recorded {key}")
@@ -1302,10 +1367,34 @@ def _prune_signals():
     _write(SIGNALS, "".join(json.dumps(o, separators=(",", ":")) + "\n" for o in keep))
 
 
+LEDGER_FIELDS = {
+    "shown": ({"key", "status", "day", "session"}, set()),
+    "declined": ({"key", "status", "day", "session"}, set()),
+    "accepted": ({"key", "status", "day", "session"}, {"target", "base_count", "base_sessions"}),
+    "measured": ({"key", "status", "day"}, {"result", "after_count", "after_sessions", "before_rate", "after_rate"}),
+}
+
+
+def _ledger_row_ok(o):
+    """A ledger row holds the fields of its status and no others (see the help text)."""
+    need, may = LEDGER_FIELDS.get(o.get("status") if isinstance(o.get("status"), str) else "", (None, None))
+    if need is None or not need <= set(o) or not set(o) <= need | may:
+        return False
+    if not key_ok(o["key"]) or o["key"] == "session" or not isinstance(o["day"], str) or not _date(o["day"]):
+        return False
+    if "session" in need and not (isinstance(o["session"], str) and _SESSION.match(o["session"])):
+        return False
+    if "target" in o and o["target"] not in TARGETS:
+        return False
+    if "result" in o and o["result"] not in ("effective", "no-effect"):
+        return False
+    return all(isinstance(o[k], (int, float)) and not isinstance(o[k], bool)
+               for k in ("base_count", "base_sessions", "after_count", "after_sessions", "before_rate", "after_rate")
+               if k in o)
+
+
 def ledger():
-    ok = ("shown", "accepted", "declined", "measured")
-    return [o for o in _jsonl(LEDGER) if key_ok(o.get("key")) and o.get("status") in ok
-            and isinstance(o.get("day"), str) and _date(o["day"])]
+    return [o for o in _jsonl(LEDGER) if _ledger_row_ok(o)]
 
 
 def candidates():
@@ -1322,7 +1411,14 @@ def candidates():
         g["sessions"].add(o["session"])
         g["first"], g["last"] = min(g["first"], o["day"]), max(g["last"], o["day"])
     out = [g for g in agg.values() if g["count"] >= MIN_COUNT and len(g["sessions"]) >= MIN_SESSIONS]
-    out.sort(key=lambda g: (_KIND_ORDER.get(g["kind"], 9), -g["count"], g["key"]))
+    shown = {}
+    for o in ledger():
+        if o["status"] == "shown":
+            shown.setdefault(o["key"], set()).add(o["session"])
+    for g in out:
+        g["quiet"] = len(shown.get(g["key"], ())) >= QUIET_AFTER
+    # A quiet key stays pending but never stands in front of one that is not quiet.
+    out.sort(key=lambda g: (g["quiet"], _KIND_ORDER.get(g["kind"], 9), -g["count"], g["key"]))
     return out
 
 
@@ -1386,9 +1482,12 @@ def _obstacle_text(key):
     return ""
 
 
+# The one line `ctx learn line` prints. The help text above quotes it and the skills quote the help.
+LEARN_LINE = "Noticed {count}× across {sessions} sessions: {key}. `/magician:remember lessons` shows a one-line rule to add."
+
+
 def passive_line(g):
-    return (f"Noticed {g['count']}× across {len(g['sessions'])} sessions: {g['key']}. "
-            "`/magician:remember lessons` shows a one-line rule to add.")
+    return LEARN_LINE.format(count=g["count"], sessions=len(g["sessions"]), key=g["key"])
 
 
 def l_line(a):
@@ -1398,9 +1497,11 @@ def l_line(a):
     _refresh_pending()
     if not cands:
         return
-    g, sid = cands[0], session_id(a)
-    seen = _shown_sessions(g["key"])
-    if sid in seen or len(seen) >= QUIET_AFTER:
+    sid = session_id(a)
+    if any(o["status"] == "shown" and o["session"] == sid for o in ledger()):
+        return                      # at most one line per session, whatever the key
+    g = cands[0]
+    if g["quiet"]:                  # the quiet ones sort last: every pending key is quiet
         return
     _append(LEDGER, {"key": g["key"], "status": "shown", "day": today(), "session": sid})
     print(passive_line(g))
@@ -1419,7 +1520,7 @@ def l_propose(a):
     target, what, text = artefact(g["key"])
     if sid not in _shown_sessions(g["key"]):
         _append(LEDGER, {"key": g["key"], "status": "shown", "day": today(), "session": sid})
-    print(f"Proposal: {g['key']}")
+    print(f"Proposal: {g['key']}" + (" (quiet: shown in 3 sessions without an answer; still pending)" if g["quiet"] else ""))
     print(f"Evidence: {g['count']} signals in {len(g['sessions'])} sessions, {g['first']} to {g['last']} "
           f"({WINDOW_DAYS}-day window). {len(cands) - 1} other key(s) wait their turn.")
     if g["kind"] == "obstacle":

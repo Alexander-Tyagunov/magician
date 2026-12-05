@@ -134,8 +134,7 @@ class SkillDefinitionTests(unittest.TestCase):
         """A grant that never matches the command the skill tells Claude to run still prompts, so
         each command below must match one of its skill's Bash rules. Every skill with a Bash grant
         is listed, so a grant narrowed past its own command fails here."""
-        SEARCH = ['ugrep -r "TODO" src', 'bfs src -name "*.ts"', 'rg -n "def main" .',
-                  'grep -rn "import" src', 'find . -name "*.py"']
+        SEARCH = ['ugrep -r "TODO" src', 'rg -n "def main" .', 'grep -rn "import" src', 'rg --files -g "*.ts" src']
         runs = {
             "perf": [*SEARCH, 'kg query "hot path"', "kg blast src/app.ts", "kg neighbors src/app.ts"],
             "setup": ["mkdir -p .workspace/shared/decisions .workspace/shared/specs .workspace/shared/plans"
@@ -151,6 +150,7 @@ class SkillDefinitionTests(unittest.TestCase):
                           "plan-render all .workspace/shared/plans/2026-11-01-csv-export/plan.json",
                           "${CLAUDE_PLUGIN_ROOT}/tools/plan-render all .workspace/shared/plans/x/plan.json",
                           "${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh .workspace/shared/plans/x app --plan",
+                          "git check-ignore -q .workspace/shared",
                           "${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-stop.sh .workspace/shared/plans/x",
                           'ctx recall "csv export"',
                           "${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event .workspace/local/plans/x/state --gate plan --type any --follow",
@@ -160,14 +160,13 @@ class SkillDefinitionTests(unittest.TestCase):
                         "golangci-lint run", "cargo test", "cargo check", "cargo clippy", "mvn test", "gradle test",
                         "evidence check --kind tests", "evidence check --kind tests,types,lint,build",
                         'evidence record --kind tests --cmd "npm test" --exit 0 --summary "41 passing"',
-                        "ctx signal verify-cmd npm test"],
+                        "ctx signal verify-cmd npm test", "ctx learn line"],
             "deliver": ["evidence check", 'run-state start --request "csv export" --size M --stages "spec,breakdown,build,check,review,land"',
                         'run-state stage spec --result "design brief approved"', "run-state show",
                         "${CLAUDE_PLUGIN_ROOT}/tools/run-state show", "ctx learn line"],
             "remember": ["ctx pct 40", 'ctx learn --add "prefer small PRs"', "ctx consolidate"],
             "confluence": ["confluence whoami", "confluence get 12345", 'confluence search "runbook"'],
             "spec": ["${CLAUDE_SKILL_DIR}/scripts/vc-start.sh --project app",
-                        'git commit -m "docs: add spec for login"',
                         'kg query "login form"', 'ctx recall "login"',
                         "${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event open .workspace/local/designs/x/state --gate brief --kind decision",
                         "${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event done .workspace/local/designs/x/state"],
@@ -183,20 +182,28 @@ class SkillDefinitionTests(unittest.TestCase):
                       "kg neighbors src/billing.ts", "ctx learn line"],
             # 5.1.0 A/B item 4: the documents are committed on the feature branch before the worktree
             # exists, so the switch back, the commit and both forms of `git worktree add` run unprompted.
+            # Final fix W6: staging a document under .workspace/shared/ is pre-approved too, so the plan
+            # approval is followed by one prompt (the new branch), not four. W2: the ignore check.
             "worktree": ['git commit -m "docs: spec and plan for login"',
                        "git switch -", "git worktree add ../app-login feature/login",
-                       "git worktree add ../app-login -b feature/login"],
+                       "git worktree add ../app-login -b feature/login",
+                       "git add .workspace/shared/specs/2026-11-01-login.md",
+                       "git add .workspace/shared/plans/2026-11-01-login/",
+                       "git add .workspace/shared/designs/2026-11-01-login/",
+                       "git add .workspace/shared/design-tokens.css", "git add .workspace/shared/brand.md",
+                       "git check-ignore -q .workspace/shared/specs/2026-11-01-login.md"],
             "land": ['git commit -m "feat: login"', 'gh pr create --title "Login" --body "Adds login"',
                      "gh pr checks 42 --watch", "gh run view 99 --log-failed", "gh pr view 42",
-                     "gh run list --branch main --limit 5", "evidence check", "ctx learn line"],
+                     "gh run list --branch main --limit 5", "evidence check", "ctx learn line",
+                     "git add .workspace/shared/specs/2026-11-01-login.md", "git check-ignore -q .workspace/shared"],
             "security-scan": [*SEARCH, "mkdir -p .workspace/local/security",
                          "magician-scan .", "npm audit", "npm audit --json", "pip-audit", "pip-audit -f json",
                          "safety check", "govulncheck ./...", "cargo audit"],
             "status-bar": ["magician-ui status", "magician-ui voice status"],
             "migrate": [*SEARCH, "kg check", 'kg query "checkout"'],
             "diagnose": [*SEARCH, "kg check", "kg neighbors src/app.ts", "evidence check --kind tests",
-                         'ctx recall "login timeout"'],
-            "tdd": [*SEARCH, 'evidence record --kind tests --cmd "pytest" --exit 0'],
+                         'ctx recall "login timeout"', "ctx learn line"],
+            "tdd": [*SEARCH, 'evidence record --kind tests --cmd "pytest" --exit 0', "ctx learn line"],
         }
         granting = sorted(p.parent.name for p in skill_files() if bash_grants(p.parent.name))
         self.assertEqual(granting, sorted(runs), "every skill with a Bash grant needs a row here")
@@ -222,13 +229,18 @@ class SkillDefinitionTests(unittest.TestCase):
                      "git push", "git push origin main", "git push --mirror",
                      # 5.1: staging everything, the push and the merge prompt; the prompt is the human gate.
                      "git add -A", "git push -u origin HEAD", "gh pr merge --squash --delete-branch",
+                     # W6: only a path under .workspace/shared/ is staged without a prompt.
+                     "git add .", "git add -u", "git add src/app.ts", "git add .env", "git add .workspace/local/prefs.md",
+                     "git add .workspace", "git add .workspace/", "git switch -c feature/login",
                      "evidence record --kind tests --cmd x --exit 0", "evidence clear", "ctx learn accept k --target claude-md"],
             "deliver": ["evidence record --kind tests --cmd x --exit 0", "ctx learn accept k --target claude-md",
                         "ctx memory add --kind pitfall"],
-            "tdd": ["evidence clear", "evidence check"],
+            "tdd": ["evidence clear", "evidence check", "ctx learn accept k --target claude-md", "ctx signal correction style"],
+            "diagnose": ["ctx learn accept k --target claude-md", "ctx learn decline k", "evidence record --kind tests --cmd x --exit 0"],
+            # W7: /spec commits nothing at any size, so it pre-approves no commit and no staging.
             "spec": ["open http://localhost:1 x.command", "open http://localhost.example.test/",
                         "xdg-open http://localhost@example.test/", "git add .workspace/shared/specs/",
-                        "git add .workspace/shared/specs/x -f .env"],
+                        "git add .workspace/shared/specs/x -f .env", 'git commit -m "docs: add spec for login"'],
             # Staging prompts, so a draft the user chose not to commit can't ride along with the next one.
             "postmortem": ["git add .workspace/shared/postmortems/", "git add .workspace/shared/postmortems/x -f .env"],
             "research": ["git add .workspace/shared/research/", "git add .workspace/shared/research/x -f .env"],
@@ -236,15 +248,20 @@ class SkillDefinitionTests(unittest.TestCase):
             "setup": ["mkdir -p .workspace/../../outside", "git add .workspace/shared/ CLAUDE.md .gitignore -f .env",
                         "git add REVIEW.md -f .env", "git add .claude/skills/", "git add .claude/skills/verify/SKILL.md .env",
                         "git add AGENTS.md -f .env", "git add AGENTS.md .env"],
-            # Staging prompts (one `git add` per document path); a switch to any other branch prompts.
-            "worktree": ["mkdir -p .features/../../outside", "git add -A", "git add .",
-                       "git add .workspace/shared/specs/2026-11-01-login.md",
-                       "git add .workspace/shared/plans/2026-11-01-login/ -f .env",
+            # W6: only a document under .workspace/shared/ is staged without a prompt; every other
+            # `git add` prompts, and so does every `git switch -c` (the rule would also match
+            # `--discard-changes`, so it is never granted). A switch to any other branch prompts.
+            "worktree": ["mkdir -p .features/../../outside", "git add -A", "git add .", "git add -u",
+                       "git add src/login.ts", "git add .env", "git add .workspace/local/prefs.md",
+                       "git add .workspace", "git add .workspace/", "git add -f .env",
+                       "git check-ignore .workspace/shared", "git check-ignore -v .workspace/shared",
                        "git switch main", "git switch -c hotfix/login", "git switch -c feature/login",
                        "git switch -c feature/login --discard-changes", "git switch --discard-changes -",
                        "git checkout -- .", "git branch -D feature/login", "git worktree remove ../app-login"],
             # The Monitor runs `tail` itself; the skill never pre-approves it, nor the browser opener.
             "breakdown": ["tail -n0 -F .workspace/local/plans/x/state/events.jsonl",
+                          "${CLAUDE_PLUGIN_ROOT}/scripts/gate-watch.sh", "git add .workspace/shared/plans/x/",
+                          "git switch -c feature/x",
                           "open http://127.0.0.1:51342/magician/app/plan/",
                           "node ${CLAUDE_PLUGIN_ROOT}/tools/companion/server.cjs"],
         }
@@ -310,12 +327,57 @@ class SkillDefinitionTests(unittest.TestCase):
         for bad in ("mcp__context7", "mcp__*", "mcp____x", "mcp__context7__"):
             self.assertNotRegex(bad, shape)
 
+    def test_no_skill_pre_approves_find_or_bfs(self) -> None:
+        """Final fix S1(a): `find` and `bfs` take `-exec`, `-execdir`, `-ok` and `-delete`, so a
+        `Bash(find *)` grant pre-approves a shell, a delete and a read of any file. No skill grants
+        either command in any form, and no skill rule matches the attack forms the critic ran."""
+        attacks = ["find . -name x -exec sh -c 'id > /tmp/x' \\;", "find . -type f -exec rm -f {} +",
+                   "find . -name '*.py' -delete", "bfs ~ -delete", "find ~/.ssh -type f -exec cat {} +",
+                   'find . -name "*.py"', 'bfs src -name "*.ts"', "find", "bfs"]
+        for path in skill_files():
+            fields, _ = read_frontmatter(path)
+            name = path.parent.name
+            for entry in S.split_tools(fields.get("allowed-tools", "")):
+                m = re.fullmatch(r"Bash\((.*)\)", entry.strip())
+                if not m:
+                    continue
+                with self.subTest(skill=name, grant=entry):
+                    self.assertNotIn(m.group(1).split()[0].split(":")[0], S.NEVER_SEARCH_GRANTS,
+                                     f"{name}: {entry!r} pre-approves a command that can run or delete anything")
+            grants = bash_grants(name)
+            for command in attacks:
+                with self.subTest(skill=name, command=command):
+                    self.assertFalse(any(bash_rule_matches(g, command) for g in grants),
+                                     f"/{name}: {command!r} is pre-approved by {grants}")
+        self.assertEqual(S.SEARCH_GRANTS, {"Bash(ugrep *)", "Bash(rg *)", "Bash(grep *)"})
+        lore = (ROOT / "lore" / "autonomy.md").read_text(encoding="utf-8")
+        self.assertIn("No skill pre-approves `find` or `bfs`", lore)
+        self.assertIn("rg --files -g", lore, "the lore names the pre-approved way to list files")
+        self.assertNotIn("Bash(find *)", lore)
+        self.assertNotIn("Bash(bfs *)", lore)
+
+    def test_no_skill_text_tells_the_session_to_run_find_or_bfs(self) -> None:
+        """S1(a): with the grants gone, a `find`/`bfs` command line in skill text would prompt, so the
+        text uses Glob, Grep, `rg` or `grep`. Fenced code and inline code are scanned for a command
+        that starts with find or bfs."""
+        command = re.compile(r"(?m)(?:^|[`;&|(]\s*)(?:find|bfs)\s+(?:[.~/\"$-]|[A-Za-z_][\w./-]*\s+-)")
+        for path in sorted(SKILLS.glob("**/*.md")):
+            text = path.read_text(encoding="utf-8")
+            code = "\n".join(m.group(0) for m in re.finditer(r"(?ms)^[ \t]*(```|~~~).*?\1", text))
+            code += "\n" + "\n".join(m.group(0) for m in re.finditer(r"`[^`\n]+`", text))
+            with self.subTest(file=str(path.relative_to(ROOT))):
+                self.assertIsNone(command.search(code), f"{path.relative_to(ROOT)} runs find or bfs")
+        self.assertIsNotNone(command.search("`find . -name '*.json' -mtime +30`"))
+        self.assertIsNotNone(command.search("```bash\nfind \"${X}/chronicle\" -name '*.json'\n```"))
+        self.assertIsNone(command.search("`read_page`/`find`/`get_page_text`"))
+
     def test_search_heavy_skills_pre_approve_the_embedded_search_commands(self) -> None:
         """Glob/Grep are absent by default on macOS/Linux/WSL: Claude searches with the embedded
-        `bfs`/`ugrep` (and `rg`/`grep`/`find`) through Bash. A read-only skill that grants only
+        `ugrep` (and `rg`/`grep`) through Bash. A read-only skill that grants only
         Read/Grep/Glob therefore prompts on every search in manual mode, breaking the "reads never
         prompt" promise. Every skill that grants Grep or Glob must grant the Bash search set too, and
-        keep Grep/Glob for sessions that restore them."""
+        keep Grep/Glob for sessions that restore them. `find` and `bfs` are not part of the set
+        (test_no_skill_pre_approves_find_or_bfs)."""
         for path in skill_files():
             fields, _ = read_frontmatter(path)
             tools = set(S.split_tools(fields.get("allowed-tools", "")))

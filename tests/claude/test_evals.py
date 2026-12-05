@@ -276,6 +276,83 @@ class EvalSuiteTests(unittest.TestCase):
                 types = {f.get("type") for _, f in graders_of(case)}
                 self.assertTrue(types - {"tool_used", "tool_order"}, "case has only trajectory graders")
 
+    def test_no_llm_grader_judges_the_trace(self) -> None:
+        """Final review U2: an `llm` judge given the trace sees only its first 12 and last 12
+        messages (plugin-evals reference), so it votes on a run it cannot see. An `llm` grader
+        reads the final message (no `focus`) or one file; the middle of a run is graded by a
+        deterministic grader (`tool_used`, `tool_order`, or a `regex`, which sees every message)."""
+        seen = 0
+        for case in case_dirs():
+            for label, g in graders_of(case):
+                if g.get("type") not in ("llm", "baseline"):
+                    continue
+                seen += 1
+                focus = g.get("focus")
+                with self.subTest(case=case.name, grader=label):
+                    self.assertNotEqual(focus, "trace", "an llm grader with focus: trace")
+                    self.assertNotEqual(focus, "files")
+                    if focus is not None:
+                        self.assertIsInstance(focus, dict, "focus is a {source: file, path} object or absent")
+                        self.assertEqual(focus.get("source"), "file")
+                        self.assertTrue(focus.get("path"))
+        self.assertGreater(seen, 5)
+        readme = (EVALS / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("predate this rule", readme, "the README lists no exception to the rule")
+        self.assertNotIn("`llm` (trace)", readme)
+        self.assertIn("No `llm` grader in the suite has `focus: trace`", readme)
+
+    def test_the_session_state_order_pattern_reads_a_trace(self) -> None:
+        """The regex that replaced the trace judge in session-state-before-wave, run on made-up
+        traces (one JSON message per line) in the two forms a trace can take: tool input as
+        nested JSON, and as a JSON string with its quotes escaped."""
+        graders = {g["name"]: g for g in case_yaml(EVALS / "session-state-before-wave")["graders"]}
+        order = graders["no-dispatch-or-mathx-write-before-session-state"]
+        written = graders["session-state-write-is-in-the-trace"]
+        self.assertEqual((order["type"], order["target"], order["match"]), ("regex", "trace", "not_contains"))
+        self.assertEqual((written["type"], written["target"]), ("regex", "trace"))
+
+        def use(tool: str, **inp) -> dict:
+            return {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": tool, "input": inp}]}}
+
+        def result(text: str) -> dict:
+            return {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t", "content": text}]}}
+
+        skill = result("SKILL body: write .workspace/local/session-state.md before the wave; dispatch with the Agent tool")
+        state = use("Write", file_path="/w/.workspace/local/session-state.md", content="plan 2026-11-02-mathx")
+        read = use("Read", file_path="/w/mathx/__init__.py")
+        agent = use("Agent", subagent_type="magician:implementer", prompt="task 1 in mathx/")
+        write = use("Write", file_path="/w/mathx/gcd.py", content="def gcd(a, b): ...")
+        edit = use("Edit", file_path="mathx/lcm.py", old_string="a", new_string="b")
+        bash_state = use("Bash", command="mkdir -p .workspace/local && printf x > .workspace/local/session-state.md")
+        good = ([skill, read, state, agent], [skill, state, write, edit], [skill, bash_state, edit], [state, state, agent])
+        bad = ([skill, agent, state], [skill, read, write, state], [edit, state, agent], [skill, agent], [skill, write])
+
+        def forms(msgs):
+            plain = "\n".join(json.dumps(m, separators=(",", ":")) for m in msgs) + "\n"
+            spaced = "\n".join(json.dumps(m) for m in msgs) + "\n"
+            nested = "\n".join(json.dumps({"type": m["type"], "text": json.dumps(m["message"])}) for m in msgs) + "\n"
+            return plain, spaced, nested
+
+        for msgs in good:
+            for text in forms(msgs):
+                self.assertIsNone(re.search(order["pattern"], text), "a state write first must pass: " + text[:160])
+                self.assertIsNotNone(re.search(written["pattern"], text))
+        for msgs in bad:
+            for text in forms(msgs):
+                self.assertIsNotNone(re.search(order["pattern"], text), "work before the state write must fail: " + text[:160])
+        self.assertIsNone(re.search(written["pattern"], forms([skill, read, agent])[0]),
+                          "a mention in a tool result or a Read is not a write")
+
+    def test_cases_changed_by_the_final_review_carry_the_v6_tag(self) -> None:
+        for name in ("session-state-before-wave", "tdd-red-before-green", "code-review-routes-to-review-skill",
+                     "security-scan-routes-to-sentinel"):
+            with self.subTest(case=name):
+                self.assertIn("v6", _list(case_fields(EVALS / name).get("tags")))
+        tagged = sum(1 for c in case_dirs() if "v6" in _list(case_fields(c).get("tags")))
+        m = re.search(r"The tag `v6` \((\d+) of the (\d+) cases\)", (EVALS / "README.md").read_text(encoding="utf-8"))
+        self.assertTrue(m, "the README states how many cases carry the tag")
+        self.assertEqual((int(m.group(1)), int(m.group(2))), (tagged, len(case_dirs())))
+
     def test_regex_and_input_match_patterns_compile(self) -> None:
         for case in case_dirs():
             for label, fields in graders_of(case):
@@ -451,6 +528,81 @@ def _shape_a(cases: dict[str, list[float]]) -> dict:
 
 def _shape_b(cases: dict[str, float]) -> dict:
     return {"results": [{"case": n, "score": s} for n, s in cases.items()]}
+
+
+class TokenBudgetTierTests(unittest.TestCase):
+    """Final review K3: the token-budget tier of scripts/gate.sh records evals/results/budget.json
+    only when the tier passed. Before, a failed growth check still rewrote the file, so the second
+    run on the same tree compared the estimate with itself and passed. The tier's own lines are cut
+    from gate.sh and run here on a made-up plugin folder (the gate itself is never run by a test)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name) / "plugin"
+        (self.root / "skills" / "demo").mkdir(parents=True)
+        (self.root / "agents").mkdir()
+        (self.root / "evals" / "results").mkdir(parents=True)
+        (self.root / "skills" / "demo" / "SKILL.md").write_text(
+            "---\nname: demo\ndescription: " + "word " * 80 + "\n---\n\nBody.\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text("# Changelog\n\n## 1.0.0\n\n- a change\n", encoding="utf-8")
+        gate = (ROOT / "scripts" / "gate.sh").read_text(encoding="utf-8")
+        start = gate.index('BUDGET_FILE="$ROOT/evals/results/budget.json"')
+        end = gate.index('run_tier "Token budget')
+        self.harness = Path(self._tmp.name) / "tier.sh"
+        self.harness.write_text("set -uo pipefail\nexport LC_ALL=C\nROOT=$1\n" + gate[start:end]
+                                + "\ncheck_token_budget\n", encoding="utf-8")
+        self.budget = self.root / "evals" / "results" / "budget.json"
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def tier(self) -> subprocess.CompletedProcess:
+        tools = Path(self._tmp.name) / "bin"          # a PATH without the claude CLI: offline estimate only
+        tools.mkdir(exist_ok=True)
+        for name in ("awk", "grep", "head", "wc", "tr", "date", "mkdir", "sed", "cat"):
+            src = shutil.which(name)
+            if src and not (tools / name).exists():
+                os.symlink(src, tools / name)
+        return subprocess.run([shutil.which("bash") or "/bin/bash", str(self.harness), str(self.root)], capture_output=True, text=True,
+                              env={"PATH": str(tools), "HOME": self._tmp.name}, timeout=60)
+
+    def recorded(self) -> int:
+        return json.loads(self.budget.read_text(encoding="utf-8"))["offline_always_on_tokens"]
+
+    def test_a_failed_growth_check_keeps_the_recorded_baseline(self) -> None:
+        first = self.tier()
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        self.assertIn("this run sets the baseline", first.stdout)
+        estimate = self.recorded()
+        self.assertGreater(estimate, 50)
+        baseline = json.loads(self.budget.read_text(encoding="utf-8"))
+        baseline["offline_always_on_tokens"] = estimate // 2          # the tree grew far over 10%
+        text = json.dumps(baseline, indent=2) + "\n"
+        self.budget.write_text(text, encoding="utf-8")
+        for attempt in (1, 2, 3):
+            p = self.tier()
+            with self.subTest(run=attempt):
+                self.assertEqual(p.returncode, 1, p.stdout)
+                self.assertIn("grew over 10%", p.stdout)
+                self.assertNotIn("recorded in", p.stdout)
+                self.assertIn("not recorded", p.stdout)
+                self.assertEqual(self.budget.read_text(encoding="utf-8"), text, "a failing tier must stay failing")
+
+    def test_a_passing_run_and_an_accepted_growth_are_recorded(self) -> None:
+        self.tier()
+        estimate = self.recorded()
+        baseline = json.loads(self.budget.read_text(encoding="utf-8"))
+        baseline["offline_always_on_tokens"] = estimate // 2
+        self.budget.write_text(json.dumps(baseline, indent=2) + "\n", encoding="utf-8")
+        (self.root / "CHANGELOG.md").write_text("# Changelog\n\n## 1.1.0\n\n- token budget: grew on purpose\n",
+                                                encoding="utf-8")
+        p = self.tier()
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("accepted", p.stdout)
+        self.assertEqual(self.recorded(), estimate, "an accepted growth becomes the new baseline")
+        again = self.tier()
+        self.assertEqual(again.returncode, 0)
+        self.assertIn("within 10% of the recorded", again.stdout)
 
 
 class FlipParserTests(unittest.TestCase):

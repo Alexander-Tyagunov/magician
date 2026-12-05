@@ -2,7 +2,7 @@
 
 Grade the spec (the Design brief for M, the Spec for L) against each claim before the decision gate and again before the Completion Signal. Mark each claim met or unmet. List every unmet claim, with the fix, in the message that presents the spec. Each claim is a check you can run on the file, not a matter of taste. The plan cites the requirement ids, so a failure in claims 2 to 4 becomes a failure of the plan.
 
-1. The spec has exactly one **Goal** line, and it is one sentence. An M brief has at most 60 lines and carries the M column of the size table in the spec format. An L spec carries every row of that table.
+1. The spec has exactly one **Goal** line, and it is one sentence. An M brief has at most 60 lines (count them with `wc -l`), with one criterion per row of the approaches table and one path per Components line, and carries the M column of the size table in the spec format. An L spec carries every row of that table.
 2. Every requirement line starts with its id and a priority: `- R1 (must) …` or `- R2 (should) …`. No id appears twice. No id of an approved spec was renumbered: a removed requirement is struck through, not deleted.
 3. Every `must` requirement has at least one acceptance criterion. Every criterion is one line that a test or a manual check can prove, in an EARS pattern: `THE SYSTEM SHALL …`, alone or after `WHEN …`, `WHILE …`, `WHERE …` or `IF … THEN`. A UI criterion may end with `(mockup: <screen id>)`.
 4. No requirement or criterion is vague. These six words fail the claim unless the same line gives a number with a unit or an observable result: "fast", "user-friendly", "robust", "easy", "scalable", "secure". Write "responds within 300 ms" instead of "fast".

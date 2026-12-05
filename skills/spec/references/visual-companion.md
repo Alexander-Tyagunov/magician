@@ -20,8 +20,8 @@ The page is the gate. The user answers with a click and types nothing; the full 
 
 After you write a screen file:
 
-1. Open the gate for it with `wait-event open` and give the URL with one or two sentences on what the screen shows.
-2. Start the reader and end the turn. The user selects an option in the screen and presses **Send choice**, presses **Approve**, or types a change and presses **Send feedback**.
+1. Open the gate for it with `${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event open` and give the URL with one or two sentences on what the screen shows.
+2. Wait as design-mode.md says and end the turn. The user selects an option in the screen and presses **Send choice**, presses **Approve**, or types a change and presses **Send feedback**.
 3. The reader prints the event. `decision` carries the `choice` key; `feedback` carries the text. Go on in the same turn.
 4. To revise a screen, write a new file (`approaches-v2.html`). Never overwrite: the server reloads the page on a new file, and the old file is the record.
 5. For a different design, not a revision, write into `<design-dir>/screens/v2/` and give the new URL.
@@ -34,7 +34,7 @@ Put `data-choice="<key>"` on the `<label>` of a real radio or checkbox (or on a 
 
 ### Stop
 
-Run `vc-stop.sh <design-dir>` at the end of `/spec`, or when the user switches to text.
+Run `${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>` at the end of `/spec`, or when the user switches to text.
 
 ## The look: a review tool
 
@@ -74,9 +74,10 @@ Each example below is complete and renders as shown. Keep the structure. Replace
 
 ### 1. Decision: approaches and the recommended architecture
 
-This is the primary screen. Write it as a fragment (no `<!DOCTYPE>`) to `<design-dir>/screens/v1/approaches.html`. It holds the comparison table, then the architecture sketch of the recommended approach only.
+This is the primary screen. Write it as a fragment (no `<!DOCTYPE>`) to `<design-dir>/screens/v1/approaches.html`. It holds the comparison table, then the architecture sketch of the recommended approach only, then the requirements the approval covers.
 
-- Two or three approaches. Five to seven criteria that separate them. Drop a row where every column says the same.
+- Two or three approaches. Three to seven criteria that separate them: the rows of the spec's Approaches table, and on the screen up to seven. Drop a row where every column says the same.
+- The Requirements table repeats every requirement id of the spec file with its priority and its criteria, word for word. The user approves these ids, and the plan cites them, so none is left out and none is reworded. It is a plain table, with no radio.
 - Preselect the recommended column (`checked`, `<col class="pick">`).
 - `data-option` on each cell repeats the option name; the frame shows it on narrow screens, where the table stacks.
 - The diagram follows the rules in [architecture.md](architecture.md): inline SVG, one `<rect class="box">` and one `<text>` per component, lanes as hairlines with a text label, `class="box new"` and a "+" in the label for a new component, `class="box active"` for the one the decision is about.
@@ -146,15 +147,31 @@ This is the primary screen. Write it as a fragment (no `<!DOCTYPE>`) to `<design
   </tbody>
 </table>
 
+<h2 id="req">What this approval covers</h2>
+<p>Three requirements. Each criterion is a check the build must pass.</p>
+<table aria-label="Requirements">
+  <thead><tr><th scope="col">Id</th><th scope="col">Requirement</th><th scope="col">Acceptance criteria</th></tr></thead>
+  <tbody>
+    <tr><td><code>R1</code> must</td><td>The export holds every row of the current filter.</td>
+      <td><code>R1.1</code> WHEN the user requests an export THE SYSTEM SHALL respond with a <code>text/csv</code> attachment whose first line is the column header.<br>
+          <code>R1.2</code> WHERE a field holds a comma, a quote or a line break THE SYSTEM SHALL quote the field as RFC 4180 defines.<br>
+          <code>R1.3</code> IF the filter query is invalid THEN THE SYSTEM SHALL respond with status 400 and send no file.</td></tr>
+    <tr><td><code>R2</code> must</td><td>Export memory does not grow with the row count.</td>
+      <td><code>R2.1</code> THE SYSTEM SHALL hold at most 1,000 rows in memory during an export.</td></tr>
+    <tr><td><code>R3</code> should</td><td>The page offers the export only when there are rows to export.</td>
+      <td><code>R3.1</code> WHILE the table is empty THE SYSTEM SHALL show the Export button disabled.</td></tr>
+  </tbody>
+</table>
+
 <div class="actions">
   <span class="note">Sources: spec section 3, the streaming benchmark, <span class="path">kg blast src/reports/</span>.</span>
-  <span>Select a column, then reply in the terminal. Your pick is recorded as you select it.</span>
+  <span>Select a column, then press Send choice. Claude continues from there.</span>
 </div>
 ```
 
 ### 2. Approaches only
 
-When there is no architecture to show (a choice between libraries, a naming scheme), write the same file with the heading, the reason sentence, the `<form>` with the table and the closing `<div class="actions">`. Leave out the second section.
+When there is no architecture to show (a choice between libraries, a naming scheme), write the same file with the heading, the reason sentence, the `<form>` with the table, the Requirements table and the closing `<div class="actions">`. Leave out the architecture section.
 
 ### 3. Architecture only
 
@@ -190,7 +207,7 @@ For a second flow, a revision of the architecture, or `/research` and `/migrate`
 
 <div class="actions">
   <span class="note">Source: <span class="path">architecture.mmd</span> in this folder.</span>
-  <span>Reply in the terminal with what to change, or say that it is right.</span>
+  <span>Press Approve, or type what to change and press Send feedback. Claude continues from there.</span>
 </div>
 ```
 
@@ -217,7 +234,7 @@ Use this when the options are visual: a second mockup next to the first, or two 
 
 <div class="actions">
   <span class="note">Open a preview full size: <a href="mockup.html">left column</a>, <a href="mockup-v2.html">top bar</a>.</span>
-  <span>Select one, then reply in the terminal.</span>
+  <span>Select an option, then press Send choice. Claude continues from there.</span>
 </div>
 ```
 
@@ -234,12 +251,12 @@ A mockup is the user's product, not this tool. It does not use the frame or its 
 Work in this order.
 
 1. **Ground.** Read the existing app: its tokens, stylesheets, component library, screenshots, `brand.md`. An existing design is the constraint. With no app yet, the ground is the brief: who uses the screen, how often, on what device, to do what.
-2. **Write the direction before any CSS.** Three lines, in the chat and in `brand.md`:
+2. **Write the direction before any CSS.** Three lines, in the chat. They also go into `brand.md` when ui-design.md writes one, which is only for an app with no tokens of its own:
    - purpose and audience ("support agents scan 200 tickets a day on a desktop");
    - one typographic decision and its reason ("14 px system sans, tabular numbers, because the content is ids and times");
    - one colour decision and its reason ("the app's blue for the one primary action; status as text, because agents scan for words").
    Each line names a fact about this product. A line that fits any brief ("clean and modern") is not a direction; rewrite it.
-3. **Build** from the tokens in [design-tokens.md](design-tokens.md): semantic tokens only in component rules, one design in light and dark, the viewports stated in the direction. Use the feature's real labels and realistic data, and include its empty, loading and error states. Stamp `data-mid="…"` on key elements so a click can be traced.
+3. **Build** from the tokens in [design-tokens.md](design-tokens.md): semantic tokens only in component rules, one design in light and dark (two value maps, no theme switch unless the product has one), the viewports stated in the direction. One file pair holds every screen the spec names, each as a section. Use the feature's real labels and realistic data, and include its empty, loading and error states. Stamp `data-mid="…"` on key elements so a click can be traced.
 4. **Review** against the [review checklist](../../../lore/deep/design-principles.md#review-checklist) and fix what fails before the user sees it.
 
 **Fonts.** System font stacks are the default and are a good choice. Name a specific typeface only when the app already ships it or the user supplies it. Do not link a hosted font: the browser would fetch it from that host each time the page opens. Never record a typeface in `brand.md` that the mockup did not render.
@@ -276,9 +293,11 @@ Skeleton. It fixes the file pair and the stamps and nothing about the look:
 </html>
 ```
 
-### 6. More than one page
+### 6. More than one screen
 
-Write one CSS and HTML pair per page (`home.css` + `home.html`, `settings.css` + `settings.html`) in the same folder. Pages link to each other with relative links, so they work through the server and from the file system. Keep the token blocks identical in every CSS file; write all pages in one pass.
+One rule, the same as in ui-design.md: a mockup is one file pair, and each screen the spec names is a section of `mockup.html`, in the order the user meets them. The user approves one file at one gate.
+
+Write a second pair (`settings.css` + `settings.html` next to the first) only when the user asks to click through separate pages. Then the pages link to each other with relative links, so they work through the server and from the file system; keep the token blocks identical in every CSS file and write all pages in one pass.
 
 ### 7. Revising
 

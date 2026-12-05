@@ -13,12 +13,11 @@ When the app already has tokens, import them and skip to section 2. Write new to
   /* one neutral ramp and one accent ramp; add a hue only when the direction needs it */
   --c-neutral-0:#fff; --c-neutral-50:#f7f7f6; /* … */ --c-neutral-900:#17181a;
   --c-accent-400: …; --c-accent-600: …;
-  --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
-  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
-  --step--1:.857rem; --step-0:1rem; --step-1:1.143rem; --step-2:1.429rem; --step-3:1.714rem;
+  --font-sans: …; --font-mono: …;            /* a system stack, or the faces the app already ships */
+  --step--1: …; --step-0: …; --step-1: …;   /* a type scale sized for this content: dense data and long reading differ */
   --space-1:.25rem; --space-2:.5rem; --space-3:.75rem; --space-4:1rem; --space-6:1.5rem; --space-8:2rem;
-  --radius-control:4px; --radius-container:6px;
-  --ease:cubic-bezier(.2,0,0,1); --dur:120ms;
+  --radius-control: …; --radius-container: …; /* from the direction; square is a valid answer */
+  --ease: …; --dur: …;                       /* motion answers an action; "none" is a valid answer */
 }
 ```
 
@@ -37,7 +36,7 @@ When the app already has tokens, import them and skip to section 2. Write new to
 }
 ```
 
-The values above show the shape, not a palette to copy. A font other than a system stack goes into `--font-sans` only under the font rule in [visual-companion.md](visual-companion.md): the app already ships it, or the user supplied it.
+The block shows the shape: the names and the two tiers. Every elided value (colours, fonts, type scale, radii, motion) is a decision about this product, taken from the direction in section 2. Do not copy values from this plugin's own review pages; they are a tool's look, not the product's. A font other than a system stack goes into `--font-sans` only under the font rule in [visual-companion.md](visual-companion.md): the app already ships it, or the user supplied it.
 
 **Self-check before the mockup is shown.** Component CSS references only `var(--<semantic>)`. Search the mockup for `#[0-9a-fA-F]{3,6}` and `rgb(` outside the token blocks. A hit is a defect: it breaks theming.
 
@@ -46,7 +45,7 @@ The values above show the shape, not a palette to copy. A font other than a syst
 A look is a decision about this product, not a draw from a list of styles. There is no seed and no archetype pool.
 
 1. **Ground.** In an existing app, the ground is the app: its tokens, components, screenshots and `brand.md`. In a greenfield app or a rework, the ground is the brief: who uses the screen, how often, on which device, to do what.
-2. **Write the direction, three lines, before any CSS:** purpose and audience; one typographic decision with its reason; one colour decision with its reason. Put the same three lines in `brand.md`.
+2. **Write the direction, three lines, before any CSS:** purpose and audience; one typographic decision with its reason; one colour decision with its reason. Put the same three lines in `brand.md` when one is written (only for an app with no tokens of its own; ui-design.md, section 3).
 3. **Test each line.** Ask: would I write this line for any brief? "Clean, modern and friendly" fits everything, so it decides nothing. "Dense rows and tabular numbers, because agents compare 200 tickets a day" fits one product.
 4. **Build**, then **review** against the [review checklist](../../../lore/deep/design-principles.md#review-checklist).
 
@@ -61,7 +60,7 @@ The layout, spacing, type, radii and motion are the same in both. Only the colou
 - **Structure is theme-agnostic.** Layout, spacing, type and component-shape rules live outside the token blocks.
 - **Dark is a second value map, not an inversion.** Do not use pure `#000`. A surface that sits higher is lighter, because a shadow does not read on a dark background. The accent goes one step lighter and less saturated. Borders stay visible: check them against the surface.
 - **Contrast.** Text on its background is at least 4.5:1 in both maps (3:1 for large text). A control's edge is at least 3:1.
-- **Initial theme and switch.** Follow `prefers-color-scheme`; a `[data-theme]` attribute overrides it. Ship a light and dark switch in the mockup so the user sees both on the same screen.
+- **Initial theme.** Follow `prefers-color-scheme`; a `[data-theme]` attribute overrides it, which the capture step uses to render both themes. Put a theme switch into a mockup only when the product has one: a switch in every mockup is the tool's widget, not the product's.
 
 ## 4. Responsive
 
@@ -72,6 +71,9 @@ The layout, spacing, type, radii and motion are the same in both. Only the colou
 
 ## 5. What lands in `.workspace/shared/`
 
+Both files are written only for an app with no tokens of its own. An app with tokens keeps its own files, and the spec names them.
+
 - `brand.md`: the three-line direction, the token values for both themes, the viewports and breakpoints, the guidelines applied.
 - `design-tokens.css`: the tier 1 and tier 2 blocks, importable by real code.
+- `/worktree` carries both to the feature branch with the spec, and `/land` stages them.
 - The spec references both, so `/breakdown`, `/build` and `/tdd` build against the exact tokens.

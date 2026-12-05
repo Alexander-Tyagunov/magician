@@ -20,6 +20,10 @@ sites as it has rows; a skill with no row may have none. Files under references/
 
 There is no allow-list. The list of skills that were over their rows reached empty in 5.1.0 and was
 removed with its mechanism: the check fails for any skill with more sites than rows.
+
+One row is generic (final fix W8): `any skill | Open question`. It names the stop every skill may
+have outside the budget (an empty request, the batched clarify call, a blocker). It is not on any
+/deliver path sum and gives no skill an extra gate site.
 """
 from __future__ import annotations
 
@@ -37,6 +41,7 @@ CLASSES = ("XS", "S", "M", "L")
 BUDGET = {"XS": (0, 0, 0), "S": (0, 1, 0), "M": (2, 3, 1), "L": (3, 4, 1)}  # before code, total, UI adds
 BEFORE_CODE = ("deliver", "spec", "breakdown")
 AFTER_CODE = ("land",)
+GENERIC = "any skill"          # the one row that belongs to no single skill
 
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 BACK_REFERENCE = re.compile(r"(?i)\b(?:the|that|this)\s+[*`]*AskUserQuestion[*`]*\s+call\b")
@@ -175,12 +180,113 @@ class GateBudgetTests(unittest.TestCase):
         names = {p.parent.name for p in SKILLS.glob("*/SKILL.md")}
         for skill, gate, obj, _, _ in rows:
             with self.subTest(skill=skill, gate=gate):
-                self.assertIn(skill, names, f"lore/gates.md lists a skill that does not exist: {skill}")
+                if skill != GENERIC:
+                    self.assertIn(skill, names, f"lore/gates.md lists a skill that does not exist: {skill}")
                 self.assertTrue(gate and obj, "a row needs a gate and an object")
         repeated = [k for k, n in Counter((r[0], r[1]) for r in rows).items() if n > 1]
         self.assertFalse(repeated, f"repeated rows: {repeated}")
         for skill in BEFORE_CODE + AFTER_CODE:
             self.assertIn(skill, {r[0] for r in rows}, f"/{skill} lost its row")
+
+    def test_one_generic_row_names_the_stop_outside_the_budget(self) -> None:
+        # W8: /perf, /make-skill and /tdd stop with a plain question, /build stops on a merge conflict,
+        # /deliver asks for an empty request, /spec and /migrate have a clarify call; none had a row.
+        rows = gate_rows()
+        generic = [r for r in rows if r[0] == GENERIC]
+        self.assertEqual(len(generic), 1, "exactly one generic row")
+        _, gate, obj, classes, ui = generic[0]
+        self.assertEqual((gate, classes, ui), ("Open question", frozenset(CLASSES), False))
+        for needle in ("empty", "clarify", "blocker", "merge conflict", "outside the budget"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, obj)
+        # it changes no path sum and no skill's site allowance
+        self.assertEqual([path_gates(rows, c) for c in CLASSES],
+                         [path_gates([r for r in rows if r[0] != GENERIC], c) for c in CLASSES])
+        self.assertNotIn(GENERIC, {p.parent.name for p in SKILLS.glob("*/SKILL.md")})
+        text = GATES.read_text(encoding="utf-8")
+        self.assertIn("the open question (the `any skill` row below)", text.split("## Gate budget", 1)[1].split("\n## ", 1)[0])
+        # every skill that says "Gates: none" and still stops says so in the same sentence
+        for name, clause in (("perf", "what is slow"), ("make-skill", "describes the skill"), ("tdd", "does not define the behavior")):
+            body = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+            with self.subTest(skill=name):
+                self.assertRegex(body, rf"(?m)^Gates: none\. Everything else runs without asking, except one plain question[^\n]*{clause}")
+
+    def test_xs_is_one_source_file_plus_its_test_and_small_fixes_are_test_first(self) -> None:
+        # A3: "1 file" classed a one-line fix plus its test as S. A4: XS said "do it" with no test.
+        text = GATES.read_text(encoding="utf-8")
+        triage = text.split("## Triage", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("- **XS:** one source file plus its test file, 30 changed lines or fewer in total", triage)
+        self.assertNotIn("**XS:** 1 file", text)
+        path = text.split("## The smallest sufficient path", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(path, r"XS and S are test-first when behaviour changes")
+        self.assertRegex(path, r"write the regression test and see it fail before the fix")
+        self.assertRegex(path, r"Only a change with no behaviour \(a typo, copy, a comment, a config value\) skips the test")
+        deliver = (SKILLS / "deliver" / "SKILL.md").read_text(encoding="utf-8")
+        xs = next(l for l in deliver.splitlines() if l.startswith("| XS |"))
+        self.assertRegex(xs, r"test-first: the regression test is seen red before the fix")
+        self.assertRegex(xs, r"no behaviour \(typo, copy, comment, config value\) skips the test")
+        self.assertTrue(xs.rstrip().endswith("| none |"), "XS still has no stop")
+
+    def test_a_skill_with_no_parent_hands_over_by_an_option_of_its_own_gate(self) -> None:
+        # A11: a standalone /spec ended with "Next: /breakdown" and the user had to type it. The
+        # hand-off is an option at an existing gate, so the budget does not move.
+        text = GATES.read_text(encoding="utf-8")
+        rule2 = next(l for l in text.splitlines() if l.startswith("2. **No consecutive approvals.**"))
+        for needle in ("**Approve and plan the tasks**", "**Approve and build**", "never as a new gate",
+                       "Under `/deliver` the run continues anyway"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, rule2)
+        rows = {(r[0], r[1]): r[2] for r in gate_rows()}
+        self.assertIn("approve and plan the tasks", rows[("spec", "Design brief")])
+        self.assertIn("approve and build", rows[("breakdown", "Plan")])
+        self.assertEqual(budget_rows(), BUDGET, "an option at an existing gate adds no gate")
+        prog = (ROOT / "lore" / "progression.md").read_text(encoding="utf-8")
+        self.assertIn("hands over by an option, not by a question", prog)
+        questions = (ROOT / "lore" / "questions.md").read_text(encoding="utf-8")
+        self.assertIn("**Approve and plan the tasks**, **Approve and build**", questions)
+        self.assertIn("2 to 4 choices in all", questions)
+        breakdown = (SKILLS / "breakdown" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertRegex(breakdown, r"With no parent skill, put \*\*Approve and build\*\* first")
+        spec = (SKILLS / "spec" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertRegex(spec, r"With no parent skill the gate also offers to approve and plan the tasks[^\n]*`/breakdown` in the same turn")
+        gates_ref = (SKILLS / "spec" / "references" / "gates.md").read_text(encoding="utf-8")
+        self.assertIn("then plan the tasks (Recommended)", gates_ref)
+        self.assertIn("keep at most 4 choices", gates_ref)
+
+    def test_page_and_chat_gates_follow_one_rule(self) -> None:
+        # W9: an artifact page was a chat gate in /spec and a page gate in /breakdown. A10: an M plan
+        # after spec gates answered on the page sent the user back to the terminal. W13: rule 4 against rule 6.
+        text = GATES.read_text(encoding="utf-8")
+        rule7 = next(l for l in text.splitlines() if l.startswith("7. "))
+        self.assertIn("an artifact page shows the object, and the question is asked in chat, in `/spec` and in `/breakdown` alike", rule7)
+        self.assertIn("`/breakdown` serves the plan page at any plan size when the spec gates of the same feature were answered there", rule7)
+        rule6 = next(l for l in text.splitlines() if l.startswith("6. "))
+        self.assertIn("the ship summary is still printed before the first push", rule6)
+        loop = (SKILLS / "breakdown" / "references" / "live-loop.md").read_text(encoding="utf-8")
+        self.assertIn("at any plan size, when a companion session already ran for this feature", loop)
+        self.assertIn("It does not carry the\ngate", loop)
+        self.assertNotRegex(loop, r"(?m)^5\. Print `Plan ready[^\n]*and end the turn\.$", "artifact mode asks the chat question")
+        breakdown = (SKILLS / "breakdown" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertRegex(breakdown, r"whenever this feature's spec gates were answered on its page")
+        self.assertRegex(breakdown, r"\*\*Chat\*\* for every other plan, for `--static` and `--artifact`")
+        land = (SKILLS / "land" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("**Ship it** (push the commit and open the PR;", land)
+        self.assertIn("**Cancel** (push nothing; the commit from step 4 stays local)", land)
+        self.assertNotIn("(commit, push and PR;", land)
+
+    def test_stage_lines_and_the_run_record_belong_to_deliver(self) -> None:
+        # A13: progression.md asked every skill for run-state calls that only /deliver pre-approves.
+        prog = (ROOT / "lore" / "progression.md").read_text(encoding="utf-8")
+        after = prog.split("## After a gate passes", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("The run record and the stage lines belong to a `/deliver` run", after)
+        self.assertIn("A skill that runs with no parent records nothing and prints no stage line", after)
+        for name in ("spec", "breakdown", "build", "check", "tdd", "critique", "land"):
+            front = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1]
+            with self.subTest(skill=name):
+                self.assertNotIn("run-state", front, "only /deliver pre-approves run-state")
+        self.assertIn("Bash(run-state *)", (SKILLS / "deliver" / "SKILL.md").read_text(encoding="utf-8").split("---", 2)[1])
+        loop = (SKILLS / "breakdown" / "references" / "live-loop.md").read_text(encoding="utf-8")
+        self.assertIn("With no parent skill there is no run\nrecord and no status line", loop)
 
     def test_longest_manifest_path_fits_the_budget(self) -> None:
         rows, budget = gate_rows(), budget_rows()

@@ -60,6 +60,10 @@ Disable or uninstall `magician-atlassian` on the Installed tab of `/plugin`. Mag
 
 `python3 -m unittest tests/claude/test_atlassian_mcp.py` from the repository root. The tests use a stub server on 127.0.0.1 and make no outside request.
 
+## Distribution
+
+This plugin is distributed from the magician marketplace only (`/plugin marketplace add` of the magician repository). It is not submitted to the Claude plugin directory, so it ships no directory icon: the `ICON_MISSING` note that `claude plugin validate --strict` prints for it is expected and changes nothing.
+
 ## License
 
 MIT, the same as magician.

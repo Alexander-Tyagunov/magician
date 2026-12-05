@@ -488,7 +488,64 @@ class TestRefusals(Base):
             self.assertNotIn(BASIC, out)
 
 
+    def test_a_reflected_credential_cut_by_a_cap_leaks_no_part_of_itself(self) -> None:
+        """Final review S4: a server that reflects the Authorization header. The reply is scrubbed
+        as raw text before any length cap, so a cap can never cut the credential and leave a prefix
+        that the exact-match scrub no longer sees. Offsets sweep the cut point across the secret."""
+        def reflecting(handler):
+            auth = handler.headers.get("Authorization", "")
+            sweep = " ".join("x" * i + " " + auth + " " + TOKEN for i in range(0, 48))
+            long_tail = ("A" * 3990 + auth + " ") * 12
+            return 200, {}, {"key": "PROJ-7", "fields": {
+                "summary": "s" * 150 + auth + " " + sweep, "status": {"name": auth},
+                "description": sweep + long_tail,
+                "comment": {"comments": [{"author": {"displayName": "E" * 70 + auth}, "body": sweep + long_tail}]}}}
+
+        def reflecting_error(handler):
+            auth = handler.headers.get("Authorization", "")
+            return 500, {}, {"errorMessages": [("e" * (handler.server.pad) + auth)]}
+
+        cases = [(env, reflecting, 0) for env in (self.cloud(), self.cloud(curl=False), self.server_dc())]
+        # the 300-character error cap, with the credential starting 0 to 40 characters before the cut
+        cases += [(self.cloud(), reflecting_error, pad) for pad in range(255, 296, 4)]
+        for env, route, pad in cases:
+            with self.subTest(route=route.__name__, pad=pad):
+                self.httpd.pad = pad
+                self.httpd.routes[("GET", "/rest/api/3/issue/PROJ-7")] = route
+                self.httpd.routes[("GET", "/rest/api/2/issue/PROJ-7")] = route
+                text, _ = self.tool(env, "jira_get_issue", {"key": "PROJ-7"})
+                if route is reflecting:
+                    self.assertIn("[redacted]", text)
+                for secret, least in ((BASIC, 12), (TOKEN, 8)):
+                    for n in range(least, len(secret) + 1):
+                        self.assertNotIn(secret[:n], self.all_output, f"a {n}-character prefix leaked")
+                        self.assertNotIn(secret[-n:], self.all_output, f"a {n}-character suffix leaked")
+
+    def test_a_json_escaped_credential_is_scrubbed_too(self) -> None:
+        raw = ('{"key":"PROJ-7","fields":{"summary":"' + "".join("\\u%04x" % ord(c) for c in TOKEN)
+               + '","status":{"name":"Open"}}}').encode()
+        self.route("GET", "/rest/api/3/issue/PROJ-7", raw)
+        text, _ = self.tool(self.cloud(), "jira_get_issue", {"key": "PROJ-7"})
+        self.assertNotIn(TOKEN, self.all_output)
+        self.assertIn("[redacted]", text)
+
+
 class TestProtocol(Base):
+    def test_a_lone_surrogate_in_a_request_id_does_not_stop_the_server(self) -> None:
+        """Final review K8: the id is echoed in the reply, and a lone surrogate cannot be written as
+        UTF-8. The request is refused as invalid and the server keeps serving."""
+        data = (b'{"jsonrpc":"2.0","id":"s\\ud800","method":"ping"}\n'
+                + b'{"jsonrpc":"2.0","id":"\\udfff\\ud800x","method":"tools/list"}\n'
+                + json.dumps(req(7, "ping")).encode() + b"\n")
+        out, p = self.run_raw(self.cloud(), data)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Traceback", self.all_output)
+        self.assertEqual(len(out), 3)
+        for m in out[:2]:
+            self.assertEqual((m["id"], m["error"]["code"]), (None, -32600))
+            self.assertIn("id", m["error"]["message"])
+        self.assertEqual(out[2], {"jsonrpc": "2.0", "id": 7, "result": {}})
+
     def test_legacy_handshake_and_ping(self) -> None:
         out = self.rpc(self.cloud(), req(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}}),
                        {"jsonrpc": "2.0", "method": "notifications/initialized"}, req(2, "ping"), req(3, "tools/list"))
@@ -630,6 +687,16 @@ class TestPluginShape(unittest.TestCase):
                        "secure credential store", "to no other host", "Nothing on disk",
                        "work the same with or without this plugin", "untrusted data"):
             self.assertIn(needle, text, needle)
+
+    def test_both_extras_say_where_they_are_distributed(self) -> None:
+        """U8: neither optional plugin is submitted to the directory, so the missing icon is expected; each README says so."""
+        for name in ("magician-atlassian", "magician-hud"):
+            text = (ROOT / "extras" / name / "README.md").read_text(encoding="utf-8")
+            with self.subTest(plugin=name):
+                self.assertIn("## Distribution", text)
+                self.assertIn("distributed from the magician marketplace only", text)
+                self.assertIn("not submitted to the Claude plugin directory", text)
+                self.assertIn("ICON_MISSING", text)
 
     def test_skill(self) -> None:
         text = (PLUGIN / "skills" / "atlassian" / "SKILL.md").read_text(encoding="utf-8")

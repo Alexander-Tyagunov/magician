@@ -40,7 +40,7 @@ N. **[Important]** <title> — `file:line`
 - **[Pre-existing]** `file:line` — <one-liner; code the change did not touch, reported once, not counted against the author>
 
 ### Cleanup
-<one line, only when there are candidates: "N cleanup candidates (reuse, simplification, efficiency) are not findings; `/simplify` reviews and applies them." Leave the `/simplify` clause out when the session does not have it.>
+<one line, only when there are candidates: "N cleanup candidates (reuse, simplification, efficiency) are not findings; `/simplify` reviews and applies them." Name the bundled `/simplify` only when the project has no `.claude/skills/simplify/SKILL.md`: a project skill of that name replaces the bundled command, so write "the project's `/simplify` runs the simplifier lens on them" there. Leave the clause out when the session has neither.>
 
 ### ✅ Dropped (false positives)
 <candidates considered and refuted in verification, one line each + why — e.g. "X looked unguarded but the caller validates at Y.">
@@ -70,11 +70,11 @@ Only when the user asked to post, and after the Phase 5 gate (a post publishes o
 
 **Step 0 — verify the account before any write** (mirror `change-context.md`): check the active `gh`/`glab` account against the repo's org. Switch if it is wrong (for example the work account for a work-org repo), and restore afterward. The write commands below assume this check passed. Do not skip it because you jumped to the snippet.
 
-**Summary review (body only):** write the report to `.workspace/local/divine-review.md` (gitignored scratch space), then:
+**Summary review (body only):** write the report to `.workspace/local/critique-review.md` (gitignored scratch space), then:
 ```bash
 # GitHub — choose ONE event. Prefer COMMENT unless the user asks to approve/request-changes.
-gh pr review <N|url> --comment --body-file .workspace/local/divine-review.md
-# gh pr review <N|url> --request-changes --body-file .workspace/local/divine-review.md   # only if user says so
+gh pr review <N|url> --comment --body-file .workspace/local/critique-review.md
+# gh pr review <N|url> --request-changes --body-file .workspace/local/critique-review.md   # only if user says so
 ```
 ```bash
 # GitLab — pass the report text itself as the message value

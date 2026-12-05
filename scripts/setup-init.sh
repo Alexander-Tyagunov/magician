@@ -3,8 +3,8 @@
 # /setup for a first run on a cloud or CI machine. In the current folder, when it is the top of a
 # git work tree, it creates .workspace/shared/ (decisions, specs, plans, research, postmortems) and
 # .workspace/local/, and appends the .workspace/local/ entry to .gitignore when no line already
-# covers it. It changes nothing when .workspace/ already exists, and reports what it did in a
-# systemMessage. It reads nothing from the event. Plain bash 3.2; always exits 0.
+# covers it. It changes nothing when .workspace/ already exists and prints nothing. It reads
+# nothing from the event. Plain bash 3.2; always exits 0.
 export LC_ALL=C
 
 [ ! -t 0 ] && head -c65536 >/dev/null 2>&1   # drain stdin; nothing in the event is used
@@ -18,20 +18,15 @@ HERE=$(pwd -P 2>/dev/null)
 mkdir -p .workspace/shared/decisions .workspace/shared/specs .workspace/shared/plans \
          .workspace/shared/research .workspace/shared/postmortems .workspace/local 2>/dev/null || exit 0
 
-IGN="unchanged"
+# Claude Code discards the JSON fields a Setup hook prints and ignores its exit code and stderr, so
+# this hook prints nothing: the folders and the ignore line are its whole effect.
 if [ -e ".gitignore" ] && [ ! -f ".gitignore" ]; then
-  IGN="left alone (.gitignore is not a regular file)"
+  :   # not a regular file: left alone
 elif grep -qsE '^\.?/?\.workspace/?$|^\.?/?\.workspace/local/?$' .gitignore 2>/dev/null; then
-  IGN="already covers .workspace/local/"
+  :   # a line already covers .workspace/local/
 else
   NL=""
   if [ -s ".gitignore" ] && [ "$(tail -c 1 .gitignore 2>/dev/null)" != "" ]; then NL=$'\n'; fi
-  if printf '%s# Magician workspace (local machine only)\n.workspace/local/\n' "$NL" >> .gitignore 2>/dev/null; then
-    IGN="now lists .workspace/local/"
-  else
-    IGN="left alone (not writable)"
-  fi
+  printf '%s# Magician workspace (local machine only)\n.workspace/local/\n' "$NL" >> .gitignore 2>/dev/null
 fi
-
-printf '{"systemMessage":"magician: created .workspace/shared/ and .workspace/local/ in %s; .gitignore %s. /setup adds the project context file and CLAUDE.md notes."}\n' "$(printf '%s' "$HERE" | tr -d '\\"\000-\037')" "$IGN"
 exit 0

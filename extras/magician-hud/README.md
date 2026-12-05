@@ -43,6 +43,10 @@ Disable or uninstall `magician-hud` on the Installed tab of `/plugin`. There is 
 
 `claude plugin test extras/magician-hud` runs `hooks/register.test.ts` with no session and no network.
 
+## Distribution
+
+This plugin is distributed from the magician marketplace only (`/plugin marketplace add` of the magician repository). It is not submitted to the Claude plugin directory, so it ships no directory icon: the `ICON_MISSING` note that `claude plugin validate --strict` prints for it is expected and changes nothing.
+
 ## License
 
 MIT, the same as magician.

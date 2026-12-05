@@ -362,6 +362,49 @@ class DesignLoopTests(unittest.TestCase):
         self.assertEqual(rc, 4)
         self.assertEqual((lines[0]["choice"], lines[0]["source"]), ("b", "page"))
 
+    def test_then_plan_is_offered_only_at_a_gate_opened_with_it(self) -> None:
+        """A11: `wait-event open --then plan` adds the second button. The page learns it from the
+        gate record, sends "then":"plan" with its answer, and the reader prints it."""
+        rc, _, err = wait_event("open", str(self.s.state), "--gate", "then-a", "--kind", "approve")
+        self.assertEqual(rc, 0, err)
+        gate = self.s.gate_in_page()
+        self.assertIsNone(gate["then"])
+        status, _, body = self.s.post({"type": "approve", "gate": "then-a", "nonce": gate["nonce"], "then": "plan"})
+        self.assertEqual(status, 400, "a gate that does not offer it refuses it")
+        self.assertFalse((self.s.state / "resolved-then-a").exists())
+        self.assertEqual(self.s.post({"type": "approve", "gate": "then-a", "nonce": gate["nonce"]})[0], 200)
+        rc, _, err = wait_event("open", str(self.s.state), "--gate", "then-b", "--kind", "decision", "--then", "plan")
+        self.assertEqual(rc, 0, err)
+        gate = self.s.gate_in_page()
+        self.assertEqual((gate["id"], gate["kind"], gate["then"]), ("then-b", "decision", "plan"))
+        for bad in ("build", 1, ""):
+            self.assertEqual(self.s.post({"type": "decision", "gate": "then-b", "nonce": gate["nonce"], "choice": "b", "then": bad})[0], 400)
+        self.assertEqual(self.s.post({"type": "feedback", "gate": "then-b", "nonce": gate["nonce"], "text": "x", "then": "plan"})[0], 400)
+        status, _, body = self.s.post({"type": "decision", "gate": "then-b", "nonce": gate["nonce"], "choice": "b", "text": "B", "then": "plan"})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(json.loads((self.s.state / "resolved-then-b").read_text())["then"], "plan")
+        rc, lines, _ = wait_event(str(self.s.state), "--gate", "then-b", "--timeout", "2")
+        self.assertEqual((lines[0]["type"], lines[0]["choice"], lines[0]["then"]), ("decision", "b", "plan"))
+        page = http(self.s.page)[2].decode("utf-8")
+        self.assertIn('<button type="button" id="__vc_gate_then" hidden>Approve and plan the tasks</button>', page)
+        helper = (COMPANION / "helper.js").read_text(encoding="utf-8")
+        self.assertIn('then.textContent = GATE.kind === "decision" ? "Send choice and plan the tasks" : "Approve and plan the tasks";', helper)
+
+    def test_a_terminal_answer_is_announced_to_the_open_page(self) -> None:
+        """A14: after `wait-event resolve` the server tells the open page (WebSocket `gate`
+        message, no nonce), and a reload shows the same; the page writes "Answered in the terminal"."""
+        rc, _, err = wait_event("open", str(self.s.state), "--gate", "typed", "--kind", "approve")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.s.gate_in_page()["state"], "open")
+        rc, lines, err = wait_event("resolve", str(self.s.state), "--gate", "typed", "--choice", "change", "--text", "more contrast")
+        self.assertEqual((rc, lines[0]["choice"], lines[0]["text"]), (0, "change", "more contrast"), err)
+        gate = self.s.gate_in_page()
+        self.assertEqual((gate["state"], gate["source"]), ("resolved", "chat"))
+        self.assertNotIn("nonce", gate)
+        helper = (COMPANION / "helper.js").read_text(encoding="utf-8")
+        self.assertEqual(helper.count('"Answered in the terminal"'), 2, "on the gate message and on a reload")
+        self.assertIn("setInterval(announceGate, 1000)", SERVER.read_text(encoding="utf-8"))
+
     def test_selection_clicks_and_chat_are_capped_and_origin_checked(self) -> None:
         status, _, _ = self.s.post({"text": "hello"}, path="/v1/chat", origin="http://evil.example")
         self.assertEqual(status, 403)

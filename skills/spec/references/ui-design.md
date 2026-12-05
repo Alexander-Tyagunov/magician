@@ -6,7 +6,7 @@ Read this for step 5 of `/spec`. One gate: the user approves one mockup. Everyth
 
 - Inventory what the app already looks like: `.workspace/shared/brand.md`, `.workspace/shared/design-tokens.css`, the app's stylesheets and theme files, its component library, any screenshots.
 - The current design is the constraint. Use its fonts, palette, spacing and components. Depart from it only when the user asked for a rework or the app has no design yet.
-- Pick the guideline set by target platform: Android, Material web and Flutter use Material 3; Apple platforms use the Apple HIG; Windows and Microsoft 365 use Fluent 2; a neutral web app uses its own system. Read the matching section of the deep lore ([Material 3](../../../lore/deep/design-principles.md#material-3), [Apple HIG](../../../lore/deep/design-principles.md#apple-hig), [Fluent 2](../../../lore/deep/design-principles.md#fluent-2), [design systems](../../../lore/deep/design-principles.md#design-systems)).
+- Pick the guideline set by target platform: Android, Material web and Flutter use Material 3; Apple platforms use the Apple HIG; Windows and Microsoft 365 use Fluent 2; a neutral web app uses its own system, or with none, the direction you write from the brief. Read the matching section of the deep lore ([Material 3](../../../lore/deep/design-principles.md#material-3), [Apple HIG](../../../lore/deep/design-principles.md#apple-hig), [Fluent 2](../../../lore/deep/design-principles.md#fluent-2), [design systems](../../../lore/deep/design-principles.md#design-systems)).
 - A live guideline page (WebFetch) helps for a specific component. It is not pre-approved, so it prompts. Paraphrase; never paste guideline text into a mockup.
 
 ## 2. State the direction and the viewports
@@ -25,23 +25,23 @@ Do not ask which direction or which viewports. The user corrects either by sayin
 
 ## 3. Build one mockup
 
-- **Tokens.** When the app has tokens, import them. When it has none, write `.workspace/shared/design-tokens.css` (primitives plus semantic tokens, with light and dark maps; rules in design-tokens.md) and `.workspace/shared/brand.md` (template in brand-book.md: the three-line direction, the viewports, and a **Guidelines applied** section).
-- **One file, every screen.** The mockup is one HTML file. Each screen the spec names is a section in it, in the order the user meets them, with a heading that names the screen. Build the screens the spec names and no others; a state of a screen (empty, loading, error) is part of that screen's section, not a new screen.
+- **Tokens and `brand.md`, one rule.** When the app has tokens, import them and write neither file: the direction stays in the chat and in the spec. When it has none (a greenfield app or a requested rework), write `.workspace/shared/design-tokens.css` (primitives plus semantic tokens, with light and dark maps; rules in design-tokens.md) and `.workspace/shared/brand.md` (template in brand-book.md: the three-line direction, the viewports, and a **Guidelines applied** section). `/worktree` and `/land` carry both files with the spec.
+- **One file, every screen.** The mockup is one HTML file. Each screen the spec names is a section in it, in the order the user meets them, with a heading that names the screen. Build the screens the spec names and no others; a state of a screen (empty, loading, error) is part of that screen's section, not a new screen. Write a second file pair only when the user asks to click through separate pages.
 - **Files.** Write `<design-dir>/screens/v1/mockup.css`, then `<design-dir>/screens/v1/mockup.html` with no `<style>` block. Components use only semantic tokens (`var(--…)`), never a primitive or a raw hex value.
-- **One design, two themes.** Ship a `[data-theme]` light and dark toggle on the same screen.
+- **One design, two themes.** Light and dark are two value maps of the same tokens, chosen by `prefers-color-scheme`. Put no theme switch into the mockup unless the product has one: the capture step renders both themes.
 - **Responsive.** Mobile-first, with `@media (min-width: …)` for each stated viewport.
 - **Real content.** Use the feature's real labels, realistic data and its empty, loading and error states. No placeholder text.
 - **Self-check.** Search the mockup for a raw `#hex` or `rgb(` outside the token blocks and fix each hit. Run the [review checklist](../../../lore/deep/design-principles.md#review-checklist), fix every failing item, and list the items you could not satisfy in the message that presents the mockup.
 
 ## 4. Show it and ask once
 
-- **Local companion:** the server serves the new file. Give the URL.
-- **Artifact:** when the session offers Design artboards, show one artboard per viewport with light and dark side by side; otherwise publish `mockup.html` as a plain artifact page. Give the link. Iterate on disk first, then update the page.
-- **Text:** describe the layout, the token direction, how it adapts across the viewports, and that light and dark share one design.
+- **Local companion:** the server serves the new file. Give the URL. The page is the gate, so make no `AskUserQuestion` call: open the gate (`${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event open <state-dir> --gate mockup --kind approve`), print `Approve on the page, or answer here: <url>` and wait, as "The gate on the page" in design-mode.md says. **Approve** on the page approves. The page has no button for another direction and needs none: the user types it into the feedback field ("show a denser layout"), and that arrives as a `feedback` event. Say so in the line that gives the URL.
+- **Artifact:** when the session offers Design artboards, show one artboard per viewport with light and dark side by side; otherwise publish `mockup.html` as a plain artifact page. Give the link. Iterate on disk first, then update the page. The gate is the chat question below.
+- **Text:** describe the layout, the token direction, how it adapts across the viewports, and that light and dark share one design. The gate is the chat question below.
 
-Then call `AskUserQuestion` with header: "Mockup" and options: **Approve (Recommended)** (the review checklist passed; this mockup becomes the implementation target), **Show another** (build a second mockup that differs in layout or density for a reason from the brief; this one is kept).
+**The chat gate, on every surface but the local companion.** Call `AskUserQuestion` with header: "Mockup" and options: **Approve (Recommended)** (the review checklist passed; this mockup becomes the implementation target), **Show another** (build a second mockup that differs in layout or density for a reason from the brief; this one is kept).
 
-End the turn at the call. A free-form "looks good" is approval. Free text is a change request: write `mockup-v2.css` and `mockup-v2.html` (never overwrite), show them, ask again.
+End the turn at the call, or at the wait on the page. A free-form "looks good" is approval. Free text, typed in the chat or sent from the page's feedback field, is a change request: write `mockup-v2.css` and `mockup-v2.html` (never overwrite), show them, ask again. A request for another direction is the same event: build the second mockup from the brief and keep the first.
 
 ## 5. After approval
 

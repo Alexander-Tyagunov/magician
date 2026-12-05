@@ -2,7 +2,7 @@
 name: critique
 description: Multi-lens code review of a change, PR or MR, severity-ranked; --fix also fixes the Important findings. Use to review or audit a changeset.
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(mkdir -p .workspace/local), Agent, AskUserQuestion, mcp__context7__resolve-library-id, mcp__context7__query-docs, Bash(gh pr view *), Bash(gh pr diff *), Bash(gh pr checks *), Bash(gh pr list *), Bash(glab mr view *), Bash(glab mr diff *), Bash(glab mr list *), Bash(glab ci status *), Bash(git merge-base *), Bash(kg check), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Bash(ctx recall *), Bash(ctx signal finding *), Bash(ctx learn line), Edit(./.workspace/shared/diffs/**), Edit(~/.claude/plugins/data/magician-*/divine-monitor.json)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(rg *), Bash(grep *), Bash(mkdir -p .workspace/local), Agent, AskUserQuestion, mcp__context7__resolve-library-id, mcp__context7__query-docs, Bash(gh pr view *), Bash(gh pr diff *), Bash(gh pr checks *), Bash(gh pr list *), Bash(glab mr view *), Bash(glab mr diff *), Bash(glab mr list *), Bash(glab ci status *), Bash(git merge-base *), Bash(kg check), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Bash(ctx recall *), Bash(ctx signal finding *), Bash(ctx learn line), Edit(./.workspace/shared/diffs/**), Edit(~/.claude/plugins/data/magician-*/divine-monitor.json)
 argument-hint: "[PR/MR URL · branch · base ref · \"working tree\"] [--fix] [--lens <name>] [monitor <repo>]"
 ---
 
@@ -49,7 +49,7 @@ Derive the depth from the size and the risk tier. Do not ask:
 - **Deep:** a High-tier change at any size.
 - **Exhaustive:** only when the request names it.
 
-A depth the request names wins. State the result in one clause: "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)." Matrix: [depth-and-research.md](references/depth-and-research.md). At Deep or Exhaustive, or on unfamiliar ground, invoke `/research` first.
+A depth the request names wins. State the result in one clause: "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)." Matrix: [depth-and-research.md](references/depth-and-research.md). Depth alone never calls for `/research`: invoke it first only when the change is on unfamiliar ground or names a library decision.
 
 ## Phase 2 — Multi-lens review
 

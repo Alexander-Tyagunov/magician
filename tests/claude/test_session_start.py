@@ -1051,6 +1051,22 @@ class RenameNoticeTests(unittest.TestCase):
             self.assertNotIn(self.NOTICE, later.get("systemMessage", ""))
             self.assertFalse((proj / ".workspace" / "local" / "renamed-6.0").exists())
 
+    def test_a_brand_new_folder_with_no_project_data_never_gets_it(self) -> None:
+        """K6: a folder outside git with no stack marker has no project data folder at its first
+        session. The since-6 mark is written all the same (the folder is created for it), so the
+        first /spec, which creates .workspace/local/, does not make the next session show the line."""
+        with tempfile.TemporaryDirectory() as tmp:
+            sb = Sandbox(tmp)
+            proj = sb.base / "bare"
+            proj.mkdir()
+            first = sb.out(proj, {"session_id": "k6a", "source": "startup"})
+            self.assertNotIn(self.NOTICE, first.get("systemMessage", ""))
+            self.assertTrue((sb.data / "projects" / _proj_hash(proj) / "since-6").is_file())
+            (proj / ".workspace" / "local").mkdir(parents=True)   # the first /spec
+            later = sb.out(proj, {"session_id": "k6b", "source": "startup"})
+            self.assertNotIn(self.NOTICE, later.get("systemMessage", ""))
+            self.assertFalse((proj / ".workspace" / "local" / "renamed-6.0").exists())
+
     def test_a_compaction_or_a_linked_folder_shows_and_writes_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sb = Sandbox(tmp)

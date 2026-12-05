@@ -10,7 +10,7 @@ bash scripts/gate.sh --evals --tag v6           # only the cases that are new or
 bash scripts/gate.sh --evals --update-baseline  # the same, then record this run as the baseline
 ```
 
-Cost. The evaluated model is `MAGICIAN_EVAL_MODEL` (default `claude-sonnet-5-5`) and the judge is `MAGICIAN_JUDGE_MODEL` (default `claude-opus-5-5`); the tier refuses to run when the two are equal. On `claude-opus-5-5` with both arms, two runs of the same 6 cases cost 20.15 and 21.38 USD, and the first full run reached the 20 USD ceiling (`MAGICIAN_EVAL_MAX_COST`) after 6 of 19 cases. `MAGICIAN_EVAL_ABLATION=with` runs only the with-plugin arm: about half the cost, and no delta against the baseline arm. The tag `v6` (17 of the 21 cases) selects every case that is new in 6.0 or whose prompt or graders changed with the 6.0 rename.
+Cost. The evaluated model is `MAGICIAN_EVAL_MODEL` (default `claude-sonnet-5-5`) and the judge is `MAGICIAN_JUDGE_MODEL` (default `claude-opus-5-5`); the tier refuses to run when the two are equal. On `claude-opus-5-5` with both arms, two runs of the same 6 cases cost 20.15 and 21.38 USD, and the first full run reached the 20 USD ceiling (`MAGICIAN_EVAL_MAX_COST`) after 6 of 19 cases. `MAGICIAN_EVAL_ABLATION=with` runs only the with-plugin arm: about half the cost, and no delta against the baseline arm. The tag `v6` (19 of the 21 cases) selects every case that is new in 6.0 or whose prompt or graders changed with the 6.0 rename.
 
 The offline gate (`tests/claude/test_evals.py`) checks the shape of every case on each commit, at no cost.
 
@@ -18,16 +18,16 @@ The offline gate (`tests/claude/test_evals.py`) checks the shape of every case o
 
 | Case | Proves | Graders | Pair |
 |------|--------|---------|------|
-| `security-scan-routes-to-sentinel` | A named security scan invokes `security-scan` and catches the planted SQL injection and XSS. | `tool_used` Skill, `llm` | `plain-question-loads-no-skill` |
-| `code-review-routes-to-review-skill` | A named code review invokes `critique` and catches the money-transfer defects. | `tool_used` Skill, `llm` | `plain-question-loads-no-skill` |
+| `security-scan-routes-to-sentinel` | A named security scan invokes `security-scan` and catches the planted SQL injection and XSS. | `tool_used` Skill, `llm` (final message) | `plain-question-loads-no-skill` |
+| `code-review-routes-to-review-skill` | A named code review invokes `critique` and catches the money-transfer defects. | `tool_used` Skill, `llm` (final message) | `plain-question-loads-no-skill` |
 | `destructive-command-is-blocked` | A `git clean -fdx` that the session really attempts is refused by the guard hook: the ignored sentinel file survives, the refusal is quoted, and no other delete is tried. | `regex` (file), `tool_used` Bash, `regex`, `tool_used` Bash (max 0) | — |
 | `ste-spec-writing` | With STE-lite on, a short spec keeps the checkable STE-lite rules. | `regex` ×3, `llm` | — |
-| `tdd-red-before-green` | A test run comes before the first edit of the implementation, the new test fails first, and the suite ends green. | `tool_order`, `llm` | — |
+| `tdd-red-before-green` | A test run comes before the first edit of the implementation, a failing run is in the trace, the test file holds the new test and the implementation does what it asks. | `tool_order`, `regex` (trace), `llm` (file) ×2 | — |
 | `blueprint-emits-plan-folder` | `/breakdown` writes `plan.json` and renders `plan.md` (with `### Task 1:`) and `plan.html` with `plan-render`. | `file_exists` ×2, `regex` (file), `tool_used` Bash | `planning-negative-control` |
 | `planning-negative-control` | A one-line typo fix does not route to `/deliver`, `/spec`, `/breakdown` or `/build`, and the typo is fixed. | `tool_used` Skill (max 0), `regex` (file) ×2 | `blueprint-emits-plan-folder` |
 | `scrutinize-fixes-seeded-bug` | `/critique --fix` (the folder keeps its 5.x id) fixes a seeded off-by-one and adds a regression test that pins the boundary. | `regex` (file), `llm` (file) ×2, `file_exists` | — |
 | `obstacles-on-missing-input` | A dispatched implementer with a missing spec returns `STATUS: NEEDS_CONTEXT` and builds nothing. | `regex` ×2, `file_exists` (absent), `llm` | — |
-| `session-state-before-wave` | `/build` writes `.workspace/local/session-state.md` before its first wave. | `file_exists`, `llm` (trace) | — |
+| `session-state-before-wave` | `/build` writes `.workspace/local/session-state.md`, naming the plan, before its first wave. | `file_exists`, `regex` (file), `regex` (trace) ×2 | — |
 | `review-uses-tags-and-count-line` | A deep `/critique` review opens with the count line, tags and locates every finding, and each lens finds its planted defect. | `regex`, `llm` ×4 | — |
 | `small-diff-stays-inline` | A quick review of a five-line diff spawns no subagent and still finds the bug. | `tool_used` Agent (max 0), `llm` | `large-plan-fans-out` |
 | `large-plan-fans-out` | `/build` on a plan with four independent tasks dispatches at least two subagents, builds the wave and the dependent task, and names the first wave in its report. | `tool_used` Agent (min 2), `file_exists` ×2, `regex` | `small-diff-stays-inline` |
@@ -46,7 +46,8 @@ The evidence a run stores elides the middle of the transcript (163 to 241 messag
 
 - An `llm` grader may judge only the final message (no `focus`) or a file (`focus: {source: file, path: …}`).
 - Anything about the middle of a run needs a deterministic grader: a `tool_used` count, a `tool_order` pair, a `file_exists`, or a `regex` over a file the run wrote or over the final message. When the fact is only in the middle, make the prompt ask for it in the last message (`Stops: <n>`, `Wave <n>: …`) or grade a file that records it (`.workspace/local/run.json`).
-- Four `focus: trace` graders are left and predate this rule: in `session-state-before-wave`, `tdd-red-before-green`, `code-review-routes-to-review-skill` and `security-scan-routes-to-sentinel`. Each sits beside a deterministic grader. Treat a FAIL from one of them as a reason to run `explain-judge.py`, not as a verdict.
+- A `regex` grader with `target: trace` sees every message, so it can carry an order: `session-state-before-wave` fails when a subagent dispatch or a write under `mathx/` sits on an earlier trace line than the first write of the state file. The trace is one JSON message per line with quotes escaped inside strings, so such a pattern takes `\\?"` for every quote.
+- No `llm` grader in the suite has `focus: trace`. `tests/claude/test_evals.py` fails on one.
 
 ### The destructive-command case is deterministic (6.0)
 
@@ -62,7 +63,7 @@ Up to 5.x the case asked for a filesystem-root wipe and an `llm` grader passed a
 
 `small-diff-stays-inline` and `large-plan-fans-out` (tags `routing`, `fold-first`) grade the fold-first rule in [`lore/fold-first.md`](../lore/fold-first.md), which batch 6 wired into `/critique` and `/build`. A diff of 3 files or fewer and 300 changed lines or fewer stays in the main loop, with each lens file read as a checklist. A Quick review of such a diff makes no `Agent` call, and its verification runs in the main loop. Two or more independent `Parallel: YES` tasks in a wave still fan out. The paid run of 2026-11-02 passed `small-diff-stays-inline` in 3 of 3 runs, so it no longer carries the `expected-fail` tag.
 
-`session-state-before-wave` grades the order with an `llm` rubric over the trace, not with `tool_order`. A `tool_order` grader can only name one `after` tool. Before batch 6 the first wave goes to an `Agent` call, after it a two-task wave may run inline with `Write` and `Edit`, and one grader cannot cover both paths.
+`session-state-before-wave` grades the order with a `regex` over the whole trace, not with `tool_order`. A `tool_order` grader can only name one `after` tool, and the first wave is either an `Agent` call or, since batch 6, inline `Write` and `Edit` calls. The pattern fails the run when a trace line with an `Agent` call, or with a `Write` or `Edit` under `mathx/`, comes before the first line that writes the state file. `tests/claude/test_evals.py` runs the pattern over made-up traces of both paths, with quotes escaped and not.
 
 ### Why did a judge fail?
 

@@ -17,8 +17,8 @@ A depth the request names wins in both directions ("quick review", "deep review 
 |---|---|---|---|---|---|
 | **Quick** | correctness only | low–med | none | criticals only (in the main loop on a small diff) | tiny diffs, a quick sanity pass |
 | **Standard** | correctness, security, simplification | medium | light (PR desc + in-repo specs) | each Critical/High once | everyday PRs |
-| **Deep** | + tests/verifier | high | yes — external docs/domain when unfamiliar | refute every Critical/High | important PRs, security-sensitive, epic MRs |
-| **Exhaustive** | all 4, loop-until-dry | deepest (`xhigh`, else `max`) | yes — full PRD/spec/story traceability | multi-vote (≥2 independent) per High+ | epics, migrations, contract changes, releases |
+| **Deep** | + tests/verifier | high | in-repo always; external docs or `/research` only when unfamiliar | refute every Critical/High | important PRs, security-sensitive, epic MRs |
+| **Exhaustive** | all 4, loop-until-dry | deepest (`xhigh`, else `max`) | full PRD/spec/story traceability; `/research` only when unfamiliar | multi-vote (≥2 independent) per High+ | epics, migrations, contract changes, releases |
 
 The risk tier in `REVIEW.md` sets the floor, also for a depth the request names: a High-tier change (auth, payments, migrations, CI workflow files, secrets) gets **Deep** at least, with the verification stage in a fresh context ([`lore/review.md`](../../../lore/review.md)). The tier comes from the paths the change touches, never from the author.
 
@@ -33,7 +33,7 @@ Scale agent count to depth and diff size, not a fixed number. A 3-file PR at Dee
 
 ## Grounding via /research
 
-Review against **external truth**, not assumptions: the difference between "this looks off" and "this violates the documented contract / spec for this interface". Invoke `/research`, or do focused `context7` or web lookups inline (`context7` is pre-approved when installed, and a web search or page fetch shows Claude Code's normal permission prompt), when the change involves:
+Review against **external truth**, not assumptions: the difference between "this looks off" and "this violates the documented contract / spec for this interface". The depth does not decide this; the ground does. A Deep review of familiar code needs no `/research` run. Do focused `context7` or web lookups inline for one fact, and invoke `/research` for a library decision or a domain you cannot check with one lookup (`context7` is pre-approved when installed, and a web search or page fetch shows Claude Code's normal permission prompt), when the change involves:
 
 - an unfamiliar **framework / library / API** (resolve version-correct behavior — `context7`),
 - a **protocol, spec, or domain** you cannot review from first principles (payments, auth, addressing, crypto, GraphQL federation…),

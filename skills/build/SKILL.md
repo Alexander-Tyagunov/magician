@@ -1,7 +1,7 @@
 ---
 name: build
 description: Implements an approved plan or a batch of similar items; inline, in waves or as one Workflow, by size. Use to execute a plan.
-allowed-tools: Workflow, Agent, Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg refresh), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Bash(ctx learn line), Edit(./.workspace/local/session-state.md)
+allowed-tools: Workflow, Agent, Read, Grep, Glob, Bash(ugrep *), Bash(rg *), Bash(grep *), AskUserQuestion, Bash(kg check), Bash(kg refresh), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Bash(ctx learn line), Edit(./.workspace/local/session-state.md)
 argument-hint: "[plan file or folder · \"implement these N tickets\" · \"migrate X across the repo\"]"
 ---
 
@@ -15,7 +15,7 @@ Execute an approved plan, or deliver a batch of similar items (N tickets, a set 
 
 ## Read the plan
 
-Read the plan `$ARGUMENTS` names, else the plan this session approved, else the most recent approved plan in `.workspace/shared/plans/`. Say which. The plan and spec are read from `.workspace/shared/` here; a worktree holds only committed files, so `/worktree` commits them on its branch first. Only when several approved plans that have not run match equally, ask which one with **AskUserQuestion** (one option per plan, most recent first) and end your turn at the call.
+Read the plan `$ARGUMENTS` names, else the plan this session approved, else the most recent approved plan in `.workspace/shared/plans/`. Say which. The plan and spec are read from `.workspace/shared/` here; a worktree holds only committed files, so `/worktree` commits them on its branch first. When the build runs in a worktree, run every command with the worktree as the working directory (`cd <worktree> && …`) and give workers paths under it; run state and evidence stay with the main checkout and the tools find them from the worktree. Documents that git ignores are not in the worktree: read them from the main checkout by the absolute path `/worktree` gave. Only when several approved plans that have not run match equally, ask which one with **AskUserQuestion** (one option per plan, most recent first) and end your turn at the call.
 
 - **An approved plan is not approved again.** `plan.json` with `status: approved` (or a legacy `plan.md` the user asked you to run) starts at once: no summary to confirm, no "shall I start?". A plan with `status: in_review` or `rejected` does not run: say so in one line and point to `/breakdown review <dir>`, where its approval lives.
 - **Plan folder** (`plan.json` next to `plan.md`): `plan.json` is the source. Task N is `steps[N-1]`. A step with `review.status` of `deferred` does not run. Check the last line of `plan.md`, `<!-- magician.plan/1 v<n> … -->` or `magician.plan/2`: when `v<n>` differs from `plan.json.version` the plan is stale. Say so and ask for `plan-render all <dir>/plan.json` or `/breakdown review <dir>`; do not run it.

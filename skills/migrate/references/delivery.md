@@ -15,9 +15,10 @@ Contents: C1 design · C2 plan · C3 tickets · C4 build as one Workflow and the
 
 ## C1 — Design (only if the UX changes)
 
-If the change alters the UI (a redesign, or a port that needs its own look), invoke **`/spec`** and
-hand it the **dossier and contract paths**. The contract is the approved spec, so `/spec` asks no
-design question again: it states the direction, builds one mockup, and shows its mockup gate. The
+If the change alters the UI (a redesign, or a port that needs its own look), invoke
+**`/spec --contract <contract path>`** and hand it the **dossier path** too. `--contract` tells
+`/spec` that the contract is the approved spec, so it skips its clarify step and its decision gate
+and asks no design question again: it states the direction, builds one mockup, and shows its mockup gate. The
 approved mockup is the implementation target. Skip this for a pure vendor-swap that preserves the
 UX — there is nothing to redesign, and G5 will require the UX to stay identical.
 
