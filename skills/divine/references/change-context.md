@@ -66,9 +66,13 @@ Read CI status (commands above). A failing required check is a **🔴 Merge gate
 
 ## 5. Conventions and REVIEW.md
 
-Skim `CLAUDE.md`, linter/formatter config, and a couple of neighboring files so findings match house style rather than your defaults. Pass the relevant conventions into each reviewer's context (Phase 2).
+Read `CLAUDE.md`, and skim the linter/formatter config and a couple of neighboring files, so findings match house style rather than your defaults. A change that breaks a rule written in `CLAUDE.md` or `REVIEW.md` is a finding; cite the rule. Pass the relevant conventions into each reviewer's context (Phase 2).
 
-If `REVIEW.md` exists at the repository root, Read it now. It is the code owners' review contract ([`lore/deep/review.md#review-md`](../../../lore/deep/review.md#review-md)): what failure means here, the risk tiers, the skip paths, the nit cap, the round cap. Remove its skip paths from the changed-file list and from the patch artifact before any lens sees the diff. List the skipped paths in the report's Scope line. Its risk tier for the touched paths sets the floor for the depth gate. When the file is absent, use the defaults in `lore/review.md` and mention once that `/almanac` can scaffold it.
+Read `REVIEW.md` where the built-in `/code-review` reads it (Claude Code 2.1.333 and 2.1.334), so both reviewers apply the same rules:
+- **Root, from the default branch:** `git show origin/HEAD:REVIEW.md`. A PR cannot relax the rules it is reviewed against. For a "working tree" target, or when the default branch has none, read the working-tree copy and say so in the Scope line.
+- **Folders above each changed file:** every `REVIEW.md` between the repository root and a changed file. A folder file applies to the paths under it and adds to the root file.
+
+The root file is the code owners' review contract ([`lore/deep/review.md#review-md`](../../../lore/deep/review.md#review-md)): what failure means here, the risk tiers, the skip paths, the nit cap, the round cap. Remove its skip paths from the changed-file list and from the patch artifact before any lens sees the diff. List the skipped paths in the report's Scope line. Its risk tier for the touched paths sets the floor for the depth. When no `REVIEW.md` exists, use the defaults in `lore/review.md` and mention once in the report that `/almanac` can scaffold it.
 
 ## 6. Blast radius — affected services & infrastructure (Deep/Exhaustive)
 

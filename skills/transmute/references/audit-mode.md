@@ -47,12 +47,13 @@ each tagged **PORT-able** or **INTEGRATE-able** and with the **gateway it must c
 vendor → INTEGRATE, must clear G3 cost + G5 UX-parity"). Every finding carries a confidence/source tag;
 low-confidence items are flagged for validation.
 
-## A5′ — Handoff gate  (AskUserQuestion)
+## A5′ — Close with the report
 
-Present the ranked recommendations. Ask which (if any) to act on. **Nothing changes until the user says
-go.** For each chosen item, optionally create `/jira` epics + stories, then **re-enter Phase B** of the
-chosen mode (PORT or INTEGRATE) with the audit dossier as input — the comprehension is already done, so
-it flows straight into a parity contract.
+Present the ranked recommendations and stop. Do not ask which one to act on. End with one line:
+"Name an item and I will take it into a parity contract (port or in-place change)." **Nothing changes
+until the user says go.** When the user names an item, **re-enter Phase B** of its mode (PORT or
+INTEGRATE) with the audit dossier as input: the comprehension is done, so it flows straight into a
+parity contract. `/jira` epics and stories are created only on request.
 
 AUDIT is read-only end to end. It is also the honest answer when comprehension confidence is low: a
 Tier-D black-box audit can recommend a **validation spike** before anyone commits to a port or an

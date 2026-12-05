@@ -1,58 +1,88 @@
-# Spec File Format
+# Spec file format
 
-Used at **GATE 4 (Spec Approval)**. Write the full spec to `.workspace/shared/specs/YYYY-MM-DD-<feature>.md`.
+Read this for step 4 of `/conjure`. One file, `.workspace/shared/specs/YYYY-MM-DD-<feature>.md`, in one of two sizes. The user approves it once, at the decision gate.
+
+## M: the Design brief
+
+Short enough to read on one screen.
+
+```markdown
+# <Feature> — Design brief
+
+**Goal:** <one sentence>
+**Stack:** <from the session context>
+**North star:** <fits | conflicts because …; omit when .workspace/shared/north-star.md does not exist>
+
+## Approaches
+Recommended: <approach A>, because <one sentence>.
+
+| | <Approach A> (recommended) | <Approach B> |
+|---|---|---|
+| <criterion> | … | … |
+
+## Architecture
+<the recommended approach in 3–6 lines: components added or changed, and the main flow>
+
+## Components
+- `path/to/file.ts` (new | changed): <one responsibility>
+
+## Acceptance criteria
+- <a bullet a test or a manual check can prove>
+
+## Assumptions
+- <a default you chose instead of asking, or "none">
+```
+
+## L: the Spec
+
+The same opening, then the detail a multi-session build needs.
 
 ```markdown
 # <Feature> Spec
 
 **Goal:** <one sentence>
-**Archetype:** <from inspector>
-**Stack:** <from inspector>
+**Archetype:** <from the session context>
+**Stack:** <from the session context>
 **North star:** <fits | conflicts because …; omit when .workspace/shared/north-star.md does not exist>
 
-## Requirements
-- <requirement 1>
-- <requirement 2>
+## Approaches
+<the table, recommended first, with the one-sentence reason>
 
 ## Architecture
-<2-3 paragraphs>
+<2–3 paragraphs; link `architecture.mmd` when it exists>
+
+## Requirements
+- <requirement a test or a manual check can prove>
 
 ## Components
-- `path/to/file.ts` — responsibility
+- `path/to/file.ts` (new | changed): <one responsibility>
 
 ## Error Handling
-<approach>
+<one failure case per external call or user input>
 
 ## Testing Strategy
-<approach>
+<the test command or framework the project already uses, and what is covered>
 
-## Design Artifacts
-
-**Mode:** <Visual + Strict | Visual + Reference | Text only>
-**Screens:** `.workspace/shared/designs/YYYY-MM-DD-<feature>/screens/`
-**Approved:** `v1/mockup-v2.html`
+## Assumptions
+- <a default you chose instead of asking, or "none">
 ```
 
-## Design Artifacts section (detail)
-
-When a UI was designed, the Design Artifacts section binds implementation to the approved screens:
+## Design Artifacts (added after the mockup gate, both sizes)
 
 ```markdown
 ## Design Artifacts
 
-**Mode:** [Visual + Strict | Visual + Reference | Text only]
 **Screens:** `.workspace/shared/designs/YYYY-MM-DD-<feature>/screens/`
-**Approved:** `v{n}/mockup-v{m}.html`
-
-> Ward tasks MUST reproduce this design exactly. [if VISUAL_STRICT]
-> Use the approved screens as reference. Deviation with justification is acceptable. [if VISUAL_REFERENCE]
+**Approved mockup:** `v<n>/mockup[-v<m>].html` (the implementation target)
+**Screenshots:** <paths, or "none">
+**Deviations:** none
 ```
 
-In blueprint/ward phases, when implementing UI tasks, Claude reads the approved HTML file to understand the expected layout, typography, and components.
+The approved mockup is the implementation target. During the build, UI tasks read the approved HTML for layout, typography and components. When the build must deviate, replace `none` in **Deviations** with one line per deviation and its reason. Text-only designs omit the section.
 
-## Design Principles (apply when writing the spec)
+## Principles for the content
 
-- Each unit has one responsibility and a clear interface
-- Prefer smaller focused files over large ones that do too much
-- YAGNI: no features the user did not request
-- Design for testability: every component independently verifiable
+- Each unit has one responsibility and one interface.
+- Prefer small focused files.
+- YAGNI: no feature the user did not request.
+- Every component can be verified on its own.

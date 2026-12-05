@@ -1,53 +1,82 @@
-# Explore, Clarify, GATE 1 and GATE 2 — the full procedures
+# Explore, clarify and the decision gate
 
-Read this once the mode is chosen (GATE 0, [design-mode.md](design-mode.md)). The placeholders `<design-dir>`, `<state-dir>` and `<url-base>` are defined there. Each gate is one turn. End the turn at the question and wait for the reply.
+Read this for steps 1, 2 and 4 of `/conjure`. Placeholders: `<design-dir>` is `.workspace/shared/designs/YYYY-MM-DD-<feature>`, and screens live in `<design-dir>/screens/v<n>/`.
 
-## Step 1 — Explore
+## Explore
 
-Read relevant files, recent git log, existing specs in `.workspace/shared/specs/`, and any prior research in `.workspace/shared/research/` (from `/magic`, or a `/transmute` comprehension dossier when redesigning an existing feature — design against its recorded UX contract). When `.workspace/shared/north-star.md` exists, read it and check each approach against it. The spec carries one line, `**North star:** fits` or `**North star:** conflicts because <reason>`; a conflict is shown to the user at GATE 4, not hidden. Note detected stack and archetype from session additionalContext. Do this silently before asking anything. If a design decision hinges on external evidence you don't have (library choice, prior art, API capabilities), suggest running `/magic` first — it returns a research artifact you then design from.
+Do this silently, before any question.
 
-## Step 2 — Clarify (one question per turn)
+- Read the files the request names and what they touch (`kg query`), the recent git log, the specs in `.workspace/shared/specs/` and the research in `.workspace/shared/research/` (from `/magic`, or a `/transmute` dossier when an existing feature is redesigned: design against its recorded UX contract).
+- Take the stack and archetype from the session context. Read `.workspace/local/prefs.md` when it exists.
+- When `.workspace/shared/north-star.md` exists, read it and check each approach against it. The spec carries one line, `**North star:** fits` or `**North star:** conflicts because <reason>`. Show a conflict to the user at the decision gate. Do not hide it.
+- When a decision depends on outside facts you do not have (a library choice, an API's limits), say so and suggest `/magic` first. Do not guess.
 
-Ask one clarifying question. End your turn. Wait for the answer. Repeat until you understand purpose, constraints, success criteria, and edge cases. Skip stack questions the inspector already answered. Use multiple choice when possible.
+Keep a note of the facts you found. The questions and the brief cite them.
 
-## GATE 1 — Approach Selection
+## Clarify
 
-Present 2–3 approaches.
+One call, after Explore, and only for what is still open.
 
-**In every mode, first write the comparison to disk:** `<design-dir>/screens/v1/approaches.html` (the fragment template in [visual-companion.md](visual-companion.md)). This file is the durable record of the options. It outlives both the companion server and any artifact.
+1. List what you must know to design this: purpose, constraints, success criteria, edge cases.
+2. Strike every item the request, `$ARGUMENTS`, the repository, the preferences or the tool list answers. The stack, the test command, the display surface and the spec path are never questions.
+3. For every item that is cheap to reverse, pick a default and state it in the brief ("Assumed: export is CSV only"). Do not ask it.
+4. Put what remains in ONE `AskUserQuestion` call: at most 4 questions, each with 2–4 options that exclude each other, a header of 12 characters or fewer, and the recommended option first with "(Recommended)" and a one-clause reason. Each question text cites one fact from Explore: "`api/limits.py` caps anonymous users at 60 requests a minute. Where does the export endpoint belong?"
+5. When nothing remains, make no call and go on.
 
-**Surface B (companion):** the server serves that file. Tell the user the URL and a one-sentence summary of each approach. End your turn. On the next turn read new events from `<state-dir>/events.jsonl` (by cursor — see the live loop in [design-mode.md](design-mode.md)) for their click choice plus their terminal message.
+More than 4 open items means the request is not ready to design. Say which facts are missing and ask the 4 that change the design most; the rest become stated assumptions.
 
-**Surface A (artboards):** show the same three cards as one artboard each in the `/design` artifact. Tell the user the link and a one-sentence summary of each approach. End your turn. On the next turn read their terminal reply or artifact comment for the choice.
+A dispatched run has no user. Return `NEEDS_CONTEXT: <the questions>` and stop.
 
-**Text mode (C):** present the approaches in text, then call `AskUserQuestion` — *"Which approach would you like to go with?"* — with one option per approach (2–3 concrete options). End your turn at the call; act on the chosen approach.
+## Decision gate
 
-**Record the decision.** When the user picks an approach, write `.workspace/shared/decisions/YYYY-MM-DD-<feature>-approach.md` before GATE 2:
+One approval covers the approach, the architecture and the acceptance criteria. It is the spec approval.
+
+**1. Write the spec file** at `.workspace/shared/specs/YYYY-MM-DD-<feature>.md`.
+
+- **M: the Design brief.** Goal; the approaches table; the recommended approach's architecture in a few lines and one sketch; acceptance criteria as checkable bullets; stated assumptions. One screen of text.
+- **L: the Spec.** It opens with the same approaches table and architecture, then requirements, components, error handling and testing strategy.
+
+**2. Build the approaches table.** 2–3 approaches that differ in a real way. Criteria in rows, approaches in columns, the recommended approach in the first column. Above the table, one sentence: which one you recommend and why. Use numbers with units for effort and size ("about 2 days", "4 files").
+
+**3. Sketch the architecture of the recommended approach only:** the components it adds or changes, and the main flow between them.
+
+**4. Show it.**
+
+- **Screens (companion or artifact page):** write `<design-dir>/screens/v1/approaches.html`. It is the decision screen: the comparison table with a radio in each column head, then the recommended approach's architecture sketch as inline SVG. No script from a CDN. The template is in visual-companion.md. Give the URL or the artifact link and a one-sentence summary per approach.
+- **Text:** print the table and the sketch (a short component list and the main flow) in the chat.
+- **L, and any UI work:** write the screen file even in text mode, and the architecture as code (`architecture.mmd`, convention in architecture.md), so the record outlives the surface that showed it. M work without UI needs only the spec file.
+
+**5. Ask once.** Call `AskUserQuestion` with header: "Design" and one option per approach, the recommended one first:
+
+```text
+header: "Design"
+question: "<the fact that decides it>. Build <feature> with <approach A>?"
+options:
+  "<Approach A> (Recommended)": approve the brief as shown; <one-clause reason>.
+  "<Approach B>": <its main trade-off>.
+  "<Approach C>": only when there is a third approach.
+```
+
+End the turn at the call. On the next turn, read the answer. On the companion, also read new lines of the events file for a radio choice: the latest choice wins over an older click, and the chat answer wins over both.
+
+- **The recommended approach, or a free-form "yes":** approved. Go on.
+- **Another approach:** redraw the sketch for it, rewrite the affected sections of the spec file, show it and ask again with that approach first. Write a revision as `approaches-v2.html`. Never overwrite a screen.
+- **Free text:** it is a change request. Apply it, show the result, ask again.
+
+Do not ask about the spec again after this approval, here or in `/manifest`.
+
+## Decision record (L only)
+
+For L work, write `.workspace/shared/decisions/YYYY-MM-DD-<feature>-approach.md` after the approval. M work records the choice in the spec's Approaches section and writes no decision file.
 
 ```markdown
 # Decision: <feature> approach
 
-**Date:** YYYY-MM-DD · **Status:** accepted · **Source:** /conjure GATE 1
+**Date:** YYYY-MM-DD · **Status:** accepted · **Source:** /conjure decision gate
 **Context:** <the problem and the constraints, 2–3 sentences>
 **Options:** <each approach in one line, with its main trade-off>
 **Chosen:** <the approach> because <the user's reason, or the deciding trade-off>
 **Consequences:** <what this makes easier, and what it rules out>
 ```
 
-Write one file per decision. A later reversal gets a new file with `Status: supersedes <old file>`, never an edit. Every later approach decision in the dialogue (a GATE 2 change of component or data store, a GATE 3 direction) gets its own file the same way. The GATE 4 commit stages these files with the spec.
-
-**Do not present architecture until the user confirms an approach.**
-
-## GATE 2 — Architecture Review
-
-Present the architecture for the chosen approach only.
-
-**In every mode, first write the architecture as code:** `<design-dir>/screens/v1/architecture.mmd` (a C4-style component diagram and a sequence diagram for the main flow) and the companion screen `<design-dir>/screens/v1/architecture.html` that embeds it, following [architecture.md](architecture.md). Render `architecture.svg` only when `mmdc` is on PATH; never install it.
-
-**Surface B (companion):** the server serves `architecture.html`. Tell the user the URL and describe the diagram in 2 sentences. End your turn. Wait for their feedback.
-
-**Surface A (artboards):** show the component diagram and the sequence diagram as two artboards. Paste the rendered SVG when it exists, else the box diagram from `architecture.html`. Tell the user the link and describe the diagram in 2 sentences. End your turn. Wait for their feedback.
-
-**Text mode (C):** present the architecture (file structure, data flow, component responsibilities — the Mermaid source from the `.mmd` file can be shown inline), then call `AskUserQuestion` — *"Does this architecture work?"* — with options **Approve** / **Request changes**. End your turn at the call; treat free-form feedback (e.g. "change X") as Request changes.
-
-Iterate on changes if requested. A revision is a new `architecture-v2.mmd` + `.html` pair, never an overwrite. Only advance when the user explicitly approves.
+One file per decision. A later reversal gets a new file with `Status: supersedes <old file>`, never an edit. The L commit stages these files with the spec.

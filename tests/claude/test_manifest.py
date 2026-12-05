@@ -75,6 +75,82 @@ class ManifestIntegrityTests(unittest.TestCase):
         remote += re.findall(r"(?i)<img\b[^>]*\bsrc\s*=\s*[\"']?((?:https?:)?//[^\"'\s>]+)", readme)
         self.assertEqual(remote, [], f"README.md must not reference remote images: {remote}")
 
+    def test_engines_floor_is_declared(self) -> None:
+        """C5: the plugin needs Claude Code 2.1.330 or later (the shape strict validate accepts on
+        2.1.337). Clients from 2.1.323 skip the plugin below the floor; scripts/session-start.sh
+        prints one line on older ones, which ignore the key (tests/claude/test_session_start.py)."""
+        self.assertEqual(self.plugin.get("engines"), {"claude-code": ">=2.1.330"})
+
+    def test_network_hosts_are_declared_as_plain_host_strings(self) -> None:
+        """C6, D16: every host a bundled command reaches is listed, as a plain string. A bare *
+        and objects are not accepted. Self-hosted Jira or Confluence hosts are the user's own
+        and cannot be listed here; the README says so."""
+        hosts = self.plugin.get("network", {}).get("hosts")
+        self.assertEqual(set(self.plugin["network"]), {"hosts"})
+        self.assertIsInstance(hosts, list)
+        self.assertEqual(len(hosts), len(set(hosts)))
+        for host in hosts:
+            with self.subTest(host=host):
+                self.assertIsInstance(host, str)
+                self.assertRegex(host, r"^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$")
+                self.assertNotEqual(host, "*")
+        # Atlassian Cloud (tools/jira, tools/confluence), GitHub and GitLab through the user's own
+        # gh and glab (scripts/ci-watch.sh, /seal, /divine), and the local companion and plan pages.
+        self.assertEqual(sorted(hosts), sorted(["*.atlassian.net", "api.github.com", "github.com", "gitlab.com",
+                                                "localhost", "127.0.0.1"]))
+        self.assertNotIn("cdn.jsdelivr.net", hosts, "the views load nothing from a CDN")
+
+    def test_every_literal_host_in_bundled_code_is_declared(self) -> None:
+        """A new http(s) host written into a tool, script or monitor fails here until it is
+        declared (documentation links in comments and help text are not requests, so only the
+        host-shaped ones outside the known documentation sites count)."""
+        hosts = set(self.plugin["network"]["hosts"])
+        docs = {"code.claude.com", "docs.claude.com", "claude.com", "www.w3.org", "json-schema.org",
+                "example.com", "example.test", "example.org", "id.atlassian.com", "developer.atlassian.com",
+                "modelcontextprotocol.io", "spdx.org", "semver.org", "keepachangelog.com", "www.anthropic.com"}
+        found = set()
+        for folder in ("tools", "scripts", "monitors"):
+            for path in (ROOT / folder).rglob("*"):
+                if not path.is_file() or path.suffix in {".md", ".pyc"} or path.name in {"build_codex.py", "gate.sh"}:
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                for m in re.finditer(r"https?://([A-Za-z0-9.-]+\.[A-Za-z]{2,}|localhost|127\.0\.0\.1)", text):
+                    found.add(m.group(1).lower())
+        def declared(host: str) -> bool:
+            return host in hosts or any(h.startswith("*.") and host.endswith(h[1:]) for h in hosts)
+        undeclared = sorted(h for h in found if not declared(h) and h not in docs)
+        self.assertEqual(undeclared, [], f"hosts in bundled code that plugin.json does not declare: {undeclared}")
+
+    def test_listing_fields_point_at_the_repository(self) -> None:
+        """D17: the directory listing reads these from plugin.json. Each is an https URL into the
+        plugin's own repository, and the file it names exists."""
+        repo = self.plugin["repository"]
+        self.assertEqual(self.plugin.get("privacyPolicyUrl"), repo + "/blob/main/PRIVACY.md")
+        self.assertEqual(self.plugin.get("documentationUrl"), repo + "/blob/main/README.md")
+        self.assertEqual(self.plugin.get("supportUrl"), repo + "/issues")
+        for name in ("PRIVACY.md", "README.md", "LICENSE"):
+            self.assertTrue((ROOT / name).is_file(), name)
+        self.assertEqual(self.plugin.get("license"), "MIT")
+        # No icon yet: the directory takes a square PNG or JPEG only, and it locks at first
+        # submission, so the owner adds it. A path that does not exist would fail validation.
+        if "icon" in self.plugin:
+            icon = ROOT / self.plugin["icon"].lstrip("./")
+            self.assertTrue(icon.is_file())
+            self.assertIn(icon.suffix.lower(), {".png", ".jpg", ".jpeg"})
+
+    def test_marketplace_lists_the_optional_hud_second(self) -> None:
+        plugins = self.marketplace["plugins"]
+        self.assertEqual([p["name"] for p in plugins], ["magician", "magician-hud"])
+        hud = plugins[1]
+        self.assertEqual(hud["source"], "./extras/magician-hud")
+        self.assertNotIn("version", hud)
+        self.assertTrue((ROOT / "extras" / "magician-hud" / ".claude-plugin" / "plugin.json").is_file())
+        for key in ("icon", "privacyPolicyUrl", "supportUrl", "documentationUrl"):
+            self.assertNotIn(key, hud, "listing fields belong in plugin.json only")
+
     def test_declared_component_dirs_exist(self) -> None:
         """The runtime discovers agents/, skills/, and hooks/ by convention. If the manifest names a
         component path explicitly, it must resolve inside the plugin; the conventional dirs must exist."""

@@ -1,24 +1,33 @@
 # Depth levels, grounding & verification
 
-## The depth gate (AskUserQuestion)
+## Depth is derived, not asked
 
-Present these as the options. Phrase the question to reflect the change you found in Phase 0 (for example "This is a 30-file, +2969/−323 change touching a GraphQL contract and a decision engine — how deep should I go?").
+Phase 0 measured the diff size and the risk tier of the touched paths. Pick the depth from them and state it in one clause before the review starts, for example "Deep review: 30 files, +2969/−323, High tier (GraphQL contract)" or "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)".
+
+| Measured | Depth |
+|---|---|
+| Small diff (3 files or fewer, 300 changed lines or fewer) at Low tier | Quick |
+| Anything else below High tier | Standard |
+| High tier (auth, payments, migrations, CI workflow files, secrets), any size | Deep |
+| The request names it ("exhaustive", "release review") | Exhaustive |
+
+A depth the request names wins in both directions ("quick review", "deep review of …"). The user changes the depth afterwards by saying so; then run the extra lenses and stages only.
 
 | Depth | Lenses | `/effort` | Grounding (`/magic`) | Adversarial verify | Best for |
 |---|---|---|---|---|---|
 | **Quick** | correctness only | low–med | none | criticals only (in the main loop on a small diff) | tiny diffs, a quick sanity pass |
-| **Standard** *(default)* | correctness, security, simplification | medium | light (PR desc + in-repo specs) | each Critical/High once | everyday PRs |
+| **Standard** | correctness, security, simplification | medium | light (PR desc + in-repo specs) | each Critical/High once | everyday PRs |
 | **Deep** | + tests/verifier | high | yes — external docs/domain when unfamiliar | refute every Critical/High | important PRs, security-sensitive, epic MRs |
 | **Exhaustive** | all 4, loop-until-dry | deepest (`xhigh`, else `max`) | yes — full PRD/spec/story traceability | multi-vote (≥2 independent) per High+ | epics, migrations, contract changes, releases |
 
-The risk tier in `REVIEW.md` sets the floor: a High-tier change (auth, payments, migrations, CI workflow files, secrets) gets **Deep** at least, with the verification stage in a fresh context ([`lore/review.md`](../../../lore/review.md)). The tier comes from the paths the change touches, never from the author.
+The risk tier in `REVIEW.md` sets the floor, also for a depth the request names: a High-tier change (auth, payments, migrations, CI workflow files, secrets) gets **Deep** at least, with the verification stage in a fresh context ([`lore/review.md`](../../../lore/review.md)). The tier comes from the paths the change touches, never from the author.
 
-Map the choice onto reasoning effort with `/effort`, and prefer the latest coding model. If the session is on an older model than the depth warrants, **suggest** the upgrade rather than switch silently. See [`lore/models.md`](../../../lore/models.md).
+Map the depth onto reasoning effort with `/effort`, and prefer the latest coding model. If the session is on an older model than the depth warrants, **suggest** the upgrade rather than switch silently. See [`lore/models.md`](../../../lore/models.md).
 
 Scale agent count to depth and diff size, not a fixed number. A 3-file PR at Deep does not need 4 agents, and a 60-file epic at Exhaustive may warrant per-area finders.
 
 **Small diffs stay inline.** Measure the diff first (`git diff --shortstat`, or the PR's `changedFiles`, `additions` and `deletions`). At 3 files or fewer and 300 changed lines or fewer, the reviewer, sentinel and simplifier lenses run in the main loop ([`lore/fold-first.md`](../../../lore/fold-first.md)). Each one uses `agents/<lens>.md` as a checklist. Verification on that path:
-- **Quick:** no agent runs. The adversarial check below runs in the main loop. The report says `Verification: in-loop (Quick, small diff)` and offers a Standard re-run for a fresh check.
+- **Quick:** no agent runs. The adversarial check below runs in the main loop. The report says `Verification: in-loop (Quick, small diff)` and notes that `standard` gives a fresh check.
 - **Standard or deeper:** the adversarial check runs in one fresh agent when there is a Critical or High finding to refute. The verifier lens (Deep and Exhaustive) is a fresh agent.
 - **A High-tier change** per `REVIEW.md` gets Deep, so its verification is always fresh. A High-tier change dispatches its lenses fresh at any size.
 
@@ -39,7 +48,7 @@ A change is not just the lines in the diff — it is everything that depends on 
 
 - `kg check` — if there is an index, for each changed file run `kg blast <file>` to get the transitive dependents (ranked by centrality), and `kg neighbors <file>` for direct callers/imports.
 - Feed those `file:line` lists into each reviewer subagent's context. The whole panel shares the same on-disk artifact, so nobody re-explores and there is no context loss. A High-severity finding in a file with a wide blast radius is more urgent than one in a leaf.
-- No index (or the user opted out, [`lore/integration-prefs.md`](../../../lore/integration-prefs.md) key `knowledge-graph`) → fall back to `Grep` for references, and offer `kg init` once. Treat any `⚠ stale` flag as a cue to `kg refresh` before trusting the impact set. Details: [knowledge-graph skill](../../knowledge-graph/references/retrieval.md).
+- No index (or the user opted out, [`lore/integration-prefs.md`](../../../lore/integration-prefs.md) key `knowledge-graph`) → fall back to `Grep` for references, and mention `kg init` once in the report. Treat any `⚠ stale` flag as a cue to `kg refresh` before trusting the impact set. Details: [knowledge-graph skill](../../knowledge-graph/references/retrieval.md).
 
 ## Adversarial verification
 

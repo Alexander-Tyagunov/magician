@@ -1,6 +1,6 @@
 # Design Principles & Platform Guidelines
 
-Read at **GATE 3, before the directions step**. Two rules: the app's **current design comes first**, and every new decision is **grounded in a public guideline set** chosen by target platform. The paraphrased guidance lives in [lore/design-principles.md](../../../lore/design-principles.md) (core) and [lore/deep/design-principles.md](../../../lore/deep/design-principles.md) (deep dive, one `## ` section per set — Grep `^## ` then Read offset/limit).
+Read at the mockup step, before the direction is written ([ui-design.md](ui-design.md)). Two rules: the app's **current design comes first**, and every new decision is **grounded in a public guideline set** chosen by target platform. The paraphrased guidance lives in [lore/design-principles.md](../../../lore/design-principles.md) (core) and [lore/deep/design-principles.md](../../../lore/deep/design-principles.md) (deep dive, one `## ` section per set — Grep `^## ` then Read offset/limit).
 
 **Read the core first** ([lore/design-principles.md](../../../lore/design-principles.md), one screen of DO/DON'T for all three sets); Read a deep section only when you design against that set or run the checklist.
 
@@ -20,19 +20,19 @@ Cross-platform apps (Flutter, React Native, Electron) follow the platform the us
 
 Before proposing a direction, inventory what the app already looks like and treat it as the constraint:
 
-- `.workspace/shared/brand.md` — personality, seed, archetype, viewports, earlier **Guidelines applied**.
+- `.workspace/shared/brand.md` — the direction, viewports, earlier **Guidelines applied**.
 - `.workspace/shared/design-tokens.css` — the Tier-1/Tier-2 token maps.
 - The app's own stylesheets, theme files and token sources (`theme.*`, `tailwind.config.*`, `tokens.json`, SCSS variables, Compose/SwiftUI theme objects).
 - The component library in use (its buttons, inputs, cards, navigation) and how the app already composes them.
 - Screenshots or saved mockups in `.workspace/shared/designs/` and `.workspace/shared/mockups/`.
 - README, marketing copy and audience notes for tone.
 
-Follow what you find: reuse tokens, components and spacing; add only what the feature needs. The three directions in GATE 3 step 1 vary **inside** these constraints (layout skeleton, density, component choice), not the brand: same fonts, palette and personality, no style seed. The brand/typography variation rule and the "never default to system fonts" rule in [design-tokens.md](design-tokens.md) apply only to the two exceptions below, and a platform system font (Roboto, SF Pro, Segoe UI) is always allowed when the chosen guideline set prescribes it.
+Follow what you find: reuse tokens, components and spacing; add only what the feature needs. A second mockup, when the user asks for one, varies **inside** these constraints (layout, density, component choice), not the brand: same fonts, palette and personality. New fonts, colours or a new personality are on the table only in the two exceptions below. System font stacks are always a valid choice, and a platform system font (Roboto, SF Pro, Segoe UI) is the right one when the chosen guideline set prescribes it.
 
 Two exceptions, and only these:
 
-1. **The user asks for a rework** (or says to ignore the current design). Then the full seed/variation rule in [design-tokens.md](design-tokens.md) applies and the directions may differ on fonts, palette and personality. Record in brand.md that a rework was requested.
-2. **Greenfield app with no design yet** — no brand.md, no tokens, no stylesheets, no screenshots. Choose the guideline set by platform from the table, say which one you chose and why, and build the design system on it.
+1. **The user asks for a rework** (or says to ignore the current design). Then write a new direction from the brief ([design-tokens.md](design-tokens.md), section 2); it may change fonts, palette and personality, and each change names its reason. Record in brand.md that a rework was requested.
+2. **Greenfield app with no design yet** — no brand.md, no tokens, no stylesheets, no screenshots. Choose the guideline set by platform from the table, say which one you chose and why, write the direction from the brief, and build the design system on both.
 
 ## Consulting a live guideline page
 
@@ -62,4 +62,4 @@ A deviation is deliberate only when it is written here with its reason; an unrec
 
 ## Review checklist
 
-Before any mockup is presented, run every item in the [review checklist](../../../lore/deep/design-principles.md#review-checklist) against the screen and fix what fails. Items you cannot satisfy go into the mockup description and the **Checklist** line above — never silently.
+Before any mockup is presented, run the [review checklist](../../../lore/deep/design-principles.md#review-checklist) against the screen: 13 hygiene items and 5 intent items (decoration, copy, accent, first viewport, defaults). Fix what fails. Items you cannot satisfy go into the mockup description and the **Checklist** line above — never silently.

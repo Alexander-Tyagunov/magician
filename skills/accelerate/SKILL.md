@@ -19,22 +19,20 @@ Scope the work with the knowledge graph when the repo is indexed: `kg query "<sl
 Establish a baseline measurement BEFORE making any changes. Optimization without a baseline is guesswork.
 </HARD-GATE>
 
+## Autonomy
+
+Gates: none. Everything else runs without asking.
+
+Benchmarks and profilers are not pre-approved, so Claude Code prompts for them outside auto mode. Apply the Phase 4 fix without a separate approval: the request to make it faster is the approval, and Phase 5 proves or disproves the fix ([lore/autonomy.md](../../lore/autonomy.md)).
+
 ## Process
 
 ### Phase 1: Define the Target
 
-Ask both questions in one message:
-> "Before I start profiling, two quick questions:
-> 1. What specifically is slow? (page load, API response, query, computation — be as specific as possible)
-> 2. What's the acceptable performance target? (e.g., 'under 200ms', 'p99 < 500ms')"
+Take what is slow and the target from `$ARGUMENTS` and the request. Do not ask for what they already say.
 
-**End your turn. Wait for both answers before proceeding to Phase 2. Do not run any benchmarks until you have a defined target.**
-
-## Autonomy — approve the plan, then run
-
-After the Phase 1 gate (the two target answers — what's slow, and the acceptable target), run **Phases 2–5 autonomously**: reading, searching, `kg query`/`blast`, read-only git, and every profiling read, baseline, and benchmark go ahead without a confirmation question from you. Claude Code still shows its own permission prompt for commands this skill does not pre-approve (benchmarks, profilers) unless the session is in auto mode or the user already allowed them. After baseline + profiling, show the proposed **Phase 4 targeted fix** ONCE for approval; the bounded evaluator-optimizer loop then iterates without per-round prompts.
-
-Re-gate **only** on real side effects — applying the fix (file edits) and any `git add`/`commit`/`push`. See [lore/autonomy.md](../../lore/autonomy.md).
+- **What is slow** is missing: ask in plain text, "What is slow? Name the page, endpoint, query or command." End the turn. This is the only thing the skill cannot measure for itself.
+- **The target** is missing: do not ask. Take the project's stated budget when one exists (a performance test, an SLO in the docs). Otherwise measure the baseline and state the target you will work to: "No target given. Baseline p95 is 840 ms; I will aim for a clear gain and report it. Say a number to set a target."
 
 ### Phase 2: Baseline
 Measure current performance using the appropriate tool:
@@ -87,13 +85,13 @@ This is a **bounded evaluator-optimizer loop**: if the target isn't met, return 
 
 ## Circulate the result (optional)
 
-For a result worth circulating, you can publish the baseline→optimized report as a Claude Code **Artifact** (a live page on claude.ai, team-co-editable on Team/Enterprise) — offer it, don't create it unprompted. Publishing to a **public** link (anyone with the URL can view it) is an outward sharing action: **confirm it, keep it account-private by default, and never expose proprietary/internal system detail or secrets to a public link.**
+For a result worth circulating, you can publish the baseline→optimized report as a Claude Code **Artifact** (a live page on claude.ai, team-co-editable on Team/Enterprise) — mention it in the closing line, and create it only when the user asks. Publishing to a **public** link (anyone with the URL can view it) is an outward sharing action: **confirm it, keep it account-private by default, and never expose proprietary/internal system detail or secrets to a public link.**
 
 **Dashboard offer.** Offer a Dashboard artifact (a page that re-runs its queries) only when both conditions hold:
 - the session has the Artifact tool;
 - the metrics come from a warehouse or a query source (BigQuery, Snowflake, Redshift, ClickHouse, a metrics database), not from a one-off local benchmark.
 
-Ask once, in one sentence, after the Phase 5 report. Do not build it without a yes. Keep it account-private, and never put credentials in the page.
+Offer it in one closing line after the Phase 5 report, as a statement and not a question. Do not build it without a yes. Keep it account-private, and never put credentials in the page.
 
 ## Obstacles
 

@@ -8,11 +8,15 @@ The output is a **dossier** + a **parity baseline** (templates in
 Principle: **triangulate, then tag.** Prefer ≥2 independent sources for any claim; mark every
 finding with a confidence and a source so downstream stages know what's solid and what's a guess.
 
+Contents: A0 intake · A1 layers (usage, network, code, docs) · A2 secret-mask · A3 vendor · A4 dossier · A5 golden baseline · A6 clarify · no context loss.
+
 ---
 
-## A0 — Intake gate (AskUserQuestion) → tier + fan-out decision
+## A0 — Intake → tier + fan-out decision
 
-Ask what's available (multiSelect), then set the tier:
+Do not ask what is available. Infer it from the request (a URL, a path, a doc, a vendor name) and from
+what you can reach (the repository in the working directory, the browser tools), then set the tier and
+say it in one line:
 
 | Tier | Inputs available | Comprehension shape |
 |---|---|---|
@@ -21,7 +25,7 @@ Ask what's available (multiSelect), then set the tier:
 | **C** | codebase and/or docs only (no live URL) | usually **sequential** single-context |
 | **D** | none — pure black-box (just a URL, or just a description) | usage + network only; everything `[C:LOW]` until confirmed |
 
-**Fan-out vs sequential:** fan out (parallel `Task` layers, below) only for **Tier A/B or a large /
+**Fan-out vs sequential:** fan out (parallel `Agent` layers, below) only for **Tier A/B or a large /
 multi-surface feature**. For **Tier C/D or a small single-surface feature**, run **sequential in one
 context** — a 4-way fan-out costs ~an order of magnitude more tokens and buys nothing on a small
 feature. Decide here and say which you chose and why.
@@ -34,7 +38,7 @@ and re-run **only** the newly-enabled layer (e.g. the code layer) — don't rest
 ## A1 — Comprehension layers
 
 Each layer has an objective, the tools it uses, its output (a dossier **section**), and hard
-boundaries. In fan-out mode, dispatch each as a self-contained `Task` (contract in
+boundaries. In fan-out mode, dispatch each as a self-contained `Agent` call (contract in
 [lore/subagent-context.md](../../../lore/subagent-context.md)); the worker writes its section to the
 dossier file and returns a ~1–2k-token distilled summary **+ the path** — never a dump. In
 sequential mode, do the same layers in order in this context.
@@ -108,8 +112,9 @@ Two distinct activities, with different privacy rules:
   confirmed** (A3/A6), and only ever reads the masked dossier.
 
 <HARD-GATE>
-No external-research `Task` (context7 / WebFetch / `/magic` keyed on the vendor) may be dispatched
-until A2 secret-mask has completed on all captured material AND the vendor is confirmed.
+No external-research `Agent` call (context7 / WebFetch / `/magic` keyed on the vendor) may be dispatched
+until A2 secret-mask has completed on all captured material AND the vendor is confirmed by a human:
+named in the request, or confirmed in the A6 call.
 </HARD-GATE>
 
 **Research-privacy boundary (hard):** build queries and WebFetch URLs **only** from the confirmed
@@ -134,8 +139,8 @@ not a captured host string. Note what was masked in `<security_privacy>`.
 
 Triangulate the 3rd-party from: network **hosts** (e.g. `*.vendor.com`), **SDK fingerprints**
 (global JS objects, script src, class names), and response **headers** (`Server`, `X-Powered-By`,
-vendor-specific headers). Tag the result with confidence and evidence. If ambiguous, present the
-candidates and confirm with the user at A6 before any upgrade research — a mis-identified vendor
+vendor-specific headers). Tag the result with confidence and evidence. Unless the request already names the vendor, present the
+candidates (best reading first) in the A6 call before any upgrade research — a mis-identified vendor
 poisons the whole upgrade path.
 
 ## A4 — Synthesize the dossier
@@ -164,11 +169,18 @@ asserts (drop payload bulk not under parity). The golden dir is referenced by **
 **selectively** by the evaluator (only the `behavioral/` fixtures for the unit under test) — never
 loaded wholesale. The cacheable prefix handed downstream is the **dossier**, not the raw golden.
 
-## A6 — Confirm gate (AskUserQuestion)
+## A6 — Clarify, in one call, only what is open
 
-Present the dossier summary. **Resolve every `[C:LOW]` finding with the user** (confirm or correct).
-Confirm the identified vendor before any upgrade research. Only advance to Phase B once the user
-signs off on the comprehension.
+Do not ask the user to sign off on the dossier: print a five-line summary with its path and go on.
+The parity contract is where the user approves what you understood.
+
+Ask only what the user alone can settle: a `[C:LOW]` finding that would drive code, and the vendor name
+when external research will run and the request did not name it (the name leaves the machine in a
+query, so a human confirms it). Put all of it in ONE AskUserQuestion call of at
+most 4 questions. Each question cites what you observed and puts your best reading first:
+"`POST /quote` returns `tier: 2` for every cart I saw. Is the tier fixed, or set per customer?"
+A `[C:LOW]` finding that drives no code stays in the dossier as an assumption and is listed in the
+contract. With nothing open, skip the call. A dispatched run returns `NEEDS_CONTEXT` with the questions.
 
 ---
 
@@ -177,9 +189,9 @@ signs off on the comprehension.
 Each layer writes its own dossier section and returns a summary + path. Downstream stages
 (`/blueprint`, `/weave`, `/conjure`) receive the dossier + parity **paths**, never dumps.
 
-**Write the session-state file as a step, not a wish.** At the end of **every** phase/gate — explicitly at the
-A6 dossier confirm, the Phase B contract approval, and after each Phase C stage — WRITE/refresh
+**Write the session-state file as a step, not a wish.** At the end of **every** phase/gate — explicitly after
+A6, at the Phase B contract approval, and after each Phase C stage — WRITE/refresh
 `.workspace/local/session-state.md` (goal · mode · tier · done/remaining · decisions · artifact
 paths). It is the compaction safety-net: if it isn't written each phase, a mid-run compaction loses
-the mode/tier/vendor decisions and forces re-comprehension — the exact failure HARD-GATE #1 exists to
+the mode/tier/vendor decisions and forces re-comprehension — the exact failure HARD-GATE 1 exists to
 prevent.

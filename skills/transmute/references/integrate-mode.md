@@ -6,7 +6,10 @@ processes. Read [comprehension.md](comprehension.md) (Phase A) and [delivery.md]
 (Phase C) first; this is the INTEGRATE-specific delta. Mental model: **transmute the substance,
 conserve the essence** — the user shouldn't notice the machinery changed.
 
-## B1 (INTEGRATE) — pick the variant  (AskUserQuestion)
+## B1 (INTEGRATE) — the variant, from the request
+
+The request says which one ("redesign", "swap the provider", "add"). State it; it goes into the
+contract. Do not ask.
 
 - **(a) redesign, preserve behavior** — new UI/UX, same functional contract. Behavior golden must
   still pass; `/conjure` drives the redesign.
@@ -50,7 +53,7 @@ produce the whole delivery.
 2. **Contract** (Phase B, variant b): parity contract = *messages identical*, behavioral golden = the
    rendered subject/body/recipients and the delivery outcomes (sent, bounced, retried);
    `<boundary>` = an ACL (a `MailSender` interface) in front of sending; upgrade decision = the new
-   provider; cost gate on per-message pricing × volume; rollback via flag.
+   provider; cost = per-message pricing × volume, stated in the contract; rollback via flag.
 3. **Tickets** (C3): `/jira` epic ("Transactional email provider migration") + stories (ACL
    interface, new-provider adapter, parallel-run harness, flag + config, cutover, old-path removal
    follow-up), linked to any existing epic.

@@ -1,8 +1,8 @@
 """plan.html design self-test — the acquired design principles checked by code, not by eye.
 
 The walkthrough page `tools/plan-render` emits is held to lore/deep/design-principles.md: WCAG AA
-contrast for every text token on the canvas and the surface in both themes (and 3:1 for the control
-boundary line), 44 px hit areas on every button, a prefers-reduced-motion block, a visible
+contrast for every text token on the page, surface and sunk backgrounds in both themes (and 3:1 for
+the control edge), 32 px buttons with 44 px under a coarse pointer, a prefers-reduced-motion block, a visible
 `:focus-visible` style, and a `<title>`, `<desc>` and a screen-reader data table for every chart.
 Tokens are parsed out of the template in the tool source, so a palette change that breaks contrast
 fails here before it ships. The live-loop additions are held to the same contract: the revising ring
@@ -26,11 +26,18 @@ SRC = TOOL.read_text(encoding="utf-8")
 FIXTURE = ROOT / "tests" / "claude" / "fixtures" / "plans" / "valid.json"
 
 TEXT_TOKENS = ("ink", "ink-2", "ink-3", "accent", "ok", "warn", "stop")
-BACKGROUNDS = ("canvas", "surface")
+BACKGROUNDS = ("bg", "surface", "sunk")
+COLOUR_TOKENS = ("bg", "surface", "sunk", "ink", "ink-2", "ink-3", "line", "line-strong", "accent",
+                 "on-accent", "ok", "warn", "stop")
 
 
 def tokens(theme: str) -> dict[str, str]:
-    m = re.search(r'\[data-theme="%s"\]\{(.*?)\}' % theme, SRC, re.S)
+    """The colour map of one theme from the shared token block: `:root{…}` is light, and
+    `:root[data-theme="dark"]{…}` is dark (the prefers-color-scheme copy must equal it)."""
+    block = re.search(r"/\* view-tokens:start.*?/\* view-tokens:end \*/", SRC, re.S)
+    assert block, "no shared token block in tools/plan-render"
+    head = r":root\{" if theme == "light" else r':root\[data-theme="dark"\]\{'
+    m = re.search(head + r"(.*?)\}", block.group(0), re.S)
     assert m, f"no token map for theme {theme}"
     return {k: v for k, v in re.findall(r"--([\w-]+):(#[0-9A-Fa-f]{6})", m.group(1))}
 
@@ -75,15 +82,25 @@ class ContrastTests(unittest.TestCase):
         for theme in ("light", "dark"):
             t = tokens(theme)
             with self.subTest(theme=theme):
-                self.assertGreaterEqual(contrast(t["line"], t["surface"]), 3.0, f"--line {t['line']} ({theme})")
-                self.assertGreaterEqual(contrast(t["line"], t["canvas"]), 3.0)
+                for bg in BACKGROUNDS:
+                    self.assertGreaterEqual(contrast(t["line-strong"], t[bg]), 3.0,
+                                            f"--line-strong {t['line-strong']} on --{bg} ({theme})")
+        # every control takes its edge from --line-strong; --line is for dividers only
+        for rule in (r"\n\.btn\{([^}]*)\}", r"\n\.sheet textarea,\.helper-form textarea\{([^}]*)\}",
+                     r"\n\.themepick select\{([^}]*)\}"):
+            self.assertIn("border:1px solid var(--line-strong)", re.search(rule, SRC).group(1))
 
     def test_both_themes_define_the_same_tokens(self) -> None:
         light, dark = tokens("light"), tokens("dark")
         self.assertEqual(sorted(light), sorted(dark), "dark is the same design with a second value map")
-        for name in ("canvas", "surface", "surface-2", "ink", "ink-2", "ink-3", "accent", "on-accent", "ok",
-                     "warn", "stop", "line", "line-soft", "l-1", "l-2", "l-3", "l-4", "l-5", "l-6"):
-            self.assertIn(name, light)
+        self.assertEqual(sorted(light), sorted(COLOUR_TOKENS))
+        block = re.search(r"/\* view-tokens:start.*?/\* view-tokens:end \*/", SRC, re.S).group(0)
+        auto = re.search(r'@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-theme="light"\]\)\{(.*?)\}\}', block, re.S)
+        self.assertIsNotNone(auto, "dark follows the system unless data-theme says light")
+        forced = re.search(r':root\[data-theme="dark"\]\{(.*?)\}', block, re.S)
+        self.assertEqual(auto.group(1), forced.group(1), "the system-dark and forced-dark maps are one map")
+        # no per-layer lane tints, no tinted status backgrounds, no cream canvas
+        self.assertNotRegex(SRC, r"--l-\d|--(ok|warn|stop|accent)-bg|--canvas")
 
     def test_contrast_formula_self_check(self) -> None:
         self.assertAlmostEqual(contrast("#000000", "#FFFFFF"), 21.0, places=1)
@@ -91,31 +108,49 @@ class ContrastTests(unittest.TestCase):
 
 
 class TargetsAndMotionTests(unittest.TestCase):
-    def test_buttons_have_44px_hit_areas(self) -> None:
+    def test_buttons_are_32px_and_44px_under_a_coarse_pointer(self) -> None:
+        """WCAG 2.2 SC 2.5.8 asks for 24 px; the page uses 32 px buttons with 8 px gaps on a pointer
+        device and 44 px on touch. The wave tabs stay 44 px everywhere."""
         m = re.search(r"\n\.btn\{([^}]*)\}", SRC)
         self.assertIsNotNone(m)
         rule = m.group(1)
         for prop in ("min-height", "min-width"):
             v = re.search(prop + r":(\d+)px", rule)
             self.assertIsNotNone(v, f".btn lacks {prop}")
-            self.assertGreaterEqual(int(v.group(1)), 44)
+            self.assertGreaterEqual(int(v.group(1)), 32)
+        coarse = re.search(r"@media \(pointer:coarse\)\{\.btn[^{]*\{([^}]*)\}", SRC)
+        self.assertIsNotNone(coarse, "touch devices get the larger target")
+        self.assertRegex(coarse.group(1), r"min-height:44px;min-width:44px")
+        self.assertRegex(re.search(r"\n\.controls\{([^}]*)\}", SRC).group(1), r"gap:var\(--s2\)", "8 px between targets")
         tl = re.search(r"\n\.tl\{([^}]*)\}", SRC).group(1)
         self.assertRegex(tl, r"min-height:(4[4-9]|[5-9]\d)px")
-        fab = re.search(r"\n\.helper-fab\{([^}]*)\}", SRC).group(1)
-        self.assertRegex(fab, r"width:5[6-9]px;height:5[6-9]px")
+
+    def test_the_helper_opens_from_a_header_button_not_a_floating_one(self) -> None:
+        self.assertNotIn("helper-fab", SRC)
+        header = SRC.split('<header class="top">')[1].split("</header>")[0]
+        self.assertIn('<button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>', header)
+        helper = re.search(r"\n\.helper\{([^}]*)\}", SRC).group(1)
+        self.assertIn("position:sticky", helper, "the panel is a docked column")
+        self.assertNotIn("position:fixed", helper)
+        self.assertNotIn("box-shadow", helper)
+        self.assertLess(SRC.index('<div class="shell">'), SRC.index('<aside class="helper" id="helper"'))
 
     def test_reduced_motion_block_and_duration_tokens(self) -> None:
         self.assertRegex(SRC, r"@media \(prefers-reduced-motion:\s*reduce\)\{\*\{transition:none!important;animation:none!important\}")
-        for tok in ("--dur-fast:120ms", "--dur-base:240ms", "--dur-slow:600ms", "--ease:cubic-bezier(.2,0,0,1)"):
+        for tok in ("--dur:120ms", "--ease:cubic-bezier(.2,0,0,1)"):
             self.assertIn(tok, SRC)
+        # one duration, at most 150 ms, and nothing moves on load: the only keyframes are the revising spinner
+        self.assertEqual(re.findall(r"@keyframes (\w+)", SRC), ["spin"])
+        self.assertNotRegex(SRC, r"transition:[^;}]*\d{3,}ms")
         self.assertIn("matchMedia('(prefers-reduced-motion: reduce)')", SRC, "the player honours reduced motion too")
 
     def test_focus_visible_style_exists(self) -> None:
-        self.assertRegex(SRC, r":focus-visible\{outline:2px solid var\(--accent\);outline-offset:2px")
+        self.assertRegex(SRC, r"\n:focus-visible\{outline:2px solid var\(--accent\);outline-offset:2px\}")
 
     def test_disabled_and_hover_states_exist(self) -> None:
         self.assertIn(".btn:disabled{opacity:.38", SRC)
-        self.assertIn(".btn:hover{background:var(--surface-2)}", SRC)
+        self.assertIn(".btn:hover{background:var(--sunk)}", SRC)
+        self.assertNotRegex(SRC, r":hover\{[^}]*transform", "hover changes the background, nothing lifts")
 
 
 class ChartAccessibilityTests(unittest.TestCase):
@@ -128,6 +163,12 @@ class ChartAccessibilityTests(unittest.TestCase):
         self.assertGreaterEqual(len(charts), 6)
         for key, body in charts:
             with self.subTest(chart=key):
+                if body.startswith('<table class="facts">'):
+                    # fewer than four values: the visible table is the content, there is no image to describe
+                    self.assertNotIn("<svg", body)
+                    self.assertRegex(body, r'<caption class="label">[^<]+</caption>')
+                    self.assertIn('<th scope="row">', body)
+                    continue
                 svgs = re.findall(r"<svg\b.*?</svg>", body, re.S)
                 self.assertEqual(len(svgs), 1)
                 svg = svgs[0]
@@ -147,6 +188,7 @@ class ChartAccessibilityTests(unittest.TestCase):
     def test_series_are_distinguished_by_pattern_not_colour_alone(self) -> None:
         self.assertIn('<pattern id="hatch"', self.html)
         self.assertIn('class="bar hatch"', self.html)
+        self.assertIn(".chart .task.seq{fill:url(#hatch-warn)}", self.html)
         self.assertIn("stroke-dasharray", self.html)
 
     def test_keyboard_contract_in_the_page(self) -> None:
@@ -194,7 +236,31 @@ class LiveLoopA11yTests(unittest.TestCase):
     def test_what_changed_table_is_a_real_table_with_headers(self) -> None:
         self.assertIn('<table class="changes"><thead><tr><th>Field</th><th>v', SRC)
         self.assertIn('<th scope="row" class="mono">', SRC)
-        self.assertIn('<span class="chip accent" data-badge="version">v', SRC)
+        self.assertIn('<span class="state accent" data-badge="version">v', SRC)
+
+    def test_new_component_mark_cannot_be_hit_by_the_active_selector(self) -> None:
+        """5.0 drew a second <rect> (the NEW mark) inside the node group, and `.node.active rect`
+        restyled it into an empty dashed box. A new component is now a dashed outline plus a "+" in
+        its label, and the state selectors take only the node's own rect."""
+        self.assertIn(".node.active>rect{stroke:var(--accent);stroke-width:2}", SRC)
+        self.assertNotRegex(SRC, r"\.node(\.\w+)? rect\{")
+        node = SRC.split("svg+='<g id=\"nodes\"")[1].split("host.innerHTML=svg")[0]
+        self.assertEqual(node.count("<rect "), 1)
+        self.assertIn("(isNew?'+ ':'')", node)
+        self.assertNotIn("badgebg", SRC)
+
+    def test_print_shows_every_step_and_hides_the_controls(self) -> None:
+        m = re.search(r"@media print\{\n(.*?)\n\}\n</style>", SRC, re.S)
+        self.assertIsNotNone(m)
+        rules = m.group(1)
+        hidden = rules.split("{display:none!important}")[0]
+        for sel in (".actions", ".player .controls", "#detail", ".helper", ".toast", ".sheet-bg"):
+            self.assertIn(sel, hidden)
+        self.assertIn("#allsteps,#allsteps[hidden]{display:block!important}", rules)
+        self.assertIn("#allsteps article{break-inside:avoid", rules)
+        self.assertIn('<button class="btn" id="expandall" aria-pressed="false" aria-controls="allsteps">Expand all steps</button>', SRC)
+        self.assertIn('<section id="allsteps" aria-label="All steps" hidden></section>', SRC)
+        self.assertIn("renderSide(); renderAll();", SRC, "the read-only copy is kept current, so print needs no click")
 
 
 if __name__ == "__main__":

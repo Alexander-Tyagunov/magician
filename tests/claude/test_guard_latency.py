@@ -142,7 +142,7 @@ class FastPathCoverageTests(unittest.TestCase):
     def test_fast_path_runs_before_every_check_and_uses_the_shared_lists(self) -> None:
         pos = self.text.index('fast_path "$CMD" && exit 0')
         for marker in ("check_pipeline_text \"$whole_nq\"", "for seg in \"${FSEGS[@]}\"", "check_forkbomb",
-                       "soft_block \"pipe-to-shell", "# ---- normalize case once"):
+                       "soft_deny \"pipe-to-shell", "# ---- normalize case once"):
             self.assertGreater(self.text.index(marker), pos, marker)
         body = self.text[self.text.index("fast_path() {"):self.text.index('fast_path "$CMD" && exit 0')]
         self.assertIn("$DOWNLOADERS", body, "the downloader words come from the shared DOWNLOADERS line")
@@ -188,6 +188,26 @@ class FastPathCoverageTests(unittest.TestCase):
             self.assertTrue(word in heads or word in self._list("DOWNLOADERS"), word)
         self.assertIn("base64", heads)
         self.assertIn("cat", heads)   # the soft credential-read rules
+
+    def test_credential_readers_reach_the_full_checks_through_the_path_fragments(self) -> None:
+        """D8: the credential-read rules look at every READERS head, and most of those (head, sed,
+        cp) are deliberately not fast-path heads. The rules fire only on a protected path, so each
+        fragment of those paths is a FAST_PARTS entry, and a reader on such a path gets a verdict."""
+        readers = self._list("READERS")
+        self.assertEqual(readers, "cat head tail less more sed awk cp base64 xxd strings".split())
+        self.assertIn('in_list "$RH_HEAD" "$READERS"', self.text)
+        parts = set(self._list("FAST_PARTS", "'"))
+        for frag in ("ssh/", "aws/credentials", ".config/gcloud/", "application_default_credentials.json",
+                     ".azure/", ".env", ".token"):
+            self.assertIn(frag, parts, frag)
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _Runner(tmp)
+            for reader in readers:
+                for path in ("~/.ssh/id_rsa", "~/.aws/credentials", ".env", "x/conn/jira.token"):
+                    _, proc = r.timed([BASH, str(GUARD)], _event(reader + " " + path + " out"))
+                    self.assertIn('"permissionDecision":"deny"', proc.stdout, f"{reader} {path}")
+                _, proc = r.timed([BASH, str(GUARD)], _event(reader + " README.md out"))
+                self.assertEqual((proc.returncode, proc.stdout), (0, ""), reader)
 
     def test_substring_rules_are_fast_path_parts(self) -> None:
         parts = set(self._list("FAST_PARTS", "'"))

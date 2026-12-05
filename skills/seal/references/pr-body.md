@@ -4,8 +4,8 @@ Read this at step 6, and again before the merge in step 9. The ship-summary gate
 
 ## Fill the fields
 
-1. **Intent.** Copy the one-sentence intent from the newest `.workspace/shared/intents/*-<feature>.md`. When no intent file exists, write the intent from the spec's purpose line. Never leave the line out.
-2. **Links.** List the paths of the intent, the spec (`.workspace/shared/specs/`) and the plan (`.workspace/shared/plans/<date>-<feature>/plan.md`). Write `none` for an artifact that does not exist.
+1. **Intent.** Copy the one-sentence intent from the newest `.workspace/shared/intents/*-<feature>.md`. When no intent file exists, write the intent from the spec's purpose line, or from the request when there is no spec. Never leave the line out.
+2. **Links.** List the paths of the intent, the spec (`.workspace/shared/specs/`) and the plan (`.workspace/shared/plans/<date>-<feature>/plan.md`). Write `none` for an artifact that does not exist: M work has no intent file, and XS and S work has none of the three.
 3. **Risk tier.** Pick the tier from what the diff touches, never from who wrote it. Use the tiers and approval counts in the project's `REVIEW.md` when it exists. Otherwise use these, the same as [lore/review.md](../../../lore/review.md):
    - **High:** auth, payments, migrations, CI files, secrets, or a change with no easy rollback. It needs 2 human approvals.
    - **Medium:** application logic, a shared or public interface, shared data, or a dependency bump. It needs 1 human approval.

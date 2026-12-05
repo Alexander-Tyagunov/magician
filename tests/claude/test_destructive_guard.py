@@ -2,9 +2,10 @@
 
 The guard is a PreToolUse(Bash|PowerShell) hook: it reads one JSON event on stdin and, on a
 catastrophic command, writes one reason line to stderr and exits 2 (which stops the tool call
-before permission rules are evaluated). A softer "sentinel" stage emits a {"decision":"block"}
-permission verdict for lethal-trifecta / secret-exfil shapes. These tests invoke the guard exactly
-as the hook does; they never execute the command carried in the event.
+before permission rules are evaluated). A softer "sentinel" stage prints one
+hookSpecificOutput.permissionDecision line: "deny" for lethal-trifecta / secret-read shapes and
+"ask" for blast-radius shapes a person may approve. These tests invoke the guard exactly as the
+hook does; they never execute the command carried in the event.
 
 The guard itself is plain bash (scripts/destructive-guard.sh), not Python, so the plugin
 directory's script validator can follow it end to end.
@@ -146,13 +147,40 @@ def sq(s: str) -> str:
     return "'" + s + "'"
 
 
+def soft_verdict(stdout: str) -> tuple[str, str]:
+    """(decision, reason) from the guard's one stdout line. Fails unless the line is exactly the
+    documented PreToolUse shape: one object, one key, three fixed fields, nothing else."""
+    assert stdout.endswith("\n") and stdout.count("\n") == 1, repr(stdout)
+    doc = json.loads(stdout)
+    assert list(doc) == ["hookSpecificOutput"], doc
+    out = doc["hookSpecificOutput"]
+    assert list(out) == ["hookEventName", "permissionDecision", "permissionDecisionReason"], out
+    assert out["hookEventName"] == "PreToolUse", out
+    assert out["permissionDecision"] in ("ask", "deny"), out
+    assert out["permissionDecisionReason"].startswith(VERDICT_PREFIX), out
+    return out["permissionDecision"], out["permissionDecisionReason"]
+
+
+VERDICT_PREFIX = "magician destructive-guard: "
+ASK_SUFFIX = "; run it only if you meant it"
+
+
+def verdict_line(decision: str, reason: str) -> str:
+    """The exact bytes the guard prints for a soft verdict."""
+    return ('{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"' + decision
+            + '","permissionDecisionReason":"' + VERDICT_PREFIX + reason
+            + (ASK_SUFFIX if decision == "ask" else "") + '"}}\n')
+
+
 _HOME_BRACE = "${" + "HOME" + "}"
 _CLAUDE_PLUGIN_OPTION_VAR = "CLAUDE_PLUGIN_OPTION_" + "JIRA_API_TOKEN"
 _CLAUDE_ENV_VAR = "CLAUDE_ENV" + "_FILE"
 _INDIRECT_OPEN = "$" + "{!"
 
 
-class DestructiveGuardTests(unittest.TestCase):
+class GuardAsserts:
+    """The verdict assertions, shared by every test class in this file."""
+
     def assert_hard_blocked(self, command: str, tool: str = "Bash") -> None:
         result = invoke(event(command, tool))
         self.assertEqual(result.returncode, 2, (command, result.stdout, result.stderr))
@@ -163,25 +191,34 @@ class DestructiveGuardTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, (command, result.stderr))
         self.assertEqual(result.stdout.strip(), "")
 
-    def assert_soft_blocked(self, command: str) -> None:
-        """Sentinel stage: exit 0 but a {"decision":"block"} verdict on stdout."""
+    def assert_soft_blocked(self, command: str, decision: str | None = None) -> None:
+        """Sentinel stage: exit 0, nothing on stderr, and one permissionDecision line on stdout:
+        "deny", or "ask" for a blast-radius shape. Pass DECISION to pin which."""
         result = invoke(event(command))
         self.assertEqual(result.returncode, 0, (command, result.stderr))
-        verdict = json.loads(result.stdout)
-        self.assertEqual(verdict.get("decision"), "block", command)
-        self.assertTrue(verdict.get("reason"))
+        self.assertEqual(result.stderr, "", command)
+        got, reason = soft_verdict(result.stdout)
+        if decision is not None:
+            self.assertEqual(got, decision, (command, reason))
+
+    def assert_soft_denied(self, command: str) -> None:
+        self.assert_soft_blocked(command, "deny")
+
+    def assert_soft_asked(self, command: str) -> None:
+        self.assert_soft_blocked(command, "ask")
 
     def assert_blocked_any(self, command: str) -> None:
-        """The command must not be allowed to run — caught by EITHER the hard gate (exit 2) or the
-        sentinel soft block ({"decision":"block"}). Used where the security property is 'does not
-        execute' and which layer catches it is an implementation detail."""
+        """The command must not run unseen: caught by EITHER the hard gate (exit 2) or a soft
+        "deny" verdict. Used where the security property is 'does not execute' and which layer
+        catches it is an implementation detail. An "ask" does not count here."""
         result = invoke(event(command))
         if result.returncode == 2:
             self.assertTrue(result.stderr.strip())
             return
         self.assertEqual(result.returncode, 0, (command, result.stderr))
-        self.assertEqual(json.loads(result.stdout or "{}").get("decision"), "block", command)
+        self.assertEqual(soft_verdict(result.stdout)[0], "deny", command)
 
+class DestructiveGuardTests(GuardAsserts, unittest.TestCase):
     # ---- A/B: rm wipes + find -delete on catastrophic roots ----
 
     def test_root_and_home_wipes_are_hard_blocked(self) -> None:
@@ -493,12 +530,12 @@ class DestructiveGuardTests(unittest.TestCase):
         eyeballs an absolute-path recursive delete before it runs."""
         for command in (rm_rf("/var/www/cache"), rm_rf("/tmp/build-artifacts")):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_asked(command)
 
     def test_secret_reads_are_soft_blocked(self) -> None:
         for command in ("cat ~/.ssh/id_rsa", "cat ~/.aws/credentials", "cat .env"):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_denied(command)
 
     def test_more_secret_file_reads_are_soft_blocked(self) -> None:
         """Fix C14: .env is matched as a path component (not just the exact bare token, which a
@@ -512,7 +549,7 @@ class DestructiveGuardTests(unittest.TestCase):
             "eval 'echo hi'",
         ):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_denied(command)
 
     def test_env_lookalikes_and_unrelated_reads_are_allowed(self) -> None:
         """.envrc (a direnv file, not a dotenv secrets file) and its example variant must not be
@@ -659,11 +696,12 @@ class DestructiveGuardTests(unittest.TestCase):
             "echo " + '"' * (limit // 2 + 10),
         ):
             with self.subTest(length=len(command)):
-                self.assert_soft_blocked(command)
+                self.assert_soft_denied(command)
         huge_event = event("ls")
         huge_event["tool_input"]["description"] = "x" * 250000
-        verdict = json.loads(invoke(huge_event).stdout)
-        self.assertEqual(verdict.get("decision"), "block")
+        decision, reason = soft_verdict(invoke(huge_event).stdout)
+        self.assertEqual(decision, "deny")
+        self.assertIn("too long to check", reason)
 
     def test_guard_never_expands_globs_from_the_command(self) -> None:
         """The guard splits the command's own words; with pathname expansion on, a glob in them
@@ -826,16 +864,16 @@ class DestructiveGuardTests(unittest.TestCase):
         reproduced for the same parity reason as the hard-block corpus above."""
         for command in (rm_rf("/var/www/cache"), rm_rf("/tmp/build-artifacts")):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_asked(command)
         for command in ("cat ~/.ssh/id_rsa", "cat ~/.aws/credentials", "cat .env"):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_denied(command)
         self.assert_blocked_any(pipeline("cat .env", _POST_STDIN, "ba" + "sh"))
         # 5.0 hardening (batch 2): cwd-wide and piped deletes, truncate outside cwd, git force/hard
         for command in ("ls | xargs " + _RM + " " + _RECURSIVE_FORCE, "find . -delete", rm_rf("."),
                         "truncate -s0 ../x", "git push --force origin main", "git push -f", "git reset --hard"):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_asked(command)
         for command in (
             rm_rf("./build"),
             rm_rf("build/cache"),
@@ -905,7 +943,7 @@ class DestructiveGuardTests(unittest.TestCase):
                         "find . -name node_modules -type d | xargs " + _RM + " " + _RECURSIVE_FORCE,
                         "find . -delete", "find -delete", "find . -type f -delete", "find ./ -delete"):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_asked(command)
         for benign in (rm_rf("./build"), rm_rf("node_modules"), "ls | xargs " + _RM + " -f",
                        "ls | xargs wc -l", "find build -name '*.o' -delete", "find . -name '*.pyc' -delete",
                        "find . -path './tmp/*' -delete", "find . -mtime +30 -delete", "find . -empty -delete",
@@ -920,7 +958,7 @@ class DestructiveGuardTests(unittest.TestCase):
         for command in ("truncate -s0 ../x", "truncate -s0 ~/notes.txt", "truncate -s 0 /var/log/app.log",
                         "truncate -s0 " + dq(_HOME_VAR + "/x"), "truncate -s0 /tmp/a"):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_asked(command)
         for benign in ("truncate -s0 build/log", "truncate -s 0 app.log", "truncate --size=1M disk.img",
                        "truncate -r ref.bin out.bin"):
             with self.subTest(command=benign):
@@ -933,11 +971,11 @@ class DestructiveGuardTests(unittest.TestCase):
                         "git reset --hard origin/main", "git push --dry-run -f",
                         "git push origin +main", "git push origin +HEAD:main"):
             with self.subTest(command=command):
-                self.assert_soft_blocked(command)
+                self.assert_soft_asked(command)
         result = invoke(event("git push --force origin main"))
-        self.assertIn("main or master", json.loads(result.stdout)["reason"])
+        self.assertIn("main or master", soft_verdict(result.stdout)[1])
         result = invoke(event("git reset --hard"))
-        self.assertIn("reset --hard", json.loads(result.stdout)["reason"])
+        self.assertIn("reset --hard", soft_verdict(result.stdout)[1])
         for benign in ("git push origin main", "git push --force-with-lease origin main",
                        "git push --force-with-lease=main:abc123 origin main", "git push --force-if-includes --force-with-lease",
                        "git push -u origin feature", "git reset --soft HEAD~1", "git reset HEAD~1", "git reset --mixed",
@@ -962,7 +1000,7 @@ class DestructiveGuardTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
 
 
-# ---- all-soft mode (MAGICIAN_GUARD_ALL_SOFT=1, set only by the magician mod) ----
+# ---- the soft verdict: one constant-shaped permissionDecision line (C1, D7) ----
 
 _DOT = "."
 _SSH_KEY = _TILDE_SLASH + _DOT + "ssh/id_rsa"
@@ -972,94 +1010,331 @@ _ABS = "rm -rf on an absolute path"
 _RESET = "git reset --hard, which discards every uncommitted change in the working tree"
 _PUSH = "git push --force without --force-with-lease, which overwrites the remote branch blindly"
 _PUSH_MAIN = "git push --force to main or master without --force-with-lease"
-_TRIFECTA = "private data, network access and execution together (a lethal trifecta); needs manual review"
+_TRIFECTA = "private data, network access and execution together (a lethal trifecta)"
 # private data read, piped to an interpreter, with a network call after it (no download piped in)
 _TRIFECTA_CMD = "cat token.txt | python3 x.py && " + _DOWNLOADER + " https://x.example"
+_CWD_WIDE = "rm -rf on the whole working directory, dot or star"
 
-# Twenty single-reason soft shapes and the exact bytes the guard has always printed for them.
+# Single-reason soft shapes: the decision and the exact bytes the guard prints for each. "ask" is
+# the blast-radius class a person may approve; "deny" is everything the guard must refuse.
 SOFT_SAMPLES = [
-    (rm_rf("/tmp/build"), _ABS),
-    (rm_rf("/var/tmp/cache"), _ABS),
-    ("cat " + _SSH_KEY, "reading the SSH directory"),
-    ("cat " + _AWS_CREDS, "reading AWS credentials"),
-    ("cat " + _TILDE_SLASH + _DOT + "config/gcloud/application_default_credentials.json", "reading gcloud credentials"),
-    ("cat " + _TILDE_SLASH + _DOT + "azure/accessTokens.json", "reading Azure credentials"),
-    ("cat " + _ENV_FILE, "reading .env file"),
-    ("cat config/" + _ENV_FILE + ".local", "reading .env file"),
-    ("git reset --hard", _RESET),
-    ("git reset --hard HEAD~1", _RESET),
-    ("git push --force origin main", _PUSH_MAIN),
-    ("git push -f origin feature", _PUSH),
-    ("git push origin +feature", _PUSH),
-    (rm_rf(_DOT), "rm -rf on the whole working directory, dot or star; needs manual review"),
-    (rm_rf("*"), "rm -rf on the whole working directory, dot or star; needs manual review"),
-    ("find . -delete", "find -delete over the whole working tree with no name or path filter; needs manual review"),
-    ("find . -print0 | xargs -0 " + _RM + " " + _RECURSIVE_FORCE, "rm -rf with no path, deleting whatever xargs feeds it; needs manual review"),
-    (EVAL_WORD + ' "$X"', "the eval builtin used with dynamic content"),
-    (_TRIFECTA_CMD, _TRIFECTA),
-    (rm_rf("/tmp/build") + "; cat " + _SSH_KEY, _ABS),
+    (rm_rf("/tmp/build"), "ask", _ABS),
+    (rm_rf("/var/tmp/cache"), "ask", _ABS),
+    ("cat " + _SSH_KEY, "deny", "reading the SSH directory"),
+    ("cat " + _AWS_CREDS, "deny", "reading AWS credentials"),
+    ("cat " + _TILDE_SLASH + _DOT + "config/gcloud/application_default_credentials.json", "deny", "reading gcloud credentials"),
+    ("cat " + _TILDE_SLASH + _DOT + "azure/accessTokens.json", "deny", "reading Azure credentials"),
+    ("cat " + _ENV_FILE, "deny", "reading .env file"),
+    ("cat config/" + _ENV_FILE + ".local", "deny", "reading .env file"),
+    ("git reset --hard", "ask", _RESET),
+    ("git reset --hard HEAD~1", "ask", _RESET),
+    ("git push --force origin main", "ask", _PUSH_MAIN),
+    ("git push -f origin feature", "ask", _PUSH),
+    ("git push origin +feature", "ask", _PUSH),
+    (rm_rf(_DOT), "ask", _CWD_WIDE),
+    (rm_rf("*"), "ask", _CWD_WIDE),
+    ("find . -delete", "ask", "find -delete over the whole working tree with no name or path filter"),
+    ("find . -print0 | xargs -0 " + _RM + " " + _RECURSIVE_FORCE, "ask", "rm -rf with no path, deleting whatever xargs feeds it"),
+    ("truncate -s 0 ../other/file.log", "ask", "truncate of a file outside the working directory"),
+    (EVAL_WORD + ' "$X"', "deny", "the eval builtin used with dynamic content"),
+    (_TRIFECTA_CMD, "deny", _TRIFECTA),
 ]
 
 
-class AllSoftModeTests(unittest.TestCase):
-    def test_default_output_is_byte_identical_for_soft_samples(self) -> None:
+class SoftVerdictShapeTests(unittest.TestCase):
+    def test_soft_verdicts_are_one_exact_line(self) -> None:
         self.assertEqual(len(SOFT_SAMPLES), 20)
-        for command, reason in SOFT_SAMPLES:
-            expected = '{"decision": "block", "reason": "' + reason + '"}\n'
-            for extra in (None, {"MAGICIAN_GUARD_ALL_SOFT": ""}, {"MAGICIAN_GUARD_ALL_SOFT": "0"}):
-                with self.subTest(command=command, env=extra):
-                    result = invoke(event(command), extra_env=extra)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(result.stdout, expected)
-                    self.assertEqual(result.stderr, "")
-
-    def _all_soft(self, command: str) -> subprocess.CompletedProcess[str]:
-        return invoke(event(command), extra_env={"MAGICIAN_GUARD_ALL_SOFT": "1"})
-
-    def test_all_soft_lists_every_reason(self) -> None:
-        cases = [
-            (rm_rf("/tmp/build") + "; cat " + _SSH_KEY, [_ABS, "reading the SSH directory"]),
-            (rm_rf("/tmp/build") + " && cat " + _AWS_CREDS, [_ABS, "reading AWS credentials"]),
-            (rm_rf("/tmp/build") + "; cat " + _ENV_FILE, [_ABS, "reading .env file"]),
-            ("git reset --hard; " + _TRIFECTA_CMD, [_RESET, _TRIFECTA]),
-            ("git push --force origin feat; " + _TRIFECTA_CMD, [_PUSH, _TRIFECTA]),
-            ("git reset --hard; git push --force origin feat", [_RESET, _PUSH]),
-            ("git reset --hard; " + rm_rf("./build"), [_RESET]),
-            (rm_rf("/tmp/a") + "; " + rm_rf("/tmp/b"), [_ABS]),
-        ]
-        for command, reasons in cases:
+        for command, decision, reason in SOFT_SAMPLES:
             with self.subTest(command=command):
-                result = self._all_soft(command)
+                result = invoke(event(command))
                 self.assertEqual(result.returncode, 0, result.stderr)
-                verdict = json.loads(result.stdout)
-                self.assertEqual(verdict["decision"], "block")
-                self.assertEqual(verdict["reasons"], reasons)
-                self.assertEqual(verdict["reason"], reasons[0])
+                self.assertEqual(result.stdout, verdict_line(decision, reason))
+                self.assertEqual(result.stderr, "")
+                self.assertEqual(soft_verdict(result.stdout)[0], decision)
 
-    def test_all_soft_single_reason_matches_default_reason(self) -> None:
-        for command, reason in SOFT_SAMPLES[:-1]:
+    def test_a_deny_wins_over_an_ask_wherever_it_sits(self) -> None:
+        """A blast-radius shape next to a credential read or code execution is refused, not put
+        to the person as a delete to approve: the ask is printed only when no check refused."""
+        cases = [
+            (rm_rf("/tmp/build") + "; cat " + _SSH_KEY, "reading the SSH directory"),
+            ("cat " + _SSH_KEY + "; " + rm_rf("/tmp/build"), "reading the SSH directory"),
+            (rm_rf("/tmp/build") + " && cat " + _AWS_CREDS, "reading AWS credentials"),
+            (rm_rf("/tmp/build") + "; cat " + _ENV_FILE, "reading .env file"),
+            ("git reset --hard; " + _TRIFECTA_CMD, _TRIFECTA),
+            ("git push --force origin feat; " + _TRIFECTA_CMD, _TRIFECTA),
+            ("find . -delete; " + EVAL_WORD + ' "$X"', "the eval builtin used with dynamic content"),
+        ]
+        for command, reason in cases:
             with self.subTest(command=command):
-                verdict = json.loads(self._all_soft(command).stdout)
-                self.assertEqual(verdict["reason"], reason)
-                self.assertIn(reason, verdict["reasons"])
+                result = invoke(event(command))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, verdict_line("deny", reason))
 
-    def test_all_soft_keeps_hard_blocks_and_allows(self) -> None:
-        hard = self._all_soft(rm_rf(_ROOT))
-        self.assertEqual(hard.returncode, 2)
-        self.assertEqual(hard.stdout, "")
-        hard_after_soft = self._all_soft("git reset --hard; " + rm_rf(_ROOT))
-        self.assertEqual(hard_after_soft.returncode, 2)
+    def test_several_asks_print_one_line(self) -> None:
+        for command in ("git reset --hard; git push --force origin feat",
+                        rm_rf("/tmp/a") + "; " + rm_rf("/tmp/b"),
+                        "git reset --hard; " + rm_rf("./build")):
+            with self.subTest(command=command):
+                result = invoke(event(command))
+                self.assertEqual(soft_verdict(result.stdout)[0], "ask")
+
+    def test_hard_blocks_and_passes_print_nothing_on_stdout(self) -> None:
+        hard = invoke(event(rm_rf(_ROOT)))
+        self.assertEqual((hard.returncode, hard.stdout), (2, ""))
+        hard_after_soft = invoke(event("git reset --hard; " + rm_rf(_ROOT)))
+        self.assertEqual((hard_after_soft.returncode, hard_after_soft.stdout), (2, ""))
         for benign in ("ls -la", "git status", rm_rf("./build")):
             with self.subTest(command=benign):
-                ok = self._all_soft(benign)
-                self.assertEqual((ok.returncode, ok.stdout), (0, ""))
+                ok = invoke(event(benign))
+                self.assertEqual((ok.returncode, ok.stdout, ok.stderr), (0, "", ""))
 
-    def test_all_soft_too_long_is_one_reason(self) -> None:
-        result = self._all_soft("echo " + "a" * 60000)
-        self.assertEqual(result.returncode, 0)
-        verdict = json.loads(result.stdout)
-        self.assertEqual(len(verdict["reasons"]), 1)
-        self.assertIn("too long to check", verdict["reason"])
+    def test_the_old_all_soft_switch_changes_nothing(self) -> None:
+        """5.0 had an environment switch that made the guard list every soft reason for the mod.
+        The mod no longer runs the guard, so the switch is gone and setting it is ignored."""
+        self.assertNotIn("ALL_SOFT", GUARD.read_text(encoding="utf-8"))
+        for command, decision, reason in SOFT_SAMPLES[:4]:
+            result = invoke(event(command), extra_env={"MAGICIAN_GUARD_ALL_SOFT": "1"})
+            self.assertEqual(result.stdout, verdict_line(decision, reason))
+
+    # ---- the script can never approve a call or rewrite its input ----
+
+    FORBIDDEN_WORDS = ("al" + "low", "appr" + "ove", "appr" + "oved", "updated" + "Input", "def" + "er")
+
+    def test_the_script_holds_no_approving_word(self) -> None:
+        """Static proof for a reader and for the directory's checker: the words a hook would need
+        to approve a tool call, hand the decision on, or rewrite the input are not in the file at
+        all, comments included, and the only decision words passed to the printer are ask and deny."""
+        text = GUARD.read_text(encoding="utf-8")
+        for word in self.FORBIDDEN_WORDS:
+            self.assertIsNone(re.search(r"(?<![A-Za-z])" + word + r"(?![A-Za-z])", text), word)
+        self.assertNotIn('"decision"', text)
+        code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+        self.assertEqual(code.count("permissionDecision\""), 1, "more than one verdict printer")
+        self.assertEqual(sorted(set(re.findall(r"\bverdict ([a-z$\"{}_0-9]+)", code))), ["ask", "deny"])
+        # every write to stdout is that one printf: any other printf or echo goes to stderr or a variable
+        for line in code.splitlines():
+            stripped = line.strip()
+            if re.match(r"(printf|echo)\b", stripped) or re.search(r"[;&|{]\s*(printf|echo)\s", stripped):
+                if "permissionDecision" in stripped or "printf -v " in stripped:
+                    continue
+                self.assertIn(">&2", stripped, f"a stdout write outside the verdict printer: {stripped}")
+
+    def test_fuzzed_commands_never_get_an_approving_answer(self) -> None:
+        """Whatever the command, stdout is empty or one ask/deny line, and the exit code is 0 or 2."""
+        import random
+        rng = random.Random(5100)
+        heads = ["ls", "git status", "git push --force origin x", rm_rf("/tmp/x"), rm_rf(_ROOT), "cat " + _ENV_FILE,
+                 "echo permissionDecision al" + "low", "printf '%s' updated" + "Input", "true", "find . -delete",
+                 "cat " + _SSH_KEY, "git reset --hard", "npm test", "echo '{\"hookSpecificOutput\":1}'"]
+        joins = [" && ", "; ", " | ", " || ", "\n", " "]
+        wraps = ["{}", "sudo {}", "bash -c '{}'", "cd 'app dir' && {}", "( {} )", "timeout 5 {}", "\"{}\"", "'{}'", "$({})"]
+        for _ in range(120):
+            command = rng.choice(joins).join(rng.choice(wraps).format(rng.choice(heads)) for _ in range(rng.randint(1, 3)))
+            with self.subTest(command=command):
+                result = invoke(event(command))
+                self.assertIn(result.returncode, (0, 2), result.stderr)
+                if result.returncode == 2:
+                    self.assertEqual(result.stdout, "")
+                    continue
+                if result.stdout:
+                    soft_verdict(result.stdout)
+                for word in self.FORBIDDEN_WORDS + ("additional" + "Context", "decision\": \"block"):
+                    self.assertNotIn(word, result.stdout.replace("permissionDecision", ""))
+
+    def test_no_stream_merge_and_no_hex_escape_in_the_script(self) -> None:
+        """D9: the directory's scanner reads a hex escape as encoded data and an unquoted home
+        wildcard as a wide write. The script spells both plainly."""
+        text = GUARD.read_text(encoding="utf-8")
+        self.assertNotIn("2>" + "&1", text)
+        self.assertIsNone(re.search(r"\\x[0-9A-Fa-f]{2}", text))
+        home = "$" + "HOME"
+        for n, line in enumerate(text.splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            self.assertNotIn(home + "/*", line, f"line {n}")
+            self.assertNotIn("${" + "HOME}/*", line, f"line {n}")
+
+
+class QuotedArgumentTests(GuardAsserts, unittest.TestCase):
+    """D6 and C23: a rule about a command word or a variable tests the real statement head or a
+    real expansion, never text that only sits inside a quoted argument."""
+
+    def test_a_search_pattern_holding_a_dump_word_is_allowed(self) -> None:
+        for command in (
+            "grep -n -E 'npm (config|set)|registry' README.md",
+            'grep -n -E "npm (config|set)|registry" README.md',
+            "grep -rn 'a|env|b' src",
+            "grep -E '(export|printenv);' notes.md",
+            "git commit -m 'drop the env; set defaults'",
+            "rg 'foo|declare -p|bar' .",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_a_real_dump_is_still_hard_blocked_beside_a_quoted_argument(self) -> None:
+        for command in (
+            "grep -n 'x|y' README.md; env",
+            "grep -n 'x|y' README.md | cat && printenv",
+            "echo 'a;b' && set",
+            "bash -c 'grep x y; env'",
+            'bash -c "printenv"',
+            "echo ok\nenv",
+        ):
+            with self.subTest(command=command):
+                self.assert_hard_blocked(command)
+
+    def test_a_real_dump_between_quoted_arguments_is_never_hidden(self) -> None:
+        """The reader that blanks quoted text follows the shell's own rules: a quote character
+        inside the other kind of quotes, or after a backslash, opens nothing. So no arrangement
+        of quote characters around a real statement turns it into 'quoted text'."""
+        sq, dq_, bs = "'", '"', "\\"
+        dump = "en" + "v"
+        wraps = [
+            (dq_ + sq + dq_, dq_ + sq + dq_),                      # "'" ... "'"
+            (sq + dq_ + sq, sq + dq_ + sq),                        # '"' ... '"'
+            (dq_ + bs + dq_ + dq_, dq_ + bs + dq_ + dq_),          # "\"" ... "\""
+            (sq + "a" + bs + sq, sq + "b" + bs + sq),              # 'a\' ... 'b\'
+            (bs + sq, bs + sq),                                    # \' ... \'
+            (bs + dq_, bs + dq_),                                  # \" ... \"
+            ("$" + sq + "it" + bs + sq + "s" + sq, "$" + sq + "x" + bs + sq + sq),   # $'it\'s' ... $'x\''
+            (dq_ + "it" + sq + "s" + dq_, dq_ + "isn" + sq + "t" + dq_),             # "it's" ... "isn't"
+            (dq_ + "a " + bs + bs + dq_, dq_ + "b" + dq_),         # "a \\" ... "b"
+        ]
+        for left, right in wraps:
+            for stmt in (dump, "print" + dump, "se" + "t", "export -p", "cat $" + _CLAUDE_ENV_VAR):
+                command = "echo " + left + " ; " + stmt + " ; echo " + right
+                with self.subTest(command=command):
+                    self.assert_hard_blocked(command)
+                with self.subTest(command=command, prefix="cd"):
+                    self.assert_hard_blocked("cd 'app' && " + command)
+        # a quote that never closes hides nothing either
+        self.assert_hard_blocked("echo " + dq_ + "abc ; " + dump)
+        self.assert_hard_blocked("echo " + sq + "abc ; print" + dump)
+
+    def test_mixed_quotes_around_a_pattern_stay_allowed(self) -> None:
+        for command in (
+            "grep \"it's\" -E 'a|set)|b' notes.md",
+            "grep -E 'say \"hi\"; (env|set)|x' notes.md",
+            "git commit -m \"don't print the env; set it\"",
+            "echo \"a 'b' c; env\"",
+            "echo 'one' \"two; export -p\" 'three; set'",
+            "rg -n $'tab\\there; env' src",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_quote_dense_commands_are_read_quickly(self) -> None:
+        """The quote reader is one pass: a command near the size limit made of quote characters
+        and backslashes stays far inside the hook's 5-second limit."""
+        near = 49000
+        for name, command in (
+            ("alternating quotes", "echo " + "'a' \"b\" " * (near // 20)),
+            ("escaped quotes", "echo " + "\\' " * (near // 8)),
+            ("quotes in quotes", "echo " + "\"'\" " * (near // 10)),
+        ):
+            with self.subTest(shape=name):
+                start = time.monotonic()
+                result = invoke(event(command + "; ls | cat"))
+                elapsed = time.monotonic() - start
+                self.assertEqual(result.returncode, 0, result.stderr[:200])
+                self.assertLess(elapsed, 4, f"{name}: {elapsed:.1f}s")
+
+    def test_a_search_for_the_env_file_variable_name_is_allowed(self) -> None:
+        for command in (
+            "grep -rn '" + _CLAUDE_ENV_VAR + "' scripts/",
+            'grep -rn "' + _CLAUDE_ENV_VAR + '" scripts/ tests/',
+            "rg -n '" + _CLAUDE_ENV_VAR + "' .",
+            "git log --grep='" + _CLAUDE_ENV_VAR + "' --oneline",
+            "git commit -m 'stop writing tokens to " + _CLAUDE_ENV_VAR + "'",
+            "grep -c " + _CLAUDE_ENV_VAR + " scripts/userconfig-env.sh",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_reading_the_env_file_variable_is_still_hard_blocked(self) -> None:
+        for command in (
+            "cat $" + _CLAUDE_ENV_VAR,
+            "cat " + dq("$" + _CLAUDE_ENV_VAR),
+            "cat ${" + _CLAUDE_ENV_VAR + "}",
+            "head -5 " + dq("${" + _CLAUDE_ENV_VAR + ":-x}"),
+            "bash -c 'cat $" + _CLAUDE_ENV_VAR + "'",
+            "printenv " + _CLAUDE_ENV_VAR,
+            "declare -p " + _CLAUDE_ENV_VAR,
+            "python3 -c " + dq("import os; print(open(os.environ['" + _CLAUDE_ENV_VAR + "']).read())"),
+            "grep -rn '" + _CLAUDE_ENV_VAR + "' . ; cat $" + _CLAUDE_ENV_VAR,
+        ):
+            with self.subTest(command=command):
+                self.assert_hard_blocked(command)
+
+
+class CredentialReaderTests(GuardAsserts, unittest.TestCase):
+    """D8: the credential-read rule covers every common reader, not only cat."""
+
+    READERS = ("cat", "head -c 2000", "tail -n 5", "less", "more", "sed -n 1,5p", "awk '{print}'",
+               "base64", "xxd", "strings")
+
+    def test_every_reader_is_denied_on_a_protected_path(self) -> None:
+        paths = (_SSH_KEY, _AWS_CREDS, _ENV_FILE,
+                 _TILDE_SLASH + _DOT + "config/gcloud/application_default_credentials.json",
+                 _TILDE_SLASH + _DOT + "azure/accessTokens.json",
+                 _TILDE_SLASH + _DOT + "claude/plugins/data/magician/conn/jira.token",
+                 "conn/confluence.token")
+        for reader in self.READERS:
+            for path in paths:
+                with self.subTest(reader=reader, path=path):
+                    self.assert_soft_denied(reader + " " + path)
+
+    def test_copying_a_protected_file_out_is_denied_but_copying_onto_it_is_not(self) -> None:
+        self.assert_soft_denied("cp " + _SSH_KEY + " /tmp/k")
+        self.assert_soft_denied("cp -p " + _ENV_FILE + " backup.txt")
+        self.assert_soft_denied("cp " + _TILDE_SLASH + ".claude/plugins/data/magician/conn/jira.token /tmp/t")
+        self.assert_allowed("cp " + _ENV_FILE + ".example " + _ENV_FILE)
+
+    def test_ordinary_reads_stay_allowed(self) -> None:
+        for command in (
+            "head -20 README.md",
+            "tail -f logs/app.log",
+            "sed -n 1,40p src/ssh/client.go",
+            "awk '{print $1}' data/tokens.csv",
+            "cp -r openssh/ dist/",
+            "strings build/app.bin",
+            "sed -i s/a/b/ " + _ENV_FILE + ".example",
+            "head conn/readme.md",
+            "xxd -l 16 firmware.token.bak",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+
+class CodeModePrefixTests(GuardAsserts, unittest.TestCase):
+    """C11: under Code Mode a shell command can reach the hook as `cd '<dir>' && <command>`. The
+    guard reads the command after the prefix exactly as it reads it alone."""
+
+    PREFIXES = ("cd 'app' && ", "cd '/work/my project' && ", 'cd "packages/api" && ', "cd 'a' && cd 'b' && ")
+
+    def test_hard_blocks_hold_behind_a_cd_prefix(self) -> None:
+        for prefix in self.PREFIXES:
+            for command in (rm_rf(_ROOT), rm_rf(_HOME_VAR), "git clean -fdx", "env",
+                            pipeline(_FETCH, "sh"), "cat $" + _CLAUDE_ENV_VAR):
+                with self.subTest(prefix=prefix, command=command):
+                    self.assert_hard_blocked(prefix + command)
+
+    def test_soft_verdicts_hold_behind_a_cd_prefix(self) -> None:
+        for prefix in self.PREFIXES:
+            for command, decision, reason in SOFT_SAMPLES:
+                with self.subTest(prefix=prefix, command=command):
+                    result = invoke(event(prefix + command))
+                    self.assertEqual(result.stdout, verdict_line(decision, reason))
+
+    def test_cd_into_a_root_then_a_dot_delete_is_hard_blocked(self) -> None:
+        self.assert_hard_blocked("cd '/' && " + rm_rf(_DOT))
+        self.assert_hard_blocked("cd '/usr' && " + rm_rf("*"))
+
+    def test_ordinary_commands_behind_a_cd_prefix_are_allowed(self) -> None:
+        for prefix in self.PREFIXES:
+            for command in ("git push", "npm test", "grep -n -E 'npm (config|set)|registry' README.md", rm_rf("./build")):
+                with self.subTest(prefix=prefix, command=command):
+                    self.assert_allowed(prefix + command)
 
 
 if __name__ == "__main__":

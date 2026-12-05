@@ -1,46 +1,19 @@
-# GATE 3.5, GATE 4 and the close — the full procedures
+# The close — spec write-up, design-only close, the L commit, sharing
 
-Read this after the design is approved (or after GATE 2 when the feature has no UI). The placeholders `<design-dir>` and `<state-dir>` are defined in [design-mode.md](design-mode.md).
+Read this for step 6 of `/conjure`. The approvals are done; nothing here asks the user anything. Placeholder: `<design-dir>` is `.workspace/shared/designs/YYYY-MM-DD-<feature>` (`.workspace/shared/mockups/…` with `--design-only`).
 
-## GATE 3.5 — Design-Only Close (`DESIGN_ONLY` flag only)
+## Finish the spec
 
-**Skip GATE 4 entirely when the mode carries the `DESIGN_ONLY` flag.**
+The spec file was approved at the decision gate. Do not ask about it again.
 
-After the user approves the mockup:
+- When a mockup was approved, fill the spec's **Design Artifacts** section: the approved HTML and CSS pair in `<design-dir>/screens/v<n>/`, the architecture file when one exists, and the screenshot paths. The approved mockup is the implementation target. During the build, UI tasks read the approved HTML for layout, typography and components, and report any deviation in the spec's `**Deviations:**` line.
+- Grade the spec against the rubric once more and fix what the mockup step changed.
+- Stop the companion when it runs: `${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>`.
 
-1. Write `<design-dir>/design-notes.md`:
+## When the spec is committed
 
-```markdown
-# [Feature] Design Notes
-
-**Date:** YYYY-MM-DD
-**Approach chosen:** [approach name]
-**Screens:** screens/v{n}/
-**Approved mockup:** screens/v{n}/mockup[-v{m}].html + .css
-**Screenshots:** .workspace/local/screens/<feature>/v{n}/ (light/dark × viewports)
-
-To reuse this design in a future session, reference this folder when running /conjure.
-```
-
-2. Stop the visual companion if it runs:
-```bash
-${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>
-```
-
-3. Say:
-> "Mockup saved to `<design-dir>`. Open `screens/v{n}/mockup.html` directly in your browser to review it — CSS is in the sibling `.css` file. Run `/conjure` in a future session and reference this folder to continue."
-
-Do **not** write a spec file. Do **not** invoke writing-plans or blueprint.
-
-## GATE 4 — Spec Approval
-
-Write the full spec to `.workspace/shared/specs/YYYY-MM-DD-<feature>.md` using the format in [spec-format.md](spec-format.md). Tell the user the spec path, then call `AskUserQuestion` — *"Spec ready — lock it in?"* — with options **Approve** / **Request changes**. End your turn at the call. Treat **Approve** (or any free-form "yes / looks good / approved") as approval; treat **Request changes** or specific feedback as revise. Do NOT commit until the user approves.
-
-### Design Artifacts in the Spec
-
-When a UI was designed, the spec's Design Artifacts section binds implementation to the approved screens (full format and STRICT/REFERENCE wording in [spec-format.md](spec-format.md)). It lists the approved HTML pair in `<design-dir>/screens/v{n}/`, the `architecture.mmd`, and the screenshot paths from [capture.md](capture.md). In blueprint/ward phases, when implementing UI tasks, Claude reads the approved HTML file in `<design-dir>/screens/v{n}/` to understand the expected layout, typography, and components.
-
-## Step 3 — Commit and close
+- **M:** do not commit. The spec ships with the feature: `/seal` stages it with the code, so the history has one commit and the user sees one prompt.
+- **L:** commit now, because the plan and several build sessions read the spec from the branch.
 
 ```bash
 git add .workspace/shared/specs/YYYY-MM-DD-<feature>.md
@@ -49,12 +22,34 @@ git add .workspace/shared/intents/YYYY-MM-DD-<feature>.md
 git commit -m "docs: add spec for <feature>"
 ```
 
-Run one `git add` per file, and only for a file that exists: `git add` of a missing path fails and stages nothing. Repeat the decisions line once per decision record this session wrote. Run the intents line only when `/manifest` wrote an intent file. Stage only the approved spec, its decision records and its intent file. Claude Code asks before the `git add` (only the commit is pre-approved); if the user declines it, stop without committing.
+Run one `git add` per file, and only for a file that exists: `git add` of a missing path fails and stages nothing. Repeat the decisions line once per decision record. Run the intents line only when `/manifest` wrote an intent file. Stage nothing else. Claude Code asks before each `git add` (only the commit is pre-approved). If the user declines, stop without committing and say the spec is uncommitted.
 
-Stop the visual companion if running (`${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>`). Then say:
+## Design-only close (`--design-only`)
 
-> "Spec approved and committed. Designs saved to `.workspace/shared/designs/`. Run `/magician:blueprint` to create the implementation plan."
+There is no spec and no plan. After the mockup is approved:
 
-## Sharing the result
+1. Write `<design-dir>/design-notes.md`:
 
-When a visual mock or the spec is worth sharing, you can publish it as a Claude Code **Artifact** (a live page on claude.ai) that updates as the design evolves and that a team can **co-edit together** (multiplayer, Team/Enterprise plans) — offer it, don't create it unprompted. On the artboard surface the `/design` artifact already exists. Offer to share that one instead of making a second. Publishing to a **public** link (anyone with the URL can view it) is an outward, sharing action: **confirm it explicitly, keep artifacts account-private by default, and never publish anything containing secrets, credentials, or proprietary/internal code or data to a public link.**
+```markdown
+# <Feature> Design Notes
+
+**Date:** YYYY-MM-DD
+**Direction:** <the three lines stated before the mockup>
+**Screens:** screens/v<n>/
+**Approved mockup:** screens/v<n>/mockup[-v<m>].html + .css
+**Screenshots:** .workspace/local/screens/<feature>/v<n>/ (light and dark, per viewport)
+
+To reuse this design, name this folder when you start the design of the feature.
+```
+
+2. Stop the companion: `${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>`.
+3. Say where the mockup is: "Mockup saved to `<design-dir>`. Open `screens/v<n>/mockup.html` in a browser to review it."
+
+## Closing message
+
+State the result (the Completion Signal in SKILL.md). Add at most these one-line offers, as statements, never as questions:
+
+- When the repository has its own component library: "`/design-sync` publishes this repository's design system to claude.ai as a Design System artifact, so later designs use your components."
+- When the design was shown only locally and the session has the Artifact tool: "I can publish the mockup as a private artifact page to share with your team."
+
+Publishing is the user's call. An artifact starts private to the account. A public link is an outward action: confirm it explicitly, and never publish secrets, credentials or internal code or data.

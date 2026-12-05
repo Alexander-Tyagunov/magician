@@ -15,14 +15,13 @@ Read `.workspace/local/prefs.md` for `disableGit: true`. If set, skip all git op
 
 ## Process (git mode)
 
-1. **Get branch name** — if `$ARGUMENTS` is non-empty, use it as the feature name directly. Otherwise ask: "What's this feature called? (I'll use it as the branch/worktree name.)" **End your turn. Wait for their answer before creating anything.**
+1. **Get the name without asking.** Use `$ARGUMENTS` when it is non-empty. Otherwise take the feature name from the approved plan or spec of this session, else derive a kebab-case name from the request. Say the name in the confirmation line; the user renames by saying so.
 2. **Create worktree** (one plain command, so it matches this skill's pre-approval):
    ```bash
    git worktree add ../<repo-name>-<name> -b feature/<name>
    ```
 3. **Workspace files** — tracked files (`.workspace/shared/`) come with the branch; gitignored ones such as `.workspace/local/prefs.md` don't. Worktrees that Claude Code creates itself (`claude --worktree`, subagent worktree isolation) copy the gitignored files listed in a `.worktreeinclude` file at the repo root, so listing `.workspace/local/prefs.md` there is a useful tip for the user. For this plain `git worktree add`, copy any local file the new worktree needs (that copy goes through the normal permission prompt).
-4. **Confirm** the new worktree path to the user
-5. Say: "Worktree created at `../<path>`. Work there for isolation. Run /seal when ready to merge."
+4. **Confirm** the new worktree path and branch to the user in one line.
 
 ## Alternatives at agent scale
 
@@ -47,9 +46,11 @@ Worktrees isolate the files, not the consequences: a rename, a signature change,
 
 Feature-detect it: no `ListAgents`, or no peer listed, means carry on exactly as before and note the change in your own summary. It isn't available in every environment, and a session inside a container can't see one on the host. See [lore/cross-session.md](../../lore/cross-session.md).
 
+**Autonomy.** Gates: none. Everything else runs without asking.
+
 ## Cleanup After Merge
 
-After /seal completes and the PR merges:
+After the PR merges:
 ```bash
 git worktree remove ../<repo-name>-<name>
 git branch -d feature/<name>
@@ -63,4 +64,4 @@ See [lore/obstacles.md](../../lore/obstacles.md).
 
 ## Completion Signal
 
-"Portal open. Worktree at `<path>`, branch `<branch>`. Start implementation or run /orchestrate."
+"Portal open. Worktree at `<path>`, branch `<branch>`."

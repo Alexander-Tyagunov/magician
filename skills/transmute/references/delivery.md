@@ -5,31 +5,37 @@ modes share; the mode deltas ([port-mode.md](port-mode.md), [integrate-mode.md](
 only add what's specific. Everything here **reuses existing skills** — `/transmute` orchestrates, it
 doesn't reimplement delivery.
 
-Prerequisite: Phase B is approved (SKILL.md HARD-GATE #2). All writes are gated (HARD-GATE #7).
+Prerequisite: Phase B is approved (SKILL.md HARD-GATE 3). All writes are gated (HARD-GATE 8). No
+object is approved twice: the contract is the design approval, `/blueprint` holds the one plan
+approval, `/seal` holds the one outward approval.
+
+Contents: C1 design · C2 plan · C3 tickets · C4 build via /weave and the parity loop · C5 long unattended runs.
 
 ---
 
 ## C1 — Design (only if the UX changes)
 
 If the change alters the UI (a redesign, or a port that needs its own look), invoke **`/conjure`** and
-hand it the **dossier path**. `/conjure` already reads `.workspace/shared/research/`, produces the
-approved spec + `design-tokens.css` + `spec.md`. Skip this for a pure vendor-swap that preserves the
+hand it the **dossier and contract paths**. The contract is the approved spec, so `/conjure` asks no
+design question again: it states the direction, builds one mockup, and shows its mockup gate. The
+approved mockup is the implementation target. Skip this for a pure vendor-swap that preserves the
 UX — there is nothing to redesign, and G5 will require the UX to stay identical.
 
 ## C2 — Plan
 
 Invoke **`/blueprint`** with the **dossier + parity-contract paths** as the spec/requirements input.
-It produces a TDD task plan (PARALLEL/SEQUENTIAL map) in `.workspace/shared/plans/`. This
+It produces a TDD task plan (PARALLEL/SEQUENTIAL map) in `.workspace/shared/plans/`. Its plan approval
+is the only plan gate and carries the branch line; `/weave` starts an approved plan without a second go. This
 decomposition is what seeds C3's stories and C4's units — it is **not** discarded when tickets are
 created; the blueprint tasks *become* the tickets. (For a small PORT with no tickets, the blueprint
 plan is consumed directly as the units in C4.)
 
-## C3 — Tickets (INTEGRATE, or on request)
+## C3 — Tickets (on request)
 
 When the user wants the work tracked (the vendor-migration pattern — "create jiras, epics, and
 implement all of it"), invoke **`/jira`**: an **epic** + **stories**, each story linked to the epic (and to any
-existing epic the user names). `/jira` owns its write gates and its own opt-out. This is optional for
-PORT; default-on for a real INTEGRATE initiative.
+existing epic the user names). `/jira` owns its write gate (the batch is shown whole and confirmed
+once) and its own opt-out. Create tickets only when the request asks for them.
 
 ## C4 — Build via /weave  (the engine + the parity loop)
 
@@ -64,7 +70,7 @@ environmental) plus the perf/cost budgets, and loop until it passes — bounded 
   units (don't let an unfixed unit vanish into a false "clean").
 
 Runnable shape — **inline the concrete golden path + budgets you already hold from Phase B**; do NOT
-make the weave worker re-open the parity file (that would be lower-level rework, HARD-GATE #1):
+make the weave worker re-open the parity file (that would be lower-level rework, HARD-GATE 1):
 
 ```javascript
 const PARITY = { type:'object', additionalProperties:false, properties:{

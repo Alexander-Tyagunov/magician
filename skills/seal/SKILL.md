@@ -1,60 +1,68 @@
 ---
 name: seal
 description: Ships a feature; simplify, certify, commit, PR, CI, review loop, merge. Use when a feature branch is verified and ready to ship.
-allowed-tools: Read, Task, AskUserQuestion, Edit(./CLAUDE.md), Edit(./README.md), Bash(git add -A), Bash(git commit -m *), Bash(git push -u origin HEAD), Bash(gh pr create *), Bash(gh pr checks *), Bash(gh pr view *), Bash(gh pr merge --squash --delete-branch), Bash(gh run view *), Bash(gh run list *)
+allowed-tools: Read, Agent, AskUserQuestion, Edit(./CLAUDE.md), Edit(./README.md), Bash(git commit -m *), Bash(gh pr create *), Bash(gh pr checks *), Bash(gh pr view *), Bash(gh run view *), Bash(gh run list *)
 argument-hint: "[pr-title]"
 ---
 
 # /seal — Ship to Production
 
-Take a certified feature branch through to a merged PR. This skill performs irreversible actions (push, PR, merge). It presents one consolidated ship summary and waits before the first outward command (`git push`).
+Take a verified feature branch through to a merged PR. Push, PR and merge are irreversible, so this skill shows one ship summary and waits before the first outward command (`git push`).
 
 ## Completion Signal
 
-"Sealed. PR merged. Run /portal cleanup steps if applicable."
+"Sealed: PR <url> merged as <sha>." Or the state it stopped in: "PR <url> open, waiting for <n> human approval(s)", "Committed locally, nothing pushed". Name a worktree that is still there. Then the one closing line from step 10. No other next step.
 
 ## Pre-flight
 
-- Confirm that `/certify` ran and passed.
-- Confirm that the `/scrutinize` review and remediation cycle is complete, or that the user skipped it on purpose.
-- **Never ship on stale evidence.** `/certify` must pass in *this* session, with fresh output you read this turn, not a remembered run. See [`lore/verification.md`](../../lore/verification.md).
+Check these yourself. Do not ask the user about them.
 
-## Autonomy — approve the plan, then run
+- `/certify` passed in *this* session, with output you can read in the conversation. **Never ship on stale evidence** ([`lore/verification.md`](../../lore/verification.md)).
+- The `/scrutinize` cycle is complete, or the request says to skip review.
 
-Once Pre-flight is confirmed, the ship sequence runs **autonomously**. The simplify pass, the final certify, the documentation update and the commit proceed without a question to the owner. Claude Code's built-in read-only commands, read-only git included, do not prompt. This skill pre-approves the exact commit, push, PR, CI-check and merge commands shown below, and edits to `CLAUDE.md` and `README.md`. Any other edit or command goes through the normal permission prompt unless the user runs in auto mode.
+When one is missing, run it first (step 2 covers certify).
 
-Re-gate **only** on outward side effects (`git push`, `gh pr create`, `gh pr merge`), once, through the consolidated ship-summary gate below. Doctrine: [`lore/autonomy.md`](../../lore/autonomy.md).
+## Autonomy
+
+Gates: the ship summary, once, before the first push. Everything else runs without asking.
+
+`git add`, `git push` and `gh pr merge` are not pre-approved. Outside auto mode Claude Code prompts for each: that prompt is the human gate working. Mechanics: [`lore/autonomy.md`](../../lore/autonomy.md).
 
 ## Process
 
 ### 1. Simplify pass
 
-Check for the project's pre-commit skills first: `.claude/skills/verify/SKILL.md` and `.claude/skills/simplify/SKILL.md`. Since Claude Code 2.1.286, a non-bundled skill named `verify` or `simplify` that Claude may invoke runs before every commit. `/almanac` writes both as short delegators to `/certify` and to `/scrutinize --lens simplifier`.
+Skip this step when `/scrutinize` ran in this session on this diff: its simplifier lens did the work.
 
-- **Both skills present:** skip this step and step 2. The commit in step 4 runs them. Read their output when the commit returns, and fix any `Important` finding before the ship summary.
-- **Only `verify` present:** run the simplify pass below, and let the commit run `verify` in place of step 2.
-- **Neither present:** run the pass below and step 2 as written.
+Check for the project's pre-commit skills: `.claude/skills/verify/SKILL.md` and `.claude/skills/simplify/SKILL.md`. Claude Code runs a non-bundled skill named `verify` or `simplify` before every commit. `/almanac` writes both as short delegators to `/certify` and to `/scrutinize --lens simplifier`.
 
-The pass: dispatch `magician:simplifier` through `Task` for a final simplification sweep. Give it a self-contained prompt: the goal, the changed files with the diff, and the return format. See [`lore/subagent-context.md`](../../lore/subagent-context.md). Fix any `Important` finding. Skip a `Suggestion` unless it is trivial.
+- **Both present:** skip this step and step 2. The commit in step 4 runs them. Read their output when the commit returns, and fix any `Important` finding before the ship summary.
+- **Only `verify` present:** run the pass below, and let the commit run `verify` in place of step 2.
+- **Neither present:** run the pass below and step 2.
 
-The project skills are 10-line delegators, so they do not duplicate plugin behavior. A project can replace them with its own content. Then the project skill wins. This step still runs the plugin pass when that skill does not call `/scrutinize`.
+The pass: dispatch `magician:simplifier` with the `Agent` tool. Give it a self-contained prompt: the goal, the changed files with the diff, and the return format ([`lore/subagent-context.md`](../../lore/subagent-context.md)). Fix any `Important` finding. Skip a `Suggestion` unless it is trivial.
 
-### 2. Final certify
+### 2. Final certify, only when something changed
 
-Run `/certify`. All checks must pass before you continue, style included, against the project's documented conventions ([`lore/code-standards.md`](../../lore/code-standards.md)). Then a review bounce on style does not reopen the ship loop.
+Run `/certify` only when HEAD or the working tree changed after the last `/certify` output in this session (a simplify fix, a review fix, a new commit). When nothing changed, that output is the evidence: do not run the suite again. Style counts as a check, against the project's documented conventions ([`lore/code-standards.md`](../../lore/code-standards.md)).
 
 ### 3. Update documentation
 
-Before the commit, update the docs that describe the shipped feature:
-- `CLAUDE.md`: add or update changed commands, environment variables, architecture notes, or setup steps.
-- `README.md`: update the feature list, screenshots, or usage examples if the change is visible to users.
-- Other docs that reference the changed code (API docs, architecture diagrams, and so on).
+Update the docs that describe the shipped feature. Keep the edits small: what changed, not how.
+- `CLAUDE.md`: changed commands, environment variables, architecture notes, setup steps.
+- `README.md`: the feature list or usage examples, when the change is visible to users.
+- Other docs that reference the changed code.
 
-Keep the updates small and accurate. Document what changed, not the implementation details.
+### 4. Stage by path, then commit
 
-### 4. Commit
+Never stage everything (`git add -A`, `git add .`). Run one `git add <path>` per entry, and only for a path that exists:
+
+- **The feature's files:** each file this work changed or created, from `git status --porcelain`. Leave out any file the work did not touch.
+- **The docs from step 3.**
+- **The M-class documents**, which `/conjure` and `/blueprint` wrote and did not commit: the spec `.workspace/shared/specs/<date>-<feature>.md`, the plan folder `.workspace/shared/plans/<date>-<feature>/`, and the design folder `.workspace/shared/designs/<date>-<feature>/` when it exists. For L work `/conjure` committed the spec, so only the plan folder and later changes remain.
+- Never `.workspace/local/`, an `.env` file or a credential file.
+
 ```bash
-git add -A
 git commit -m "feat: <feature description>
 
 <bullet list of what was built>
@@ -62,22 +70,17 @@ git commit -m "feat: <feature description>
 Co-Authored-By: Claude <noreply@anthropic.com>"
 ```
 
-When the project has a `verify` or `simplify` skill, Claude Code runs it as part of this commit. A finding from that run goes back to step 1.
+A project `verify` or `simplify` skill runs as part of this commit. A finding from that run goes back to step 1.
 
-### Ship-summary gate — one outward approval
+### Ship-summary gate — the only outward approval
 
-Steps 1 to 4 ran autonomously. Before the first outward command (`git push`), present **one** consolidated ship summary. Then gate the outward push, PR and merge through **AskUserQuestion**: end your turn at the call and act on the choice. The summary covers:
-- **Changed files**: the diff going out (from step 4's `git add -A`).
-- **Commit message**: what step 4 committed.
-- **PR title and body**: the title plus the Summary, Intent, Risk tier, How to revert and Testing from step 6.
-- **Merge strategy**: for example `--squash --delete-branch` (step 9).
+Before `git push`, show **one** ship summary:
+- **Changed files**: the files in the commit (step 4).
+- **Commit message.**
+- **PR title and body**: the title, plus Summary, Intent, Risk tier, How to revert and Testing from step 6.
+- **Human approvals needed** for the Risk tier (0, 1 or 2), and the merge strategy (`--squash --delete-branch`).
 
-Ask **"Ship this branch?"** with these options:
-- **Ship it**: run Push, Create PR, and Merge without a further question.
-- **Revise**: adjust the commit, PR, or scope first, then present the summary again.
-- **Cancel**: stop here. Do not push, open a PR, or merge.
-
-Treat a free-form "yes / approved / looks good" as **Ship it**. On **Ship it**, run Push (step 5), Create PR (step 6), and Merge (step 9) without a further question to the owner.
+Then call **AskUserQuestion** with header: "Ship" and options: **Ship it** (push, open the PR, and merge when CI is green and the approvals are there), **PR only** (push and open the PR; the user merges), **Cancel** (push nothing). End your turn at the call. A free-form "yes" or "looks good" is **Ship it**. A change request arrives as free text: apply it and show the summary again. A request that already said "ship it" or "open a PR" is the answer: show the summary and go on.
 
 ### 5. Push
 ```bash
@@ -86,7 +89,7 @@ git push -u origin HEAD
 
 ### 6. Create PR
 
-Use the PR title and body approved at the ship-summary gate. Do not prompt for a title again. Run `gh pr create` with the body from [references/pr-body.md](references/pr-body.md). The body carries these lines:
+Use the title and body shown at the gate. Run `gh pr create` with the body from [references/pr-body.md](references/pr-body.md). The body carries:
 - **Intent** and **Links** (intent, spec and plan paths under `.workspace/shared/`).
 - **Risk tier** (Low / Medium / High, from the project's `REVIEW.md` tiers when present, else `lore/review.md`) and the human approvals it needs.
 - **How to revert** (the exact revert command, flag or down-migration).
@@ -98,22 +101,22 @@ Run `gh pr checks <pr> --watch` with the Bash tool's background option. On a fai
 
 ### 8. Review comments
 
-If reviewers add comments: use `/scrutinize` to process and remediate them, then `/certify`, then `git push -u origin HEAD`. The `/scrutinize` round ledger keeps a finding closed in an earlier round from a repeat. The platform's own review (`/code-review`, the `@claude review` GitHub flow) is an alternative, described in [`lore/deep/review.md#platform-surfaces`](../../lore/deep/review.md#platform-surfaces).
+When reviewers comment: `/scrutinize` processes and fixes them, `/certify` runs because the tree changed, then push. The `/scrutinize` round ledger keeps a closed finding closed. The platform's own review (`/code-review`, the `@claude review` GitHub flow) is an alternative: [`lore/deep/review.md#platform-surfaces`](../../lore/deep/review.md#platform-surfaces).
 
-### 9. Merge (if auto-merge is not enabled)
+### 9. Merge (after **Ship it**, when auto-merge is off)
 
-First run the approval check in [references/pr-body.md](references/pr-body.md#approval-check-before-the-merge-step-9). Merge only when the head commit has the human approvals the Risk tier needs. Otherwise stop and say what is missing.
+After **PR only**, skip this step. First run the approval check in [references/pr-body.md](references/pr-body.md#approval-check-before-the-merge-step-9). Merge only when the head commit has the human approvals the Risk tier needs. Otherwise stop and say what is missing.
 ```bash
 gh pr merge --squash --delete-branch
 ```
 
-### 10. Fix forward (offer)
+### 10. Fix forward (one closing line)
 
-After the merge, offer a `/loop` on post-merge CI with `AskUserQuestion`. On a red run, open a small fix-forward PR through the ship-summary gate. Do not revert unless the fix is unclear. Ship a risky change behind a feature flag. Rules: [references/ci-loop.md](references/ci-loop.md#post-merge-fix-forward-after-step-9).
+Do not ask. End the closing message with one line: "Say `watch CI` and I will start a `/loop` on post-merge CI and prepare a fix-forward PR on a red run." A fix-forward PR goes through the ship-summary gate. Do not revert unless the fix is unclear. Ship a risky change behind a feature flag. Rules: [references/ci-loop.md](references/ci-loop.md#post-merge-fix-forward-after-step-9).
 
 ## disableGit mode
 
-If `disableGit: true`: skip the push, PR and merge steps. Commit locally and report done.
+If `disableGit: true`: skip the gate and the push, PR and merge steps. Commit locally and report it.
 
 ## Obstacles
 

@@ -11,8 +11,29 @@ import os, sys, json, re, base64, subprocess, urllib.parse, time, hashlib, shuti
 
 # ---- magician:connection-config begin (the Codex build replaces this whole block) ----
 # Values come from magician's userConfig (`/plugin configure magician`); see tools/jira for the bridge.
+def _conn_token(env_name, file_name):
+    """The token: from the environment when it is there (older sessions), else from the file the
+    SessionStart hook writes under the plugin data dir (conn/<name>.token, readable by this user
+    only). A file that other users can read is not used."""
+    tok = (os.environ.get(env_name) or "").strip()
+    if tok:
+        return tok
+    data = os.environ.get("MAGICIAN_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA") or ""
+    if not data:
+        return ""
+    path = os.path.join(data, "conn", file_name)
+    try:
+        if os.name == "posix" and os.stat(path).st_mode & 0o077:
+            print(f"magician: ignoring {path}: other users can read it (expected mode 0600)", file=sys.stderr)
+            return ""
+        with open(path, encoding="utf-8") as fh:
+            return fh.read(8192).strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 BASE = (os.environ.get("CLAUDE_PLUGIN_OPTION_CONFLUENCE_BASE_URL") or "").strip().rstrip("/")
-TOKEN = (os.environ.get("CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN") or "").strip()
+TOKEN = _conn_token("CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN", "confluence.token")
 EMAIL = (os.environ.get("CLAUDE_PLUGIN_OPTION_CONFLUENCE_EMAIL") or "").strip()
 # Atlassian Cloud uses one API token per site for Jira and Confluence. Reuse the Jira token + email
 # only when Jira is Cloud (email set) AND both base URLs share scheme and host:port, so a token is
@@ -21,11 +42,12 @@ _jira_base = (os.environ.get("CLAUDE_PLUGIN_OPTION_JIRA_BASE_URL") or "").strip(
 _jira_email = (os.environ.get("CLAUDE_PLUGIN_OPTION_JIRA_EMAIL") or "").strip()
 if not TOKEN and BASE and _jira_base and _jira_email and \
         urllib.parse.urlsplit(BASE.lower())[:2] == urllib.parse.urlsplit(_jira_base.lower())[:2]:
-    TOKEN = (os.environ.get("CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN") or "").strip()
+    TOKEN = _conn_token("CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN", "jira.token")
     EMAIL = EMAIL or _jira_email
 CONFIG_LOADED = os.environ.get("MAGICIAN_USERCONFIG_BRIDGE") == "1"
 SETUP_HINT = ("run `/plugin configure magician` (skip if already done), fill in the Confluence fields "
-              "(the token is kept in your system credential store), then start a new session; "
+              "(Claude Code keeps the token in your system credential store; magician keeps a copy only you "
+              "can read in its data folder), then start a new session; "
               "settings load at session start")
 BASE_URL_HINT = "the Confluence base URL (/plugin configure magician)"
 # ---- magician:connection-config end ----

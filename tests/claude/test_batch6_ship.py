@@ -273,11 +273,18 @@ class TestBatch6Fixes(unittest.TestCase):
                     self.assertNotIn("*", args, "a glob that matches nothing fails the git add")
                 self.assertRegex(text, r"missing path fails")
 
-    def test_plan_mode_intent_is_staged_by_seal(self) -> None:
+    def test_no_plan_mode_around_phases_that_write(self) -> None:
+        # 5.1.0 (F10): was test_plan_mode_intent_is_staged_by_seal. The design and plan phases write
+        # files, so /manifest no longer recommends plan mode; the workspace documents are the plan.
         notes = read("skills/manifest/references/phase-notes.md")
         plan = notes.split("## Plan mode", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("/seal", plan)
-        self.assertIn("git add -A", plan)
+        self.assertIn("Do not enter plan mode", plan)
+        self.assertIn("workspace documents are the plan", plan)
+        skill = read("skills/manifest/SKILL.md")
+        self.assertIn("workspace documents are the plan", skill)
+        for tool in ("EnterPlanMode", "ExitPlanMode"):
+            self.assertNotIn(tool, skill)
+            self.assertNotIn(tool, notes)
         self.assertIn("normal permission prompt", notes)
         self.assertIn(".workspace/shared/intents/", read("skills/seal/references/pr-body.md"))
 
@@ -293,6 +300,145 @@ class TestBatch6Fixes(unittest.TestCase):
         almanac = read("skills/almanac/references/optional-setup.md")
         self.assertRegex(almanac, r"North star:\*\* fits[^\n]*conflicts because")
         self.assertNotIn("keep each approach in line", read("skills/conjure/references/gates.md"))
+
+
+SPINE = ("manifest", "conjure", "blueprint", "weave", "orchestrate", "portal")
+
+
+def body_of(name: str) -> str:
+    return read(f"skills/{name}/SKILL.md").split("---", 2)[2]
+
+
+class TestSpineFlow(unittest.TestCase):
+    """5.1.0 flow rules for the delivery spine (critiques/flow.md F1-F13, F19, F22, F24-F26)."""
+
+    def test_manifest_triages_into_four_classes_without_asking(self) -> None:
+        text = read("skills/manifest/SKILL.md")
+        phase0 = text.split("### Phase 0", 1)[1].split("### Phase 1", 1)[0]
+        for cls in ("XS", "S", "M", "L"):
+            with self.subTest(cls=cls):
+                self.assertRegex(phase0, rf"(?m)^\| {cls} \|")
+        self.assertIn("lore/gates.md", text)
+        self.assertIn("Do not ask the user to confirm the class", phase0)
+        self.assertRegex(phase0, r"Only when it is empty, ask")
+        self.assertRegex(phase0, r"Scope gate, L only")
+
+    def test_manifest_has_no_duplicate_gates(self) -> None:
+        text = read("skills/manifest/SKILL.md")
+        for gone in ("GATE 3.5", "Approve spec", "Revise title", "Approve & create PR", "Create worktree",
+                     "4 human approval gates", "Four human gates"):
+            with self.subTest(gone=gone):
+                self.assertNotIn(gone, text)
+        self.assertIn("Do not ask about the spec again", text)
+        self.assertIn("Do not ask about the PR title", text)
+        self.assertNotRegex(read("skills/manifest/SKILL.md").split("---", 2)[1], r"\b\d+ (human )?(approval )?gates")
+
+    def test_conjure_infers_instead_of_asking(self) -> None:
+        skill = read("skills/conjure/SKILL.md")
+        front = skill.split("---", 2)[1]
+        self.assertIn("--design-only", front)
+        self.assertIn("--text", front)
+        owned = [skill] + [read(f"skills/conjure/references/{n}.md")
+                           for n in ("design-mode", "gates", "ui-design", "after-approval", "spec-format", "rubric")]
+        for gone in ("GATE 0", "Visual + Strict", "Visual + Reference", "VISUAL_STRICT", "multiSelect",
+                     "regardless of perceived simplicity", "artboards or local companion",
+                     "in-prototype chat companion", "Which viewports"):
+            for text in owned:
+                with self.subTest(gone=gone):
+                    self.assertNotIn(gone, text)
+        self.assertIn("ONE `AskUserQuestion` call of at most 4 questions", skill)
+        self.assertIn("XS or S", skill)
+        mode = read("skills/conjure/references/design-mode.md")
+        self.assertLess(mode.index("**Local companion** when `node`"), mode.index("**Artifact page** when"))
+        self.assertIn("never a question", mode)
+        ui = read("skills/conjure/references/ui-design.md")
+        self.assertIn("phone and desktop", ui)
+        self.assertIn("implementation target", ui)
+        self.assertRegex(ui, r"`/design-sync` publishes this repository's design system to claude\.ai")
+        self.assertIn("not a question", ui)
+
+    def test_conjure_has_one_decision_gate(self) -> None:
+        gates = read("skills/conjure/references/gates.md")
+        self.assertEqual(len(re.findall(r"(?m)^## .*[Gg]ate", gates)), 1, "approach and architecture are one decision")
+        gate = gates.split("## Decision gate", 1)[1].split("\n## ", 1)[0]
+        for needle in ("Design brief", "Spec", "comparison table", "architecture sketch", "inline SVG",
+                       "recommended", "Do not ask about the spec again"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, gate)
+        self.assertNotIn("cdn", gate.replace("No script from a CDN", "").lower())
+
+    def test_spec_commit_only_for_large_work(self) -> None:
+        text = read("skills/conjure/references/after-approval.md")
+        when = text.split("## When the spec is committed", 1)[1].split("\n## ", 1)[0]
+        self.assertRegex(when, r"\*\*M:\*\* do not commit")
+        self.assertRegex(when, r"\*\*L:\*\* commit now")
+        self.assertIn("/seal", when)
+
+    def test_conjure_references_are_one_level_deep(self) -> None:
+        skill = read("skills/conjure/SKILL.md")
+        folder = SKILLS / "conjure" / "references"
+        for path in sorted(folder.glob("*.md")):
+            with self.subTest(file=path.name):
+                self.assertIn(f"(references/{path.name}", skill, "every reference is linked from SKILL.md")
+        for name in ("design-mode", "gates", "ui-design", "after-approval", "spec-format", "rubric"):
+            text = read(f"skills/conjure/references/{name}.md")
+            with self.subTest(file=name):
+                self.assertEqual(re.findall(r"\]\((?!\.\./|https?:|#)[^)]*\.md", text), [],
+                                 "a reference does not send the reader to a sibling reference")
+        for skill_name, names in (("conjure", ("design-mode", "gates", "ui-design", "after-approval", "spec-format", "rubric")),
+                                  ("blueprint", ("live-loop", "revision-rules")), ("manifest", ("phase-notes",))):
+            for name in names:
+                text = read(f"skills/{skill_name}/references/{name}.md")
+                if len(text.splitlines()) > 100:
+                    with self.subTest(long=name):
+                        self.assertRegex("\n".join(text.splitlines()[:8]), r"Contents:")
+
+    def test_blueprint_gate_is_approve_or_change(self) -> None:
+        text = read("skills/blueprint/SKILL.md")
+        self.assertRegex(text, r"options: \*\*Approve\*\* \([^)]*\), \*\*Change something\*\* \(")
+        self.assertIn("Do not ask which engine", text)
+        self.assertIn("more than 8 tasks", text)
+        self.assertIn("Say so to stay on the current branch", text)
+        self.assertNotIn("Approve →", text)
+        loop = read("skills/blueprint/references/live-loop.md")
+        self.assertIn("more than 8 tasks", loop)
+        self.assertIn("untrusted", read("skills/blueprint/references/revision-rules.md"))
+
+    def test_an_approved_plan_is_not_approved_again(self) -> None:
+        weave = read("skills/weave/SKILL.md")
+        self.assertRegex(weave, r"`status: approved`, the approval already happened")
+        self.assertNotIn("Show the plan and get a go", weave)
+        orch = read("skills/orchestrate/SKILL.md")
+        self.assertIn("An approved plan is not approved again", orch)
+        portal = read("skills/portal/SKILL.md")
+        self.assertIn("without asking", portal)
+        self.assertNotIn("Wait for their answer", portal)
+
+    def test_one_autonomy_form(self) -> None:
+        for name in SPINE:
+            body = body_of(name)
+            with self.subTest(skill=name):
+                found = re.findall(r"(?m)^\*\*Autonomy\.\*\* (Gates: [^\n]*?\. Everything else runs without asking[^\n]*)$", body)
+                self.assertEqual(len(found), 1, "one paragraph: Gates: <list>. Everything else runs without asking.")
+                words = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", found[0]).split()
+                self.assertLessEqual(len(words), 40)
+                self.assertNotRegex(body, r"(?m)^#+ Autonomy")
+
+    def test_completion_signals_have_at_most_one_next_line(self) -> None:
+        for name in SPINE:
+            signal = body_of(name).split("## Completion Signal", 1)[1].split("\n## ", 1)[0]
+            with self.subTest(skill=name):
+                self.assertNotRegex(signal, r"(?i)\brun `?/")
+                self.assertLessEqual(signal.count("Next:"), 1)
+                if "Next:" in signal:
+                    self.assertIn("When no parent skill invoked this one", signal)
+
+    def test_agent_tool_replaces_task(self) -> None:
+        for name in SPINE:
+            text = read(f"skills/{name}/SKILL.md")
+            with self.subTest(skill=name):
+                self.assertNotRegex(text.split("---", 2)[1], r"\bTask\b")
+                self.assertNotIn("`Task`", text)
 
 
 class TestSurfaces(unittest.TestCase):

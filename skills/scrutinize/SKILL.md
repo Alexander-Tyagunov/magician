@@ -2,7 +2,7 @@
 name: scrutinize
 description: Multi-agent review and remediation; correctness, security and simplification lenses, then fixes criticals and highs. Use to review a diff or PR before shipping.
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Task, AskUserQuestion, Bash(kg query *), Bash(kg blast *), Edit(./.workspace/shared/diffs/**)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Agent, AskUserQuestion, Bash(kg query *), Bash(kg blast *), Edit(./.workspace/shared/diffs/**)
 argument-hint: "[base-ref, e.g. main] [--lens simplifier]"
 ---
 
@@ -14,23 +14,21 @@ Review a code change with three specialist lenses (inline when small, parallel a
 
 ## Completion Signal
 
-"Scrutinize complete. <N Important, N Nit, N Pre-existing; N fixed, N closed with reason>. Run /certify to verify clean state."
+"Scrutinize complete. <N Important, N Nit, N Pre-existing; N fixed, N closed with reason>. Gatekeeper: <GO | NO-GO | UNVERIFIED>."
 
 ## Dialect
 
-The review follows [`lore/review.md`](../../lore/review.md). Every finding carries a tag (`Important`, `Nit`, `Pre-existing`) and `file:line`. Nits are capped. Remediation runs at most three rounds, each after the first on the diff since the last round only, with a round ledger at `.workspace/shared/diffs/<ref>-rounds.md`. The count line is the first line of the report and of the summary. The findings follow it.
+The review follows [`lore/review.md`](../../lore/review.md), the same dialect as the built-in `/code-review`. A finding is a bug or a violation of a rule in `CLAUDE.md` or `REVIEW.md`. It carries a tag (`Important`, `Pre-existing`, `Nit`), a `file:line` and a suggested fix. A cleanup (reuse, simplification, efficiency) is not a finding: the simplifier lens reports only complexity that hides a bug or breaks a written rule, and the summary counts the other candidates in one line that names `/simplify`. With `--lens simplifier` the cleanups are the findings. Nits are capped. Remediation runs at most three rounds, each after the first on the diff since the last round only, with a round ledger at `.workspace/shared/diffs/<ref>-rounds.md`. The count line is the first line of the report and of the summary.
 
-If `REVIEW.md` exists at the repository root, Read it first. Its values (what failure means, skip paths, nit cap, round cap, risk tiers) override the defaults, and its text goes into every lens prompt. Remove its skip paths from the diff before the lenses run.
+Read `REVIEW.md` first: the root file on the default branch (`git show origin/HEAD:REVIEW.md`; the working-tree copy when the default branch has none) and the files in folders above each changed file. Its values (what failure means, skip paths, nit cap, round cap, risk tiers) override the defaults, and its text goes into every lens prompt. Remove its skip paths from the diff before the lenses run.
 
 ## Effort
 
 Scale effort to the change size. A large or security-sensitive change warrants `/effort high` (`xhigh` for a sprawling diff, `max` only as an opt-in). See [`lore/models.md`](../../lore/models.md).
 
-## Autonomy — approve the plan, then run
+## Autonomy
 
-Phase 1 runs autonomously. Do not ask before reads, searches, `kg query`/`blast`, or read-only `git diff`/`status`. This skill pre-approves `kg query`/`blast` and the writes under `.workspace/shared/diffs/`. The Phase 2 fix edits go through the normal permission prompt unless the user runs in auto mode.
-
-The **SCRUTINY REPORT** (Phase 1, step 7) is the single approval gate: end your turn there and wait. Once approved, Phase 2 runs the fix rounds without gating on intermediate reads. Re-gate **only** on real side effects: the fix `Edit`s and a decision to close an `Important` finding without a fix. See [`lore/autonomy.md`](../../lore/autonomy.md).
+Gates: closing an `Important` finding without a fix. Everything else runs without asking.
 
 ## Phase 1 — Review
 
@@ -51,7 +49,7 @@ The **SCRUTINY REPORT** (Phase 1, step 7) is the single approval gate: end your 
 
    With `--lens <name>` in `$ARGUMENTS`, dispatch only that lens (the project `simplify` skill calls `/scrutinize --lens simplifier`).
 
-   **Context contract:** each `Task` prompt is self-contained, because the agents see none of this conversation. Pass the patch **path** from step 1 and the changed-file list, never the pasted diff. Add the goal ("review this change for <lens>"), the conventions and lore in play, the `REVIEW.md` text, the ledger path on a re-review, and the output format below ([`lore/subagent-context.md`](../../lore/subagent-context.md)). On `NEEDS_CONTEXT`, add the missing input and re-dispatch.
+   **Context contract:** each `Agent` prompt is self-contained, because the agents see none of this conversation. Pass the patch **path** from step 1 and the changed-file list, never the pasted diff. Add the goal ("review this change for <lens>"), the conventions and lore in play, the `REVIEW.md` text, the ledger path on a re-review, and the output format below ([`lore/subagent-context.md`](../../lore/subagent-context.md)). On `NEEDS_CONTEXT`, add the missing input and re-dispatch.
 
    Each agent returns findings as:
    ```
@@ -76,11 +74,7 @@ The **SCRUTINY REPORT** (Phase 1, step 7) is the single approval gate: end your 
    Fix: remediation steps
    ...
    ```
-7. **Approval gate (AskUserQuestion).** Present the report, then ask how to proceed through **AskUserQuestion** (never bare prose):
-   - **Fix Important findings now** (default): proceed to Phase 2.
-   - **Discuss first**: talk through the findings before any fix.
-
-   **End your turn at the tool call. Wait for the choice before you remediate.** Treat a free-form "yes / approved / looks good" as **Fix Important findings now**. When the request itself already says to fix (for example "review it, then fix the Important findings"), that is the answer: show the report and go on to Phase 2 without asking.
+7. **Go on to Phase 2 in the same turn.** Fixing the `Important` findings is the default: the report is shown, not approved. When the request itself already says to fix (for example "review it, then fix the Important findings"), or the change runs under an approved plan, that is the answer. Stop after the report only when the request says report only ("just review", "do not fix"), or when there is no `Important` finding.
 
 ## Phase 2 — Remediate, in rounds
 
@@ -100,15 +94,11 @@ The fixer edits **source only**, never tests, evals or gates, and escalates on a
 
 **Re-review (evaluator-optimizer loop).** After the fixes land, re-dispatch the relevant lenses on the diff since the ledger's last head SHA only. Put the ledger path in every prompt, so no finding fixed or closed in an earlier round is repeated. If the diff introduced a new `Important` finding, fix it and re-review again. Stop at a clean pass or after round 3, and then report what remains. Append each round's table and count line to the ledger.
 
-**Close without a fix.** A `Nit` or a `Pre-existing` finding closes on your own judgment with a one-line reason (convention conflict, readability, documented false positive). An `Important` finding never closes without sign-off. Put the decision to the user through **AskUserQuestion** ("Close [finding] because [reason]?"):
-- **Agree, close it**: record the reason in the ledger and skip the fix.
-- **Fix it anyway**: remediate as normal.
-
-**End your turn at the tool call. Wait for explicit confirmation** before you close any `Important` finding.
+**Close without a fix.** A `Nit` or a `Pre-existing` finding closes on your own judgment with a one-line reason (convention conflict, readability, documented false positive). An `Important` finding never closes without sign-off. Fix the others first, then put all such findings to the user in one `AskUserQuestion` call ("Close [finding] because [reason]?"), each with the options **Close it** (record the reason in the ledger, no fix) or **Fix it anyway** (remediate as normal). End your turn at the tool call. A dispatched run does not ask: it leaves the finding `open` and returns `NEEDS_CONTEXT` with the question.
 
 ## Final gate (gatekeeper)
 
-Before you declare the change shippable, dispatch `magician:gatekeeper` to grade the **end state**: GO, NO-GO or UNVERIFIED. It runs the repository's gates and grades them against the change's goal. A check it could not run is **UNVERIFIED**, never GO. Resolve any NO-GO before the hand-off to `/certify` or `/seal`.
+Before you declare the change shippable, dispatch `magician:gatekeeper` to grade the **end state**: GO, NO-GO or UNVERIFIED. It runs the repository's gates and grades them against the change's goal. A check it could not run is **UNVERIFIED**, never GO. Resolve any NO-GO before you report the change as ready.
 
 ## Summary
 
@@ -119,11 +109,12 @@ Rounds:   N of 3
 Fixed:    N (list)
 Deferred: N (list with rationale)
 Closed:   N (list with rationale)
+Cleanup:  N candidates, not findings (/simplify)
 ```
 
-## Circulate the report (optional)
+## Circulate the report (on request)
 
-You can offer to publish the SCRUTINY REPORT as a Claude Code **Artifact** (a live page on claude.ai). Never create it unprompted. A **public** link is an outward sharing action: **confirm it, keep the page account-private by default, and never expose proprietary code, secrets, or unremediated findings.**
+Publish the SCRUTINY REPORT as a Claude Code **Artifact** only when the user asks. A **public** link is an outward sharing action: **confirm it, keep the page account-private by default, and never expose proprietary code, secrets, or unremediated findings.**
 
 ## Obstacles
 

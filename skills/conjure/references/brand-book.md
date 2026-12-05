@@ -1,45 +1,45 @@
-# Brand Book Template
+# Brand book template
 
-Used at **GATE 3 (UI Design)** when `.workspace/shared/brand.md` does not yet exist. After committing to an aesthetic direction, create the brand book — it must capture the *chosen aesthetic personality*, not just mechanical values.
+Used at the mockup step ([ui-design.md](ui-design.md)) when `.workspace/shared/brand.md` does not exist yet. Write it after the direction is decided and the mockup renders. It records decisions and their reasons, so the next session does not have to guess them.
 
 ```markdown
-# Brand Book
+# Brand book
 
-## Personality
-[One sentence: the aesthetic direction and why it fits this product]
+## Direction
+- Purpose and audience: <who uses this, how often, on what device, to do what>
+- Type: <the one typographic decision> — because <a fact about this product>
+- Colour: <the one colour decision> — because <a fact about this product>
 
-## Colors
-- Primary: #<hex>
-- Secondary: #<hex>
-- Background: #<hex>
-- Surface: #<hex>
-- Text: #<hex>
-- Accent: #<hex>
-- Error: #<hex>
+## Colours (light / dark)
+- Background: #<hex> / #<hex>
+- Surface: #<hex> / #<hex>
+- Text: #<hex> / #<hex>
+- Muted text: #<hex> / #<hex>
+- Border: #<hex> / #<hex>
+- Accent: #<hex> / #<hex>
+- Error: #<hex> / #<hex>
 
 ## Typography
-- Display font: <name + source — must be distinctive, not Inter/Roboto>
-- Body font: <name + source>
-- Heading scale: <sizes>
-- Body: <size/line-height>
+- Family: <the font stack as written in the CSS>
+- Rendered as: <the face the mockup actually showed, for example "system-ui (San Francisco on this Mac)">
+- Scale: <sizes>
+- Body: <size / line-height>
 
-## Spatial style
-[Dense | Airy | Extreme whitespace | Controlled density]
+## Spacing
+Base: 4px. Scale: 4 / 8 / 12 / 16 / 24 / 32
 
-## Spacing scale
-Base: 4px — 4 / 8 / 16 / 24 / 32 / 48 / 64
+## Shape and depth
+- Radius: <control> / <container>
+- Shadow: <none | one level, on overlays only>
+- Motion: <none | on action only, duration>
 
-## Border radius: <value — 0px for sharp/brutalist, 4px for refined, 24px for playful>
+## Components
+- Button: <shape, weight, states>
+- Input: <border, focus treatment>
+- Table or list: <density, dividers>
 
-## Shadows: <none | subtle | dramatic>
-
-## Motion character
-[None | Subtle fades | Bouncy | Staggered reveals | Dramatic]
-
-## Component character
-- Button: <shape, weight, hover behavior>
-- Input: <border style, focus treatment>
-- Card: <elevation, border, background>
+## Viewports
+<phone, desktop, …> — breakpoints: <values and where they came from>
 
 ## Guidelines applied
 - Set: <Material 3 | Apple HIG | Fluent 2 | app's own system (<name>)> — chosen because <target platform / existing system>
@@ -49,8 +49,13 @@ Base: 4px — 4 / 8 / 16 / 24 / 32 / 48 / 64
 - Checklist: <passed | items not satisfied: ...> (from the deep-lore review checklist)
 ```
 
-Derive from existing design tokens if present. Otherwise build from the chosen personality direction. Tell the user: "Brand book created at `.workspace/shared/brand.md` — all future mockups for this project reference it." All subsequent mockup CSS must stay consistent with this brand book.
+Rules:
 
-**v3.8.0 — also record (see [design-tokens.md](design-tokens.md)):** the run **style seed** (so the direction is reproducible / re-rollable) — only when variation ran (greenfield or rework); otherwise write `seed: n/a (followed current design)` — the chosen **archetype**, the **target viewports**, and the actual **token values for BOTH light and dark** maps. Additionally emit `.workspace/shared/design-tokens.css` (the Tier-1 primitives + Tier-2 semantics blocks) so `/blueprint` → `/ward` build real components against the exact tokens instead of re-inventing colors.
+- **Derive from the app when it has a design.** Copy its tokens; do not restate them from memory.
+- **Record only what rendered.** The "Rendered as" line names the face the user saw. Never write a typeface that the mockup did not load. System stacks are a normal answer here.
+- **Every decision has a reason that names a fact about this product.** "Looks modern" is not a reason.
+- **Both themes.** Each colour has a light and a dark value, and both pass the contrast items of the checklist.
+- Also write `.workspace/shared/design-tokens.css` (the tier 1 and tier 2 blocks from [design-tokens.md](design-tokens.md)), so `/blueprint` and `/ward` build against the exact tokens.
+- The **Guidelines applied** section follows [design-principles.md](design-principles.md): the guideline set, what was consulted, whether the current design was followed, and each deliberate deviation with its reason.
 
-**v4.17.0 — Guidelines applied (see [design-principles.md](design-principles.md)):** record which guideline set the design follows (chosen by target platform), the deep-lore sections and live pages consulted, whether the current design was followed or a rework requested, and every deliberate deviation with its reason.
+Tell the user in one line: "The brand book is at `.workspace/shared/brand.md`; later mockups for this project follow it."

@@ -1,26 +1,25 @@
-# Autonomy — gather → plan → memorize → execute (don't make the owner babysit)
+# Autonomy — gate at decisions, never at tool calls
 
-The plugin's whole promise: the human approves the **plan**, not a thousand file reads. If a run is
-bombarding the user with "can I read this? and this? and git?", the run is broken — fix the posture,
-don't push the cost onto the owner. Grounded in the autonomy-slider practice from Anthropic's
-*Building effective agents* and the Claude Code docs: gate at **decisions**, not at every tool call.
+The human approves decisions, not a thousand file reads. If a run asks "can I read this? and this? and git?",
+the run is broken: fix the posture, do not push the cost onto the owner. How many gates a run may have, by size
+of the work: [gates.md](gates.md). How to word a question: [questions.md](questions.md).
 
 ## The loop
 
-1. **Gather requirements.** Read the ask, the tickets, the target repos, the standards. Ask
-   clarifying questions **up front, batched** (AskUserQuestion) — not drip-fed mid-execution.
-2. **Plan.** Produce the plan/spec and show it **once** for approval (the gate). Scope, units,
-   the repos touched, the guardrails, the rough agent/token cost.
-3. **Memorize.** Before executing, write the plan + requirements + decisions + **kg `file:line`
-   pointers** + the discovered standards to `.workspace/shared/` and `.workspace/local/session-state.md`
-   so every stage/subagent reads them by path and nothing is re-derived (see
-   [subagent-context.md](subagent-context.md), [code-standards.md](code-standards.md)).
-4. **Execute autonomously.** Run the whole plan without stopping to ask permission for each read,
-   grep, or git status. Re-gate **only** on the defined side effects.
+1. **Gather.** Read the ask, the tickets, the target repos and the standards. Measure the size class
+   ([gates.md](gates.md)). Research before you ask. What only the user knows goes into **one batched**
+   AskUserQuestion call per gate, never drip-fed across turns.
+2. **Decide once.** Show each object (scope, spec, plan, the outward push) for approval at most once. XS and S
+   work has no plan gate: do the work and report.
+3. **Memorize.** For M and L work, write the plan, the decisions, the **kg `file:line` pointers** and the
+   discovered standards to `.workspace/shared/` and `.workspace/local/session-state.md`, so every stage and
+   subagent reads them by path ([subagent-context.md](subagent-context.md), [code-standards.md](code-standards.md)).
+4. **Execute autonomously.** Run without asking permission for a read, a grep or a git status. Stop again
+   only for a gate in the budget or a side effect listed under "What still gates".
 
 ## The mechanism: Claude Code **auto mode** (the user's choice — a plugin can't switch modes)
 
-Steps 1–4 are a *posture*, not enforcement. What actually stops the prompts is Claude Code's
+The loop is a *posture*, not enforcement. What actually stops the prompts is Claude Code's
 **auto mode**: a classifier reviews each action, auto-approves reads + request-aligned work, and **gates**
 writes, deploys, force-push, mass-deletion, and other escalations — honoring boundaries you state in chat
 ("don't push until I review"). That is exactly "reads proceed, writes gate."
@@ -90,7 +89,8 @@ is queried from its own root, because kg is keyed on the cwd repo root. See
 
 ## What still gates (never auto-approve)
 
-Writes/`Edit`, `git commit`/`add`/`push`, PR create/merge, ticket create/comment, `rm`/destructive
-ops, credential entry, anything outward-facing. These are the decisions worth the owner's attention;
-everything read-only is not. Dial autonomy **up** where verification is cheap and rollback is real,
-**down** where it isn't — but never down to "approve every file read."
+`git push`, PR create and merge, ticket create and comment, `rm` and other destructive operations, credential
+entry, anything outward-facing. These keep their gate at every size class. An edit or a commit inside an
+approved plan, or inside XS or S work the user asked for, needs no extra question from the skill; Claude Code's
+own permission prompt still applies outside auto mode. Dial autonomy **up** where verification is cheap and
+rollback is real, **down** where it is not, but never down to "approve every file read".

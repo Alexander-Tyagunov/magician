@@ -16,29 +16,25 @@ Run a structured post-mortem for an incident or significant failure.
 
 This process is blameless. The goal is to understand what happened and prevent recurrence — not to assign fault.
 
-## Autonomy — approve the plan, then run
+## Autonomy
 
-After Phase 1's three facts are answered (the incident / impact / timeframe gate), run Phases 2–5b — timeline reconstruction, 5-Whys, action items, drafting the post-mortem and its eval skeleton — **autonomously**: `git log`, `gh run list`, `kg query`, and other reads need no confirmation question. A one-line scope preview after Phase 1 (incident, time window, what to scan) is enough; then proceed.
-
-Re-gate **only** on this skill's real side effects — show the drafted post-mortem and confirm before the Phase 6 `git add`/`git commit`, and before any Phase 7 `/chronicle` write. See [lore/autonomy.md](../../lore/autonomy.md).
+Gates: the commit of the post-mortem. Everything else runs without asking.
 
 ## Process
 
 ### Phase 1: Gather Facts
 
-Ask all three questions in one message:
-> "To run a proper post-mortem, I need the basics:
-> 1. What was the incident? (brief description)
-> 2. What was the impact? (users affected, duration, data loss, revenue)
-> 3. When did it start and end? (approximate times / dates)"
+A post-mortem needs three facts: what the incident was, its impact (users affected, duration, data loss, revenue) and when it started and ended.
 
-**End your turn. Wait for all three answers before running any git or CI commands.**
-
-Then collect timeline evidence:
-```bash
-git log --oneline --since="<start>" --until="<end>"
-gh run list --limit 20
-```
+1. Take them from the request and the conversation first.
+2. Fill gaps from the evidence. Fix and revert commits and failed CI runs bound the time window:
+   ```bash
+   git log --oneline --since="<start>" --until="<end>"
+   gh run list --limit 20
+   ```
+   With a knowledge-graph index, `kg query "<component>"` finds the code involved.
+3. State in one line what you took as the incident, the impact and the window, and go on. Mark a fact you inferred as `(inferred)` in the draft.
+4. Ask only when the incident or its time window is still unknown after steps 1 and 2. Ask once, in one message, for exactly the missing facts, and end your turn. An unknown impact does not block: write `Impact: unknown` and list it as an unmet rubric item.
 
 ### Phase 2: Timeline Reconstruction
 Build a chronological timeline:
@@ -107,19 +103,16 @@ Turn the incident into a regression eval, so the same failure cannot pass a late
 1. Write `.workspace/shared/postmortems/YYYY-MM-DD-<incident-name>.eval.md` (inside this skill's write grant). It holds two fenced blocks in the eval format of `evals/*/`:
    - `prompt.md`: frontmatter `name`, `description` (name the post-mortem path), `tags: [incident]`, `runs: 3`, `max_turns`, `allowed_tools` and `expected_outcome` (the correct behavior). The body is the triggering input or request, in the user's own words, with secrets and personal data removed.
    - `case.yaml`, written as JSON: `{"schema_version": "1.1", "name": "<incident-name>", "graders": [{"name": "TODO-<check>", "type": "llm", "criteria": "TODO: PASS if <correct behavior>. FAIL if <the failure from the timeline>."}]}`. Add a `regex` or `tool_used` grader when the failure is mechanical. A human replaces each TODO before the case runs.
-2. When the project has an `evals/` folder, offer to copy the skeleton to `evals/<incident-name>/prompt.md` and `evals/<incident-name>/case.yaml`. That write is outside the grant, so it prompts.
+2. When the project has an `evals/` folder, say in the closing message that the skeleton can be copied to `evals/<incident-name>/prompt.md` and `evals/<incident-name>/case.yaml`. Copy it only on request: that write is outside the grant, so it prompts.
 3. When the incident has no testable trigger (a vendor outage, a hardware fault), skip the skeleton and say why in the post-mortem.
 
 Before the Phase 6 gate, grade the draft against [references/rubric.md](references/rubric.md); list unmet items.
 
 ### Phase 6: Commit
 
-Show the drafted post-mortem, then gate the commit with the **AskUserQuestion** tool (not a bare sentence). Frame it "Post-mortem ready — commit it?" with options:
-- **Commit it** — stage and commit the post-mortem
-- **Revise** — edit the timeline / root cause / action items first
-- **Skip commit** — leave the file uncommitted
+Show the drafted post-mortem with the unmet rubric items, then gate the commit with one `AskUserQuestion` call ("Post-mortem ready. Commit it?"): options **Commit it** (stage and commit the post-mortem and its eval skeleton) or **Keep it uncommitted** (the files stay in the working tree). The user changes the draft by saying what to change; then show it again.
 
-**End your turn at the AskUserQuestion call.** Treat any free-form "yes / looks good / approved" as **Commit it**. Only run `git add`/`git commit` on approval:
+**End your turn at the tool call.** Treat a free-form "yes / looks good / approved" as **Commit it**. Run `git add` and `git commit` only on approval:
 ```bash
 git add .workspace/shared/postmortems/YYYY-MM-DD-<incident-name>.md
 git add .workspace/shared/postmortems/YYYY-MM-DD-<incident-name>.eval.md
@@ -128,15 +121,7 @@ git commit -m "docs: add post-mortem for <incident>"
 
 Run the `.eval.md` line only when the skeleton exists: `git add` of a missing path fails and stages nothing. Stage only this post-mortem, so a draft the user chose not to commit stays out. Claude Code asks before the `git add` (only the commit is pre-approved); if the user declines it, stop without committing.
 
-For wide circulation, you can also publish the post-mortem as a Claude Code **Artifact** (a live page on claude.ai, team-co-editable on Team/Enterprise) — offer it, don't create it unprompted. Publishing to a **public** link (anyone with the URL can view it) is an outward sharing action: **confirm it, keep it account-private by default, and never expose an internal incident's proprietary detail, secrets, or affected-system specifics to a public link.**
-
-### Phase 7: Remember the Incident (optional)
-
-Offer to remember this incident in the global reference store via `/chronicle` — one line capturing **what + date + postmortem path**. Ask with the **AskUserQuestion** tool (not a bare sentence), then end your turn:
-- **Remember it** — record the one-line entry via `/chronicle`
-- **Skip** — don't record it
-
-Only write via `/chronicle` on **Remember it** (or a free-form "yes"). On **Skip**, stop here.
+Publish the post-mortem as a Claude Code **Artifact** (a live page on claude.ai) only when the user asks. A **public** link (anyone with the URL can view it) is an outward sharing action: **confirm it, keep it account-private by default, and never expose an internal incident's proprietary detail, secrets, or affected-system specifics to a public link.**
 
 ## Obstacles
 
@@ -146,4 +131,6 @@ See [lore/obstacles.md](../../lore/obstacles.md).
 
 ## Completion Signal
 
-"Autopsy complete. Post-mortem written to `.workspace/shared/postmortems/<filename>.md` (eval skeleton: `<filename>.eval.md`, or none with the reason). N action items identified."
+"Autopsy complete. Post-mortem written to `.workspace/shared/postmortems/<filename>.md` (eval skeleton: `<filename>.eval.md`, or none with the reason). N action items identified. <Committed as <sha> | Not committed>."
+
+You may add one line: "Next: `/chronicle remember <incident, date, post-mortem path>` keeps this incident in the global reference store." Do not ask it as a question.

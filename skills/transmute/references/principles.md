@@ -49,8 +49,8 @@ in-context. More tokens ≠ better; signal-to-noise is what matters (*Effective 
 
 Prefer a single well-scoped call; add orchestration only when it earns its keep. `/transmute` maps
 each Anthropic agent pattern to where it genuinely fits (*Building effective agents*):
-- **Routing** → GATE 0 mode selection.
-- **Prompt-chaining with gates** → the phase pipeline (each gate ends the turn).
+- **Routing** → the mode, taken from the request.
+- **Prompt-chaining with gates** → the phase pipeline (the contract gate ends the turn).
 - **Parallelization / sectioning** → the Phase-A comprehension fan-out (Tier A/B only).
 - **Orchestrator-workers** → `/weave` delivery.
 - **Evaluator-optimizer** → the parity loop and the review/remediate loop.
@@ -59,8 +59,8 @@ Don't fan out when a sequential single context is cheaper and loses nothing (sma
 
 ## 4. Keep a human on the autonomy slider
 
-Autonomy is a dial, not a switch. Gate every consequential decision through **AskUserQuestion**,
-keep steps small and reversible, and never take an outward-facing/irreversible action (push, PR,
+Autonomy is a dial, not a switch. The user approves the parity contract once, before any code.
+Keep steps small and reversible, and never take an outward-facing or irreversible action (push, PR,
 ticket-create, destructive git, form submit) without explicit confirmation. Dial autonomy up only
 where verification is cheap and rollback is real (*Claude Code best practices*).
 
@@ -68,7 +68,7 @@ where verification is cheap and rollback is real (*Claude Code best practices*).
 
 The model is a fallible generator. Every Critical/High finding is **adversarially refuted** before it
 counts; parity is **proven** against golden behavior, not asserted; black-box findings carry a
-confidence tag and are confirmed with the user; the gateway checklist gates "done"
+confidence tag, and the ones that drive code are settled with the user; the gateway checklist gates "done"
 (*Building effective agents* — evaluator-optimizer; *Claude Code best practices* — verification).
 
 ## 6. Ground the model in truth

@@ -37,4 +37,4 @@ Tier-2, opt-in. `start` launches a resident process that keeps the graph in RAM 
 
 ## `kg reset` — gated
 
-Destroys this repo's index + cache (`repos/<hash>/`). Per the skill's HARD-GATE, confirm first. It only removes the rebuildable store under `~/.claude/magician/knowledge-graph/` — never the user's code. Rebuild with `kg init`. Use it to clear a corrupted index or to honor a "forget this repo" request.
+Destroys this repo's index + cache (`repos/<hash>/`). Per the skill's HARD-GATE, a request that names the reset is the answer; otherwise ask first. It only removes the rebuildable store under `~/.claude/magician/knowledge-graph/` — never the user's code. Rebuild with `kg init`. Use it to clear a corrupted index or to honor a "forget this repo" request.

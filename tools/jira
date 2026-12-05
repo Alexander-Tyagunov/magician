@@ -21,14 +21,37 @@ import os, sys, json, re, base64, subprocess, urllib.parse, time, hashlib, shuti
 # ---- magician:connection-config begin (the Codex build replaces this whole block) ----
 # Values come from magician's userConfig (`/plugin configure magician`). Claude Code keeps the token in
 # the system credential store and exports CLAUDE_PLUGIN_OPTION_<KEY> to hook processes only, so the
-# SessionStart hook scripts/userconfig-env.sh copies them into this session's Bash environment and sets
-# MAGICIAN_USERCONFIG_BRIDGE=1 to show it ran.
+# SessionStart hook scripts/userconfig-env.sh copies the base URL and email into this session's Bash
+# environment and sets MAGICIAN_USERCONFIG_BRIDGE=1 to show it ran. The token is not put in that
+# environment: the hook writes it to a 0600 file under the plugin data dir and this helper reads it.
+def _conn_token(env_name, file_name):
+    """The token: from the environment when it is there (older sessions), else from the file the
+    SessionStart hook writes under the plugin data dir (conn/<name>.token, readable by this user
+    only). A file that other users can read is not used."""
+    tok = (os.environ.get(env_name) or "").strip()
+    if tok:
+        return tok
+    data = os.environ.get("MAGICIAN_DATA") or os.environ.get("CLAUDE_PLUGIN_DATA") or ""
+    if not data:
+        return ""
+    path = os.path.join(data, "conn", file_name)
+    try:
+        if os.name == "posix" and os.stat(path).st_mode & 0o077:
+            print(f"magician: ignoring {path}: other users can read it (expected mode 0600)", file=sys.stderr)
+            return ""
+        with open(path, encoding="utf-8") as fh:
+            return fh.read(8192).strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 BASE = (os.environ.get("CLAUDE_PLUGIN_OPTION_JIRA_BASE_URL") or "").strip().rstrip("/")
-TOKEN = (os.environ.get("CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN") or "").strip()
+TOKEN = _conn_token("CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN", "jira.token")
 EMAIL = (os.environ.get("CLAUDE_PLUGIN_OPTION_JIRA_EMAIL") or "").strip()
 CONFIG_LOADED = os.environ.get("MAGICIAN_USERCONFIG_BRIDGE") == "1"
 SETUP_HINT = ("run `/plugin configure magician` (skip if already done), fill in the Jira fields "
-              "(the token is kept in your system credential store), then start a new session; "
+              "(Claude Code keeps the token in your system credential store; magician keeps a copy only you "
+              "can read in its data folder), then start a new session; "
               "settings load at session start")
 BASE_URL_HINT = "the Jira base URL (/plugin configure magician)"
 # ---- magician:connection-config end ----

@@ -1,23 +1,29 @@
 #!/usr/bin/env bash
-# SessionStart hook: bridge magician's userConfig values into the Bash tool environment.
+# SessionStart hook: bridge magician's userConfig values to the bundled Jira and Confluence helpers.
 #
 # Claude Code exports each userConfig option to hook processes, named CLAUDE_PLUGIN_OPTION_ and the
 # upper-cased key, but not to commands Claude runs through the Bash tool, where the bundled Jira and
-# Confluence command-line helpers run. This hook appends one export line per NON-EMPTY Jira or
-# Confluence option to $CLAUDE_ENV_FILE, which Claude Code loads before each Bash command in this
+# Confluence command-line helpers run. This hook appends one export line per NON-EMPTY base URL or
+# email option to $CLAUDE_ENV_FILE, which Claude Code loads before each Bash command in this
 # session. It also exports MAGICIAN_DATA (this plugin's data dir, from CLAUDE_PLUGIN_DATA) so the
 # CLIs keep their cache in the same place as the hooks, and MAGICIAN_USERCONFIG_BRIDGE=1 to show it ran.
+#   * The two API tokens never go into that file, so they are not in the environment of the
+#     commands Claude runs (a test runner, a build, a script from the repository). Each token is
+#     written to its own file, conn/jira.token and conn/confluence.token under the plugin data
+#     dir: the folder is mode 0700 and each file 0600, readable by this user only. The helpers
+#     read the file themselves. The token is plain text in that file. When an option is empty,
+#     or holds a control character, its file is emptied, so a removed token does not linger.
 #   * It never prints a value: stdout stays empty; stderr names a skipped option, never its value.
 #   * Values are single-quoted with embedded ' written as '\'' so the file never expands anything.
 #   * It only appends and never rewrites (SessionStart hooks run in parallel), and it skips lines
 #     already present, so running it again (resume, clear, compact) adds nothing.
 #   * It uses builtins only (printf/read/case), so no value ever appears in a process argv.
 #   * A file it creates is mode 0600 (umask 077); an existing file keeps its mode.
-#   * In a cloud session (CLAUDE_CODE_REMOTE=1) it reads and writes nothing and says so on stderr.
+#   * In a cloud session (CLAUDE_CODE_REMOTE is 1 or true) it reads and writes nothing and says so on stderr.
 LC_ALL=C
 
 magician_bridge_userconfig() (
-  if [ "${CLAUDE_CODE_REMOTE:-}" = 1 ]; then   # cloud session: no credential reads or writes
+  if [ "${CLAUDE_CODE_REMOTE:-}" = 1 ] || [ "${CLAUDE_CODE_REMOTE:-}" = true ]; then   # cloud session: no credential reads or writes
     printf 'magician: cloud session, userConfig values not copied; bundled commands run by full path only\n' >&2
     exit 0
   fi
@@ -64,13 +70,44 @@ magician_bridge_userconfig() (
     emit "export $name=$sq$esc$sq"
   }
 
+  # keep_token NAME VALUE FILE -> writes VALUE to conn/FILE under the plugin data dir, or empties
+  # that file when VALUE is empty or unusable. The value goes through the printf builtin only, so
+  # it is never in a process argv, and it is written to a new 0600 file that then replaces the old
+  # one. A folder or file that is a link is left alone: the token is only ever written to a real
+  # file in a real folder that this hook made.
+  keep_token() {
+    name=$1; val=$2; file=$3
+    [ -n "${CLAUDE_PLUGIN_DATA:-}" ] || return 0
+    dir="$CLAUDE_PLUGIN_DATA/conn"
+    target="$dir/$file"
+    case "$val" in
+      *[[:cntrl:]]*)
+        printf '%s\n' "magician: skipped $name (contains a control character); $again" >&2
+        val="" ;;
+    esac
+    if [ -z "$val" ]; then
+      if [ -f "$target" ] && [ ! -L "$target" ] && [ ! -L "$dir" ]; then : > "$target"; fi
+      return 0
+    fi
+    if [ -L "$dir" ] || [ -L "$target" ]; then
+      printf '%s\n' "magician: skipped $name (its token file or folder is a link)" >&2
+      return 0
+    fi
+    mkdir -p "$dir" 2>/dev/null || return 0
+    chmod 700 "$dir" 2>/dev/null
+    if printf '%s' "$val" > "$target.$$" 2>/dev/null; then
+      chmod 600 "$target.$$" 2>/dev/null
+      mv -f "$target.$$" "$target" 2>/dev/null || rm -f "$target.$$" 2>/dev/null
+    fi
+  }
+
   again="re-enter it with /plugin configure magician"
   emit_quoted CLAUDE_PLUGIN_OPTION_JIRA_BASE_URL "${CLAUDE_PLUGIN_OPTION_JIRA_BASE_URL:-}" "$again"
   emit_quoted CLAUDE_PLUGIN_OPTION_JIRA_EMAIL "${CLAUDE_PLUGIN_OPTION_JIRA_EMAIL:-}" "$again"
-  emit_quoted CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN "${CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN:-}" "$again"
+  keep_token CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN "${CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN:-}" jira.token
   emit_quoted CLAUDE_PLUGIN_OPTION_CONFLUENCE_BASE_URL "${CLAUDE_PLUGIN_OPTION_CONFLUENCE_BASE_URL:-}" "$again"
   emit_quoted CLAUDE_PLUGIN_OPTION_CONFLUENCE_EMAIL "${CLAUDE_PLUGIN_OPTION_CONFLUENCE_EMAIL:-}" "$again"
-  emit_quoted CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN "${CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN:-}" "$again"
+  keep_token CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN "${CLAUDE_PLUGIN_OPTION_CONFLUENCE_API_TOKEN:-}" confluence.token
   emit_quoted MAGICIAN_DATA "${CLAUDE_PLUGIN_DATA:-}" "the CLIs fall back to their default data dir"
   emit "export MAGICIAN_USERCONFIG_BRIDGE=1"
   exit 0

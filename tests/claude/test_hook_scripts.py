@@ -526,7 +526,7 @@ class ChronicleTests(_SandboxCase):
 
     def test_decision_commits_become_project_learnings_once(self) -> None:
         repo = self.sb.repo("proj")
-        long_subject = "Decided to keep: " + "\u00e9" * 150   # odd prefix: the 240-byte cut splits a character
+        long_subject = "Decided to keep: " + "\u00e9" * 150   # odd prefix: the 120-byte cut splits a character
         for msg in ("Switched to plain bash helpers", "undecided on names", "Fix typo", long_subject):
             self.sb.git(repo, "commit", "-q", "--allow-empty", "-m", msg)
         (self.sb.data / "sessions").mkdir()
@@ -541,8 +541,38 @@ class ChronicleTests(_SandboxCase):
         self.assertEqual(len(facts), 2)
         self.assertEqual(facts[1], "Switched to plain bash helpers")
         self.assertTrue(facts[0].startswith("Decided to keep: \u00e9"))
-        self.assertLessEqual(len(facts[0].encode("utf-8")), 240)
+        self.assertLessEqual(len(facts[0].encode("utf-8")), 120)
+        self.assertGreater(len(facts[0].encode("utf-8")), 100)
         self.assertTrue(all(r["source"] == "git" and isinstance(r["ts"], int) for r in rows))
+
+    def test_commit_subjects_are_stored_as_plain_capped_text(self) -> None:
+        """D12: a commit subject is text anyone with push access can write. What is kept of it is
+        at most 120 characters, with links, backquotes and control, zero-width and
+        direction-changing characters removed."""
+        repo = self.sb.repo("proj")
+        bt = "\x60"
+        subjects = [
+            "Decided: see https://evil.example/x?y=1 and www.evil.example/z then run " + bt + "make all" + bt,
+            "Chose\u200b the\u202e fast\u2066 path\ufeff over\u200d the slow one",
+            "Switched to ssh://git@host/repo and file:///etc/x for mirrors",
+            "Going with " + "long words " * 40,
+        ]
+        for msg in subjects:
+            self.sb.git(repo, "commit", "-q", "--allow-empty", "-m", msg)
+        (self.sb.data / "sessions").mkdir()
+        (self.sb.data / "sessions" / "u.start").write_text("2000-01-01T00:00:00Z\n", encoding="utf-8")
+        self.sb.run(self.SCRIPT, {"session_id": "u", "cwd": str(repo)})
+        key = hashlib.md5(str(repo).encode()).hexdigest()[:12]
+        rows = (self.sb.data / "projects" / key / "learnings.jsonl").read_text(encoding="utf-8").splitlines()
+        facts = sorted(json.loads(r)["fact"] for r in rows)
+        self.assertEqual(len(facts), 4)
+        self.assertEqual(facts[0], "Chose the fast path over the slow one")
+        self.assertEqual(facts[1], "Decided: see and then run make all")
+        self.assertEqual(facts[3], "Switched to and for mirrors")
+        for fact in facts:
+            self.assertLessEqual(len(fact), 120)
+            self.assertNotRegex(fact, r"://|www\.|" + bt + r"|[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+            self.assertNotRegex(fact, r"[\x00-\x1f\x7f]")
 
     def test_learnings_are_written_without_sbin_on_path(self) -> None:
         # macOS ships md5 only as /sbin/md5; hooks can run with PATH=/usr/bin:/bin.
@@ -1082,32 +1112,16 @@ class SubagentStopTests(_SandboxCase):
 
 
 class ModelSwitchTests(_SandboxCase):
-    PRE = "pre-model-switch.sh"
     POST = "post-model-switch.sh"
-    EVENT = {"hook_event_name": "PreModelSwitch", "from_model": "claude-opus-5-5", "to_model": "claude-sonnet-5-5"}
+    EVENT = {"hook_event_name": "PostModelSwitch", "from_model": "claude-opus-5-5", "to_model": "claude-sonnet-5-5",
+             "source": "command"}
 
-    def test_pre_switch_is_silent_unless_a_scan_is_active(self) -> None:
-        proc = self.sb.run(self.PRE, self.EVENT)
-        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
-        for how in ("env", "marker"):
-            with self.subTest(how=how):
-                extra = {"MAGICIAN_PIN_MODEL": "1"} if how == "env" else {}
-                if how == "marker":
-                    marker = self.sb.work / ".workspace" / "local" / "security-scan.active"
-                    marker.parent.mkdir(parents=True, exist_ok=True)
-                    marker.write_text("", encoding="utf-8")
-                proc = self.sb.run(self.PRE, self.EVENT, **extra)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                doc = json.loads(proc.stdout)
-                out = doc["hookSpecificOutput"]
-                self.assertEqual(out["hookEventName"], "PreModelSwitch")
-                self.assertEqual(out["permissionDecision"], "ask")
-                self.assertIn("safety fallback would change tier mid-scan", out["permissionDecisionReason"])
-                self.assertIn("claude-opus-5-5 to claude-sonnet-5-5", out["permissionDecisionReason"])
-        proc = self.sb.run(self.PRE, {"from_model": "x\"y", "to_model": "z"}, MAGICIAN_PIN_MODEL="1")
-        reason = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertIn("mid-scan;", reason, "an odd model name is left out of the reason")
-        self.assertNotIn("x", reason.split(";")[0])
+    def test_no_pre_switch_hook_ships(self) -> None:
+        """C2: PreModelSwitch does not run for an automatic fallback, so a hold there could never
+        fire for the case it was written for. The script and its wiring are gone."""
+        self.assertFalse((SCRIPTS / "pre-model-switch.sh").exists())
+        self.assertNotIn("PreModelSwitch", json.loads(HOOKS.read_text(encoding="utf-8"))["hooks"])
+        self.assertNotIn("PIN_MODEL", (SCRIPTS / self.POST).read_text(encoding="utf-8"))
 
     def test_post_switch_adds_one_plain_line_of_context(self) -> None:
         proc = self.sb.run(self.POST, self.EVENT)
@@ -1115,9 +1129,57 @@ class ModelSwitchTests(_SandboxCase):
         self.assertEqual(proc.stdout.count("\n"), 1)
         self.assertIn("model changed from claude-opus-5-5 to claude-sonnet-5-5; re-check effort and cache assumptions",
                       proc.stdout)
+        self.assertNotIn("on its own", proc.stdout)
         self.assertIsNone(IMPERATIVE.search(proc.stdout), proc.stdout)
         self.assertEqual(self.sb.run(self.POST, {"from_model": "a"}).stdout, "")
         self.assertIn("from the previous model to b;", self.sb.run(self.POST, {"to_model": "b"}).stdout)
+        self.assertFalse((self.sb.work / ".workspace").exists(), "a requested switch writes nothing")
+
+    def test_an_automatic_fallback_is_named_as_one_and_not_as_held(self) -> None:
+        event = dict(self.EVENT, source="auto", requested_model=None)
+        proc = self.sb.run(self.POST, event)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.count("\n"), 1)
+        for needle in ("switched the model on its own from claude-opus-5-5 to claude-sonnet-5-5",
+                       "automatic fallback", "nothing held this switch", "different tier",
+                       "retested on the new model"):
+            self.assertIn(needle, proc.stdout, needle)
+        for wrong in ("waits for confirmation", "was held", "is held"):
+            self.assertNotIn(wrong, proc.stdout)
+        self.assertIsNone(IMPERATIVE.search(proc.stdout), proc.stdout)
+        self.assertFalse((self.sb.work / ".workspace").exists(), "the hook created .workspace")
+
+    def test_an_automatic_fallback_is_recorded_when_the_workspace_exists(self) -> None:
+        local = self.sb.work / ".workspace" / "local"
+        local.mkdir(parents=True)
+        for _ in range(2):
+            self.sb.run(self.POST, dict(self.EVENT, source="auto"))
+        self.sb.run(self.POST, self.EVENT)                               # a requested switch: not recorded
+        lines = (local / "model-switches.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertRegex(line, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ auto claude-opus-5-5 -> claude-sonnet-5-5$")
+        self.assertEqual(sorted(p.name for p in local.iterdir()), ["model-switches.log"])
+
+    def test_the_log_is_not_written_through_a_link(self) -> None:
+        local = self.sb.work / ".workspace" / "local"
+        local.mkdir(parents=True)
+        target = self.sb.work / "elsewhere.txt"
+        target.write_text("keep\n", encoding="utf-8")
+        (local / "model-switches.log").symlink_to(target)
+        proc = self.sb.run(self.POST, dict(self.EVENT, source="auto"))
+        self.assertIn("on its own", proc.stdout)
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep\n")
+
+    def test_resume_and_no_change_print_nothing(self) -> None:
+        self.assertEqual(self.sb.run(self.POST, dict(self.EVENT, source="resume")).stdout, "")
+        same = {"from_model": "claude-opus-5-5", "to_model": "claude-opus-5-5", "source": "auto"}
+        self.assertEqual(self.sb.run(self.POST, same).stdout, "")
+
+    def test_odd_field_values_never_reach_the_line(self) -> None:
+        proc = self.sb.run(self.POST, {"from_model": "x\"; rm y", "to_model": "b", "source": "auto"})
+        self.assertNotIn("rm y", proc.stdout)
+        self.assertIn("from the previous model to b", proc.stdout)
 
 
 class SetupInitTests(_SandboxCase):
@@ -1261,6 +1323,45 @@ class SteLintHookTests(_SandboxCase):
         (self.sb.mag / "cli-ui.json").write_text('{"ste": false}', encoding="utf-8")
         self.assertEqual(self.sb.run(self.SCRIPT, self._payload(self.spec)).stdout, "")
 
+    def test_off_by_default_the_hook_starts_no_process_and_reads_no_event(self) -> None:
+        """D20: the hook runs on every Write and Edit, so with STE-lite off it leaves in its first
+        lines. The switch is read with shell builtins before the event is read: with an empty PATH
+        (no cat, no head, no grep to start) it still exits 0 in silence, and a traced run shows
+        that no command at all was started."""
+        text = (SCRIPTS / self.SCRIPT).read_text(encoding="utf-8")
+        code = _code(text)
+        gate = code.index('[ "$STE" = on ] || exit 0')
+        self.assertLess(gate, code.index("INPUT=$(cat"), "the event is read before the switch is checked")
+        self.assertNotRegex(code[:gate], r"\$\(|\s\|\s|\bhead\b|\bgrep\b|\btr\b|\bcat\b|\bsed\b",
+                            "a process is started before the switch is checked")
+        (self.sb.mag / "cli-ui.json").write_text('{"ste": false, "voice": "bard"}', encoding="utf-8")
+        for extra in ({}, {"MAGICIAN_STE": "0"}, {"MAGICIAN_STE": "off"}):
+            with self.subTest(extra=extra):
+                proc = self.sb.run(self.SCRIPT, self._payload(self.spec), path="/nonexistent", **extra)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        trace = subprocess.run([BASH, "-x", str(SCRIPTS / self.SCRIPT)], input=json.dumps(self._payload(self.spec)),
+                               text=True, capture_output=True, cwd=str(self.sb.work), timeout=30,
+                               env=dict(self.sb.env(), PATH="/nonexistent"))
+        self.assertEqual(trace.returncode, 0)
+        self.assertNotIn("command not found", trace.stderr)
+        self.assertNotIn("++", trace.stderr, "a command substitution ran with STE-lite off")
+
+    def test_every_documented_switch_spelling_still_turns_it_on(self) -> None:
+        for value in ("1", "on", "ON", "true", "True", "yes"):
+            with self.subTest(env=value):
+                self.assertIn("W4", self._ctx(self.sb.run(self.SCRIPT, self._payload(self.spec), MAGICIAN_STE=value)))
+        mag = self.sb.work / ".magician"
+        mag.mkdir(exist_ok=True)
+        for value in ("on", "on\n", "ON\n", "1", "true \n"):
+            with self.subTest(file=value):
+                (mag / "ste").write_text(value, encoding="utf-8")
+                self.assertIn("W4", self._ctx(self.sb.run(self.SCRIPT, self._payload(self.spec))))
+        (mag / "ste").write_text("off\n", encoding="utf-8")
+        self.assertEqual(self.sb.run(self.SCRIPT, self._payload(self.spec)).stdout, "")
+        (mag / "ste").unlink()
+        (self.sb.mag / "cli-ui.json").write_text('{\n  "voice": "bard",\n  "ste" : true\n}\n', encoding="utf-8")
+        self.assertIn("W4", self._ctx(self.sb.run(self.SCRIPT, self._payload(self.spec))))
+
     def test_clean_prose_and_bad_events_are_silent(self) -> None:
         self.spec.write_text("Use the cache before the build.\n", encoding="utf-8")
         proc = self.sb.run(self.SCRIPT, self._payload(self.spec), MAGICIAN_STE="1")
@@ -1288,6 +1389,17 @@ class CloudSessionTests(_SandboxCase):
                 self.assertNotIn("s3cr3t", proc.stderr)
         self.assertFalse(self.sb.envfile.exists())
         self.assertFalse((self.sb.data / "tools").exists())
+        self.assertFalse((self.sb.data / "conn").exists(), "no token file in a cloud session")
+        # Cloud containers set the variable to the word true; the credential hook honours that
+        # spelling too, so a token is never written to a cloud container's disk.
+        proc = self.sb.run("userconfig-env.sh", {"session_id": "c", "source": "startup"}, CLAUDE_CODE_REMOTE="true", **opts)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertIn("cloud session", proc.stderr)
+        self.assertFalse(self.sb.envfile.exists())
+        self.assertFalse((self.sb.data / "conn").exists())
+        proc = self.sb.run("userconfig-env.sh", {"session_id": "c", "source": "startup"}, **opts)
+        self.assertEqual((self.sb.data / "conn" / "jira.token").read_text(encoding="utf-8"), "tok-s3cr3t")
+        self.assertNotIn("s3cr3t", self.sb.envfile.read_text(encoding="utf-8"))
         proc = self.sb.run("tools-path.sh", {}, CLAUDE_CODE_REMOTE="0")
         self.assertTrue((self.sb.data / "tools").exists(), "the launcher hook stays on outside the cloud")
 

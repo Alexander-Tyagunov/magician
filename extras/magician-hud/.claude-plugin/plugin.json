@@ -1,0 +1,26 @@
+{
+  "name": "magician-hud",
+  "displayName": "Magician HUD",
+  "version": "5.0.0",
+  "description": "Optional, experimental status band and workflow pane for the magician plugin: context fill, model, branch, cost, and the current phase, wave and worker count. Draws only; it never answers for a tool call.",
+  "author": {
+    "name": "Alexander Tyagunov",
+    "email": "tyagunov.alex@gmail.com",
+    "url": "https://github.com/Alexander-Tyagunov"
+  },
+  "homepage": "https://github.com/Alexander-Tyagunov/magician/tree/main/extras/magician-hud",
+  "repository": "https://github.com/Alexander-Tyagunov/magician",
+  "license": "MIT",
+  "keywords": [
+    "hud",
+    "status",
+    "mod",
+    "magician"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.330"
+  },
+  "network": {
+    "hosts": []
+  }
+}

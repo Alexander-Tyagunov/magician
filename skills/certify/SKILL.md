@@ -2,7 +2,7 @@
 name: certify
 description: Verification loop; tests, types, lint, build, Playwright for UI; evidence before success claims. Use to verify a change is green.
 effort: high
-allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Grep, Bash(npm test *), Bash(npm run lint), Bash(npm run build), Bash(pytest *), Bash(mypy *), Bash(ruff check .), Bash(go test ./...), Bash(go vet ./...), Bash(golangci-lint run), Bash(cargo test *), Bash(cargo check), Bash(cargo clippy), Bash(mvn test), Bash(gradle test)
+allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), Bash(npm test *), Bash(npm run lint), Bash(npm run build), Bash(pytest *), Bash(mypy *), Bash(ruff check .), Bash(go test ./...), Bash(go vet ./...), Bash(golangci-lint run), Bash(cargo test *), Bash(cargo check), Bash(cargo clippy), Bash(mvn test), Bash(gradle test)
 ---
 
 # /certify — Verification Loop
@@ -11,13 +11,15 @@ Run the full verification suite and collect evidence of passing state.
 
 **This is tool evidence, not self-review.** Every check below is a command whose exit code and output are the proof; nothing here asks the model to re-read its own work and reassure itself. Keep it that way — current models already self-correct, so layering "double-check", "re-verify", or a dedicated verify-my-own-output subagent on top of these commands burns tokens without changing the result. The gate is the clean pass, and it does not move. See [lore/model-behavior.md](../../lore/model-behavior.md).
 
-## Autonomy — approve the plan, then run
+## Autonomy
 
-Once /certify is invoked and the stack is detected, the required checks run as **one autonomous pass**: Tests → Type Check → Lint → Build → the UI browser check *are* the run, not per-step decisions — the check commands, dev server, and read-only git need no confirmation question (optionally echo the detected check list once before running). The test, lint, build and type-check commands listed below are pre-approved exactly as written, except that `npm test`, `pytest`, `mypy` and `cargo test` also accept arguments (to run one test file, say); a fix mode such as `--fix` is not pre-approved; anything else (the dev server, a typecheck script, opening the browser) goes through Claude Code's normal permission prompt unless the session is in auto mode. Re-gate **only** when a failing check needs a real side effect: a file-edit fix (or any outward action) — that returns to the owner. Doctrine: [lore/autonomy.md](../../lore/autonomy.md).
+Gates: none. Everything else runs without asking.
+
+The check commands below are pre-approved as written; `npm test`, `pytest`, `mypy` and `cargo test` also accept arguments. A fix mode such as `--fix`, the dev server and the browser opener go through Claude Code's normal permission prompt outside auto mode ([lore/autonomy.md](../../lore/autonomy.md)).
 
 ## Required Checks (all must pass)
 
-Run these in order. Stop and fix before continuing if any fail. This is a **loop, not a checklist**: if a check fails, fix it and re-run from the top — /certify only completes when a single clean pass runs end-to-end with no fixes in between.
+Run these in order. This is a **loop, not a checklist**: when a check fails because of the change under verification, fix it and re-run from the top. /certify completes only when one clean pass runs end to end with no fix in between. A failure that predates the change, or a fix that needs a decision, is reported, not fixed: say which check fails and why, and end with that state.
 
 ### 1. Tests
 Run the test command for the detected stack:
@@ -51,11 +53,11 @@ Verify the build succeeds (if applicable), e.g. `npm run build`.
 ### 5. Evidence Collection
 After all checks pass, write a brief evidence summary:
 ```
-✅ Tests: N passing, 0 failing
-✅ Types: clean
-✅ Lint: clean
-✅ Build: success
-✅ UI: golden path ok; screenshots: .workspace/local/screens/<feature>/v<n>/light-desktop.png, … (or "no UI")
+Tests: N passing, 0 failing
+Types: clean
+Lint: clean
+Build: success
+UI: golden path ok; screenshots: .workspace/local/screens/<feature>/v<n>/light-desktop.png, … (or "no UI")
 ```
 
 ## For UI Projects
@@ -67,7 +69,7 @@ If the project has a UI:
    - [ ] Edge cases handled gracefully
    - [ ] No console errors
    - [ ] If a `/transmute` parity contract exists (`.workspace/shared/research/<feature>-parity.md`), the **behavioral golden fixtures pass** (behavioral parity — the G1 gateway), not just the generic golden path
-4. **Evidence screenshots.** With Playwright available, capture the golden path per theme and per viewport into `.workspace/local/screens/<feature>/v<n>/<theme>-<viewport>.png` as [conjure's capture.md](../conjure/references/capture.md) describes, and list the paths in the evidence summary. When an approved `/conjure` mockup exists (`.workspace/shared/designs/<date>-<feature>/screens/v<n>/`), diff the new capture against the design's screenshots with `node ${CLAUDE_PLUGIN_ROOT}/skills/conjure/scripts/screen-diff.cjs <design-screens> <build-screens>` (prompts; nothing is installed) and treat an unexplained change as a failing check under a STRICT spec, a note under a REFERENCE one. Without Playwright, write "no screenshot (Playwright unavailable)" in the summary rather than skipping the line.
+4. **Evidence screenshots.** With Playwright available, capture the golden path per theme and per viewport into `.workspace/local/screens/<feature>/v<n>/<theme>-<viewport>.png` as [conjure's capture.md](../conjure/references/capture.md) describes, and list the paths in the evidence summary. When an approved `/conjure` mockup exists (`.workspace/shared/designs/<date>-<feature>/screens/v<n>/`), diff the new capture against the design's screenshots with `node ${CLAUDE_PLUGIN_ROOT}/skills/conjure/scripts/screen-diff.cjs <design-screens> <build-screens>` (prompts; nothing is installed). The approved mockup is the implementation target: an unexplained change is a failing check, and a deviation listed in the spec's `**Deviations:**` line is a note. Without Playwright, write "no screenshot (Playwright unavailable)" in the summary rather than skipping the line.
 
 While you check, re-read the background dev server's output (and the browser console, via Playwright if available) so a runtime error that appears mid-check is not missed on a one-shot glance.
 
@@ -79,4 +81,6 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 Before emitting this signal, apply the verification gate ([lore/verification.md](../../lore/verification.md)): no "passing / clean / done" claim without the actual command output read **this run** — a remembered result or "should pass" doesn't count. /certify **is** the runnable suite; that discipline is the reason it exists. The evidence summary must reflect output you read from this pass, not extrapolation.
 
-"Certify complete. Evidence: [summary]. Ready for /scrutinize (code review) or /seal (ship)."
+"Certify complete. Evidence: <the summary above>." Or, when a check still fails: "Certify failed: <check>: <reason>."
+
+The signal is the evidence and nothing else. Under a parent skill (`/manifest`, `/orchestrate`, `/seal`) the parent continues from it. Standalone, the run ends here.

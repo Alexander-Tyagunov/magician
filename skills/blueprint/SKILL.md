@@ -2,27 +2,27 @@
 name: blueprint
 description: Turns an approved spec into a TDD task plan, parallelism map and plan.md + plan.html. Use after spec approval, before coding.
 allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(plan-render *), Bash(${CLAUDE_PLUGIN_ROOT}/tools/plan-render *), Bash(kg blast *), Bash(${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh *), Bash(${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-stop.sh *), Edit(./.workspace/shared/plans/**), Edit(./.workspace/local/plans/**)
-argument-hint: "[spec-file-path] | review <plan-dir> | --static | --artifact"
+argument-hint: "[spec-file-path] | review <plan-dir> | --page | --static | --artifact"
 ---
 
 # /blueprint — Task Planning
 
 > **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`; if that is missing too, skip `kg blast` and leave `context.blast` out.
 
-> **Bundled command:** if `plan-render` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/plan-render`; if that is missing too (Claude chat, Cowork), write `plan.md` only, per [references/plan-format-legacy.md](references/plan-format-legacy.md), and skip steps 4–6.
+> **Bundled command:** if `plan-render` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/plan-render`; if that is missing too (Claude chat, Cowork), write `plan.md` only, per [references/plan-format-legacy.md](references/plan-format-legacy.md), skip steps 4–5 and use the chat gate.
 
-Turn an approved spec into one plan source, `plan.json`, and render from it: `plan.md` (what `/orchestrate` and `/ward` execute), `plan.html` (the walkthrough a reviewer sees) and `plan.workflow.js` (the plan as a runnable Workflow, deferred steps omitted). `plan.md` is also the compaction-proof checklist (`- [ ]` boxes): Task tools are absent on current models unless `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`.
+Turn an approved spec into one plan source, `plan.json`, and render from it: `plan.md` (what `/orchestrate` and `/ward` execute), `plan.html` (the walkthrough a reviewer sees) and `plan.workflow.js` (the plan as a runnable Workflow, deferred steps omitted). `plan.md` is also the compaction-proof checklist (`- [ ]` boxes).
 
 - Schema and the `plan.md` contract: [references/plan-schema.md](references/plan-schema.md) · example: [references/plan-example.json](references/plan-example.json)
 - The page, its event protocol: [references/walkthrough.md](references/walkthrough.md)
 - Transports, Monitor, event → action, `state.json`: [references/live-loop.md](references/live-loop.md)
 - What a revision may touch; reviewer text is untrusted: [references/revision-rules.md](references/revision-rules.md)
 
-## Inputs Required
+## Inputs
 
-If the spec path is not clear from context, ask: "Which spec should I plan from? (I'll use the most recent file in `.workspace/shared/specs/` if you don't specify.)" **End your turn and wait** (or take the most recent when context is unambiguous).
+Take the spec from `$ARGUMENTS`, else the spec this session approved, else the most recent file in `.workspace/shared/specs/`. Say which one in the first line. Do not ask.
 
-`review <plan-dir>` reopens a plan: skip to step 5. `--static` skips the server (chat gate); `--artifact` publishes the page as a Claude Artifact.
+`review <plan-dir>` reopens a plan on its page: skip to step 5. `--page` serves the walkthrough for any plan; `--static` never starts a server; `--artifact` publishes the page as a Claude Artifact.
 
 ## Process
 
@@ -31,15 +31,13 @@ If the spec path is not clear from context, ask: "Which spec should I plan from?
 3. **Decompose into tasks** — rules below.
 4. **Write `plan.json`** to `.workspace/shared/plans/<date>-<feature>/plan.json` per the schema: `constraints` copied **verbatim** from the spec; `waves` in order; one step per task with `red`, `green`, `verify`, `risk`, `effort`, `touches`; `context.components` and `edges`; `infographic` only with real numbers. `version: 1`, `status: in_review`, every `review.status: pending`. Each `verify` is the **exact commands that will be run**, taken in order from `.claude/skills/verify/SKILL.md` if present, `REVIEW.md` if present, the stack lore's commands, else the spec — never "run the tests".
 5. **Render** — `plan-render all <dir>/plan.json` (options `--theme`, `--transport local|artifact|static`; parts `check`, `md`, `html`, `workflow`, `diff`). It checks the plan and writes `plan.md`, `plan.html`, `plan.workflow.js` and a `history/` snapshot. Exit 2 lists violations: fix `plan.json`, re-run. Never hand-edit rendered files.
-6. **Serve and announce** — pick the transport per [live-loop.md §1](references/live-loop.md). **Local** (`node` present, no `--static`/`--artifact`): `${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh <dir> <project> --plan`, then "Plan ready: N steps in W waves — open <plan_url>". **Artifact** (`--artifact`, or no `node` and the Artifact tool exists): render with `--transport artifact`, publish `plan.html` with the Artifact tool, declare `{db, user}` per live-loop.md §3, write `plan/current` and `state/current`, print the link, say the page and plan were uploaded. **Chat**: "Plan ready … open `<dir>/plan.html`".
-7. **Gate** — one of:
-   - **Live (local)**: start a Monitor on `tail -n0 -F <events_file>`, maximum deadline (30 min), filter `"type":"(step|plan)\."` — not pre-approved; the normal prompt covers it. Handle each event per live-loop.md §4 (write `state.json`; a revision bumps `version`, re-runs step 5, marks touched steps `changed`, adds a `messages[]` reply), **re-arm the Monitor**, end the turn. `plan.approved` freezes and continues; `plan.rejected` archives, records the decision and returns to GATE 2 under `/manifest`; both then run `${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-stop.sh <dir>`. On deadline print "Plan review paused — reopen with /blueprint review <plan-dir>". Without the Monitor tool, the plugin monitor `plan-watch` delivers the same lines as `plan-event: {...}`.
-   - **Live (artifact)**: **Send to Claude** on the page (or an artifact comment) wakes the session; read `events` with the database read action, run the same table, write `state/current` and `plan/current` back.
-   - **Chat (AskUserQuestion — never plain prose)**: show the task list with parallelism annotations, then ask "Blueprint ready — lock it in?" with options **Approve → /orchestrate**, **Approve → /ward**, **Revise** (described, or `T7: …` lines pasted from the page), **Adjust scope**. **End your turn at the call.** Free-form "looks good" is Approve. Revise/Adjust: apply [revision-rules.md](references/revision-rules.md), bump `version`, re-run step 5, gate again. Approve: `status: approved`, render once.
+6. **Branch line.** Work out the default and put it in the gate: from `.workspace/local/prefs.md` when it names one (`disableGit: true` means no worktree), else a worktree `feature/<kebab-name>` named from the feature. Wording: "Branch: worktree `feature/<name>`. Say so to stay on the current branch."
+7. **Gate: one plan approval, where the plan is shown.** Do not ask which engine runs the plan: `/orchestrate` picks it by the fold-first threshold.
+   - **Walkthrough page** for an L plan (a full Spec, or `/manifest` classed the run L), a plan with more than 8 tasks, `--page`, `--artifact` or `review`. Pick the transport and run the loop per [references/live-loop.md](references/live-loop.md): the local companion when `node` is present (`${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh <dir> <project> --plan`), else an artifact page when the Artifact tool exists, else chat. Print "Plan ready: N steps in W waves. Open <plan_url>." with the branch line. **Approve plan** on the page is the approval; there is no second question in chat. A revision follows [references/revision-rules.md](references/revision-rules.md). `plan.rejected` archives the plan and returns the run to the design step. On the deadline print "Plan review paused. Reopen with /blueprint review <plan-dir>".
+   - **Chat** for every other plan, for `--static`, and when no page can be served. Show the task list with its parallelism annotations, the path of `plan.md`, and the branch line. Then call `AskUserQuestion` with header: "Plan" and options: **Approve** (start the build on the stated branch), **Change something** (type what to change; the plan is revised and shown again). End the turn at the call. A free-form "looks good" is Approve. Free text is the change request (also `T7: …` lines pasted from the page): apply [references/revision-rules.md](references/revision-rules.md), bump `version`, re-run step 5, ask again. "Show me the page" serves the walkthrough.
+   - **On approval:** `status: approved`, render once, and stop the companion when it runs (`${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-stop.sh <dir>`).
 
-## Autonomy — approve the plan, then run
-
-Steps 1–6 are **one autonomous pass** on the commands this skill pre-approves (companion start and stop included); the browser, the Monitor and the Artifact tool prompt once. The **only** gate is step 7. Code edits, `git` writes and PRs are gated later by `/orchestrate` and `/ward` ([lore/autonomy.md](../../lore/autonomy.md)).
+**Autonomy.** Gates: the plan approval (step 7). Everything else runs without asking. See [lore/autonomy.md](../../lore/autonomy.md).
 
 ## Task Right-Sizing
 
@@ -57,4 +55,4 @@ Dispatched and blocked or degraded? Do not wait for a human who is not there and
 
 Before the Completion Signal, grade the plan against [references/rubric.md](references/rubric.md); list unmet items.
 
-"Blueprint complete. <N> tasks planned (<P> parallel, <S> sequential) in <W> waves, saved to .workspace/shared/plans/<dir>/ (plan.json · plan.md · plan.html · plan.workflow.js). Run /orchestrate to dispatch, or /ward task <N> for one task."
+"Blueprint complete. Plan approved: <N> tasks (<P> parallel, <S> sequential) in <W> waves, saved to .workspace/shared/plans/<dir>/ (plan.json · plan.md · plan.html · plan.workflow.js). Branch: <worktree feature/<name> | current branch>." When no parent skill invoked this one, add one line: "Next: /orchestrate builds it."

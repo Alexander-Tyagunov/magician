@@ -18,11 +18,15 @@ For very large repos, raise /effort so the analysis stays thorough across the co
 
 To audit a codebase for vulnerabilities: OWASP Top 10, credential and secret detection, injection surfaces, a dependency audit, a git-history secret scan and an auth spot-check. It never modifies code and ends with a severity-ranked report. Trigger phrases: "run a security scan", "audit for vulnerabilities", "check for leaked secrets". Not for fixing findings (`/scrutinize`) or a general code review (`/divine`).
 
+## Autonomy
+
+Gates: none. Everything else runs without asking.
+
 ## The scan can change models under you
 
-Cyber classifiers can move a flagged request to a fallback model, and the session continues there ([lore/models.md](../../lore/models.md#safety-classifiers-change-which-model-you-end-up-on)).
+Cyber classifiers can move a flagged turn to a fallback model, and the session continues there ([lore/models.md](../../lore/models.md#safety-classifiers-change-which-model-you-end-up-on)). Nothing holds that switch.
 - **Frame the work defensively.** Audit and report. Never ask for working exploits, attack tooling or evasion techniques: they trip the classifier and are out of scope.
-- **Print the active model at start and end.** If a fallback notice appears mid-scan, say so in the report and offer `/model` to return.
+- **Print the active model at start and end.** The PostModelSwitch hook logs a switch to `.workspace/local/model-switches.log`. After one mid-scan, say in the report which steps ran on which model, and name `/model` as the way back.
 - **A flag on the first request** usually comes from workspace context (`CLAUDE.md`, skills, directory names). `claude --safe-mode` isolates that. `switchModelsOnFlag: false` asks before a switch.
 
 ## Destructive-command hard gate (always on, not part of a scan)
@@ -40,7 +44,7 @@ Findings persist in `.workspace/local/security/findings.jsonl`, never committed:
 mkdir -p .workspace/local/security && touch .workspace/local/security-scan.active
 ```
 
-While this marker exists, magician's PreModelSwitch hook (`scripts/pre-model-switch.sh`) holds any model switch for confirmation, because a safety-classifier fallback would otherwise change the model tier in the middle of the scan. Remove it at the end (`rm -f .workspace/local/security-scan.active`), and also when the scan is abandoned or fails; `.workspace/local/` is never committed.
+The marker shows a scan in progress, and the folder is where the switch log is written. Remove the marker at the end (`rm -f .workspace/local/security-scan.active`), and also when the scan is abandoned or fails; `.workspace/local/` is never committed.
 
 Then read the ledger ([`references/cadence-ledger.md`](references/cadence-ledger.md#each-run), step 1).
 
@@ -49,7 +53,7 @@ Then read the ledger ([`references/cadence-ledger.md`](references/cadence-ledger
 magician-scan .
 ```
 
-`magician-scan` is plugin-provided (on PATH when the plugin is enabled) and makes no network calls. If `magician-scan` can't be run, note that in the report, skip this step, and continue with the remaining checks.
+`magician-scan` is plugin-provided and makes no network calls. If it can't be run, note that in the report, skip this step, and continue.
 
 Reports: hardcoded credentials, private keys, eval() calls, SQL injection via % formatting, innerHTML XSS, dangerouslySetInnerHTML, os.system calls, shell=True subprocess.
 
@@ -115,6 +119,6 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 ## Completion Signal
 
-Remove the marker first (`rm -f .workspace/local/security-scan.active`), so model switches are no longer held; then:
+Remove the marker first (`rm -f .workspace/local/security-scan.active`); then:
 
-"Sentinel complete. <N total findings>. Review report above and run /scrutinize for systematic remediation."
+"Sentinel complete. <N findings: N critical, N high>. Posture: <overall posture>. Model: <unchanged | switched to X at step N>."

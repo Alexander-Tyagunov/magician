@@ -138,13 +138,26 @@ function insideDir(dir, file) {
 
 // ─── Screen serving (design mode) ───────────────────────────────────────────
 
+function escapeHtml(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// Wrap page content in the frame. Function replacers: a "$&" inside a screen must stay literal.
+function framed(content, versionLabel) {
+  return FRAME_TEMPLATE
+    .replace(/\{\{PROJECT\}\}/g, () => PROJECT_NAME)
+    .replace(/\{\{VERSION\}\}/g, () => versionLabel)
+    .replace("<!-- CONTENT -->", () => content);
+}
+
 function serve404(res, msg) {
-  res.writeHead(404, { "Content-Type": "text/html" });
-  res.end(`<html><body style="font:14px monospace;padding:2rem;background:#0a0a0f;color:#64748b">${msg}</body></html>`);
+  res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+  const body = `<h1>Page not found</h1>\n<p>${escapeHtml(msg)}</p>\n<p>Screens are served from <code>/magician/&lt;project&gt;/v&lt;n&gt;/</code>. Ask Claude for the current link.</p>`;
+  res.end(FRAME_TEMPLATE ? framed(body, "v" + latestVersion()) : `<!DOCTYPE html><title>Not found</title><p>${escapeHtml(msg)}</p>`);
 }
 
 // Companion chat is opt-in: the /conjure skill writes <state>/companion.json {"chat":true}
-// only after the user agrees. Off by default → no chat bubble is rendered.
+// only after the user agrees. Off by default: the "Ask Claude" header button is not shown.
 function companionChatEnabled() {
   try { return !!JSON.parse(fs.readFileSync(path.join(STATE_DIR, "companion.json"), "utf8")).chat; } catch { return false; }
 }
@@ -160,10 +173,7 @@ function serveScreen(res, filepath, version, port) {
   let html = fs.readFileSync(filepath, "utf8");
   const isFullDoc = /^<!DOCTYPE/i.test(html.trim()) || /^<html/i.test(html.trim());
   if (!isFullDoc) {
-    html = FRAME_TEMPLATE
-      .replace(/\{\{PROJECT\}\}/g, PROJECT_NAME)
-      .replace(/\{\{VERSION\}\}/g, `v${version}`)
-      .replace("<!-- CONTENT -->", html);
+    html = framed(html, `v${version}`);
   }
   html = injectHelper(html, version, port);
   res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
@@ -533,14 +543,10 @@ const server = http.createServer((req, res) => {
   } else {
     const filepath = newestFile(vDir);
     if (!filepath) {
-      const waiting = FRAME_TEMPLATE
-        .replace(/\{\{PROJECT\}\}/g, PROJECT_NAME)
-        .replace(/\{\{VERSION\}\}/g, `v${version}`)
-        .replace("<!-- CONTENT -->", `
-          <div style="text-align:center;padding:6rem 2rem;color:var(--muted)">
-            <div style="font-size:3rem;margin-bottom:1rem">✦</div>
-            <p style="font-size:1.1rem">Waiting for design screens...</p>
-          </div>`);
+      // Empty state: say what happens next. The page reloads itself when the first screen is written.
+      const waiting = framed(`
+          <h1>No screen yet</h1>
+          <p>Claude writes the first screen into this folder, and this page then reloads by itself. Keep the tab open.</p>`, `v${version}`);
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
       res.end(injectHelper(waiting, version, port));
       return;
@@ -676,7 +682,7 @@ function start(candidatePort) {
       };
       // One line on stdout, nothing else: vc-start.sh records it as <state>/server.json.
       process.stdout.write(JSON.stringify(info) + "\n");
-      console.error(`✦ Magician Plan Companion → ${base}/`);
+      console.error(`Magician plan companion: ${base}/`);
       return;
     }
     const urlBase = `http://localhost:${port}/magician/${PROJECT_NAME}`;
@@ -686,7 +692,7 @@ function start(candidatePort) {
       events_file: EVENTS_FILE, outbox_file: OUTBOX_FILE,
     };
     fs.writeFileSync(path.join(STATE_DIR, "server-info"), JSON.stringify(info, null, 2));
-    console.log(`✦ Magician Design Companion → ${urlBase}/v1/`);
+    console.log(`Magician design companion: ${urlBase}/v1/`);
   });
 }
 

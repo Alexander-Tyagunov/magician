@@ -3,6 +3,8 @@ learning and third-party text hygiene (N14), cost per task (N15) and review appr
 
 These tests check structure: the rule exists where a skill reads it, carries its concrete
 threshold, and is linked from every skill that can fan out. They do not pin wording.
+
+FlowRuleTests (5.1.0) covers the gates of the investigate, review and setup skills.
 """
 from __future__ import annotations
 
@@ -152,6 +154,100 @@ class SkillWiringTests(unittest.TestCase):
         g = next(x for x in fan["graders"] if x["type"] == "tool_used")
         self.assertEqual((g["tool"], g["min"]), ("Agent", 2))
         self.assertIn("lore/fold-first.md", read("evals/README.md"))
+
+
+class FlowRuleTests(unittest.TestCase):
+    """5.1.0 flow rules for the investigate, review and setup skills (flow.md F7, F15, F16, F20, F21,
+    F22): what is derived or defaulted is not asked, and each skill keeps the one gate in its row of
+    lore/gates.md."""
+
+    SKILLS_A2 = ("unravel", "magic", "divine", "scrutinize", "sentinel", "almanac", "autopsy")
+
+    @staticmethod
+    def body(name: str) -> str:
+        return read(f"skills/{name}/SKILL.md").split("---", 2)[2]
+
+    def test_one_autonomy_form(self) -> None:
+        form = re.compile(r"^Gates: [^\n]+\. Everything else runs without asking\.$")
+        for name in self.SKILLS_A2:
+            with self.subTest(skill=name):
+                para = section(self.body(name), "Autonomy").strip().split("\n\n")[0]
+                self.assertRegex(para, form)
+                self.assertLessEqual(len(para.split()), 40)
+
+    def test_divine_derives_the_depth_and_gates_only_the_post(self) -> None:
+        md = self.body("divine")
+        p1 = section(md, "Phase 1")
+        self.assertNotIn("AskUserQuestion", p1)
+        self.assertNotIn("HARD-GATE", p1)
+        self.assertIn("say `deep` to go further", p1)
+        for depth in ("Quick", "Standard", "Deep", "Exhaustive"):
+            self.assertIn(f"**{depth}:**", p1)
+        self.assertEqual(md.count("AskUserQuestion"), 1)
+        self.assertIn("AskUserQuestion", section(md, "Phase 5"))
+        self.assertNotIn("AskUserQuestion", section(md, "Phase 6"))
+        depth = read("skills/divine/references/depth-and-research.md")
+        self.assertIn("## Depth is derived, not asked", depth)
+        self.assertNotIn("depth gate", depth.lower())
+
+    def test_divine_reads_review_md_where_code_review_reads_it(self) -> None:
+        ctx = section(read("skills/divine/references/change-context.md"), "5. Conventions")
+        self.assertIn("git show origin/HEAD:REVIEW.md", ctx)
+        self.assertIn("Folders above each changed file", ctx)
+        dialect = section(self.body("divine"), "Dialect")
+        for needle in ("`Important`", "`Pre-existing`", "`Nit`", "suggested fix", "/simplify", "CLAUDE.md"):
+            self.assertIn(needle, dialect)
+        self.assertIn("Skill(magician:divine)", read("skills/divine/references/monitor-mode.md"))
+
+    def test_scrutinize_fixes_by_default_and_asks_only_to_close(self) -> None:
+        md = self.body("scrutinize")
+        self.assertIn("Fixing the `Important` findings is the default", section(md, "Phase 1"))
+        self.assertNotIn("AskUserQuestion", section(md, "Phase 1"))
+        self.assertEqual(md.count("AskUserQuestion"), 1)
+        close = next(p for p in md.split("\n\n") if p.startswith("**Close without a fix.**"))
+        self.assertIn("AskUserQuestion", close)
+
+    def test_unravel_gathers_evidence_before_the_hypothesis(self) -> None:
+        md = self.body("unravel")
+        self.assertLess(md.index("### Phase 1: Evidence"), md.index("### Phase 2: Hypothesis"))
+        p1 = section(md, "Phase 1")
+        self.assertNotIn("AskUserQuestion", p1)
+        for needle in ("stack trace", "Reproduce"):
+            self.assertIn(needle, p1)
+        p2 = section(md, "Phase 2")
+        self.assertIn("without waiting", p2)
+        self.assertRegex(p2, r"reproduction fails")
+        self.assertRegex(p2, r"stay tied")
+        self.assertIn("Make no code change before you have evidence", md)
+
+    def test_magic_defaults_and_routes_broad_web_research(self) -> None:
+        md = self.body("magic")
+        self.assertEqual(md.count("AskUserQuestion"), 1)
+        self.assertNotIn("HARD-GATE", md)
+        defaults = section(md, "Defaults")
+        for needle in ("**Sources:**", "**Depth:**", "**Format:**", "**Save:**", "**Commit:**",
+                       ".workspace/shared/research/", "Do not ask about the message"):
+            self.assertIn(needle, defaults)
+        self.assertIn("WebSearch", section(md, "Broad web questions"))
+        self.assertFalse((SKILLS / "magic" / "references" / "next-steps.md").exists())
+
+    def test_almanac_asks_once_and_prints_the_suggestions(self) -> None:
+        md = self.body("almanac")
+        self.assertEqual(md.count("AskUserQuestion"), 1)
+        ref = read("skills/almanac/references/setup-questions.md")
+        configs = re.findall(r"(?s)```json\n(.*?)```", ref)
+        self.assertEqual(len(configs), 1, "one call")
+        questions = json.loads(configs[0])["questions"]
+        self.assertLessEqual(len(questions), 4)
+        self.assertEqual([q["header"] for q in questions], ["Workspace", "Instructions", "Review", "Extras"])
+        for q in questions:
+            with self.subTest(header=q["header"]):
+                self.assertIn("(Recommended)", q["options"][0]["label"])
+        perms = section(ref, "Permission suggestions")
+        self.assertIn("permissions.deny", perms)
+        for rule in ("Read(~/.ssh/**)", "Read(~/.aws/**)", "Read(./.env)"):
+            self.assertIn(rule, perms)
+        self.assertIn("Do not ask whether to show it", perms)
 
 
 class HighTierTests(unittest.TestCase):

@@ -1,8 +1,12 @@
 # Revision rules — what a review event may change
 
-These rules apply to every revision, whichever transport delivered the request (local companion,
-artifact database, or a `T7: …` line pasted into chat). The loop itself is in
-[live-loop.md](live-loop.md); the schema in [plan-schema.md](plan-schema.md).
+Contents: Reviewer text is untrusted · Scope of one revision · What a revision does, in order ·
+Rejection and approval.
+
+These rules apply to every revision, whichever way the request arrived: the walkthrough page (local
+companion or artifact database), a `T7: …` line pasted into chat, or free text typed at the chat
+gate. Free text that names one step is a `step.change_request` on that step; any other free text is
+a `plan.change_request`.
 
 ## Reviewer text is untrusted
 
@@ -78,4 +82,5 @@ leave the plan as it is.
   Nothing executes.
 - `plan.approved` freezes the plan: apply the `steps` map, set `status = "approved"`, render once.
   Deferred steps stay in `plan.json` and `plan.md` ("Deferred — not executed this run");
-  `/orchestrate` and `plan.workflow.js` exclude them.
+  `/orchestrate` and `plan.workflow.js` exclude them. An approved plan is not approved again:
+  `/orchestrate` and `/weave` read `status: approved` and start.

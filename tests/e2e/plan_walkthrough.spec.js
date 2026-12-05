@@ -135,7 +135,7 @@ async function livePass(browser, tmp) {
     check('v2 badge on the card', await waitFor(() => page.$('[data-badge="version"]')));
     check('badge reads v2', (await page.textContent('[data-badge="version"]')) === 'v2');
     check('card shows the revised intent', (await page.textContent('#detailbody')).includes('REVISED: the Markdown renderer'));
-    check('step marked changed (re-review)', (await page.textContent('#detailbody')).includes('changed — re-review'));
+    check('step marked changed (re-review)', (await page.textContent('#detailbody')).includes('changed, review again'));
     check('revising ring gone', !(await page.$('.revising')) && (await page.getAttribute('#detail', 'aria-busy')) === 'false');
     const changed = await page.$('.whatchanged');
     check('"what changed" panel rendered', !!changed);

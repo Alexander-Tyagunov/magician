@@ -3,7 +3,10 @@
 # branch, commit count, changed-file names and a one-line summary, all taken from git. No prompt,
 # response or transcript content is read. The newest 50 session records are kept.
 # Commit subjects that record a decision ("decided", "switched to", ...) are also appended to the
-# per-project learnings file. Off when the user sets the "session_history" plugin option to false.
+# per-project learnings file. A commit subject is text anyone with push access can write, and the
+# next session reads it back, so each one is stored as plain reference text: at most 120
+# characters, with links, backquotes and control, zero-width and direction-changing characters
+# removed. Off when the user sets the "session_history" plugin option to false.
 # Plain bash; always exits 0.
 export LC_ALL=C
 case "${CLAUDE_PLUGIN_OPTION_SESSION_HISTORY:-true}" in false|0|no|off) exit 0 ;; esac
@@ -83,6 +86,20 @@ if [ -e "$1" ] && [ "$#" -gt "$KEEP" ]; then
   while [ "$n" -gt 0 ]; do rm -f -- "$1"; shift; n=$((n - 1)); done
 fi
 
+# _plain: stdin -> stdout as one plain line. Removes links (anything from a scheme or www. to the
+# next space), backquotes, control characters, and the UTF-8 bytes of zero-width and
+# direction-changing characters (U+200B-200F, U+202A-202E, U+2060-2069, U+FEFF); squeezes spaces.
+_plain() {
+  tr '\t\r' '  ' | tr -d '\000-\010\013\014\016-\037\177`' \
+    | sed -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*##g' -e 's#[Ww][Ww][Ww]\.[^[:space:]]*##g' \
+          -e "s/$ZW1//g" -e "s/$ZW2//g" -e "s/$ZW3//g" -e "s/$ZW4//g" \
+    | tr -s ' '
+}
+ZW1=$'\342\200[\213-\217]'      # U+200B-200F  zero-width space and joiners, direction marks
+ZW2=$'\342\200[\252-\256]'      # U+202A-202E  direction embeddings and overrides
+ZW3=$'\342\201[\240-\251]'      # U+2060-2069  word joiner, invisible operators, direction isolates
+ZW4=$'\357\273\277'             # U+FEFF       byte-order mark
+
 # Decision-style commit subjects -> per-project learnings. The project key is the first 12 hex
 # digits of the md5 of the physical working directory.
 [ -n "$LOG" ] || exit 0
@@ -98,7 +115,7 @@ recent=$(tail -n 40 "$LF" 2>/dev/null)
 printf '%s\n' "$LOG" \
   | grep -Ei '(^|[^[:alnum:]_])(decided|chose|chosen|prefer|switch(ed)? to|use[ds]? .* over|going with|standardiz)' \
   | while IFS= read -r subj; do
-      subj=$(printf '%s' "$subj" | tr '\t' ' ' | tr -s ' ' | cut -c1-240)
+      subj=$(printf '%s' "$subj" | _plain | cut -c1-120)
       case $subj in                                   # drop a UTF-8 character split by the cut
         *[$'\xc0'-$'\xff']) subj=${subj%?} ;;
         *[$'\xe0'-$'\xff'][$'\x80'-$'\xbf']) subj=${subj%??} ;;

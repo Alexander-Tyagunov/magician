@@ -1,91 +1,77 @@
-# Design tokens, variation, theming & responsive (v3.8.0)
+# Design tokens, direction, theming and responsive rules
 
-The single source of truth for how `/conjure` generates mockups. GATE 3 reads this on demand.
-Three requirements ride on ONE architecture — a two-tier design-token system:
-
-- **Variation** — every run seeds a *distinct* archetype so mockups don't converge on one house look.
-- **Light/dark = ONE design** — light and dark are two *tonal maps of the same semantic tokens* on the *same* layout, never two different designs.
-- **Responsive** — ask the target viewports up front; render the *same* token-driven design across breakpoints.
-
----
+How `/conjure` builds a mockup's styles. Read it at the mockup step ([ui-design.md](ui-design.md)). One architecture serves three needs: the look fits this product, light and dark are one design, and one layout serves every stated viewport.
 
 ## 1. Two-tier tokens (CSS custom properties)
 
-**Tier 1 — primitives** (raw scales, theme-agnostic, named by value; components NEVER consume these directly):
+When the app already has tokens, import them and skip to section 2. Write new tokens only for a greenfield app or a requested rework.
+
+**Tier 1, primitives.** Raw scales named by value. Components never use them directly.
+
 ```css
 :root{
-  /* color ramps (0=lightest … 900=darkest), one per hue the archetype uses */
-  --c-neutral-0:#fff; --c-neutral-50:#f8fafc; /* … */ --c-neutral-900:#0b0b12;
-  --c-accent-100: …; --c-accent-500: …; --c-accent-700: …;
-  /* type, space, radius, shadow, motion — chosen by the archetype/seed */
-  --font-sans:"…"; --font-display:"…"; --font-mono:"…";
-  --step--1:.833rem; --step-0:1rem; --step-1:1.2rem; --step-2:1.44rem; --step-3:1.728rem; --step-4:2.07rem;
-  --space-1:.25rem; --space-2:.5rem; --space-3:1rem; --space-4:1.5rem; --space-6:2.5rem; --space-8:4rem;
-  --radius-sm:6px; --radius-md:12px; --radius-lg:20px; --radius-pill:999px;
-  --ease:cubic-bezier(.2,.7,.2,1); --dur:180ms;
+  /* one neutral ramp and one accent ramp; add a hue only when the direction needs it */
+  --c-neutral-0:#fff; --c-neutral-50:#f7f7f6; /* … */ --c-neutral-900:#17181a;
+  --c-accent-400: …; --c-accent-600: …;
+  --font-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --step--1:.857rem; --step-0:1rem; --step-1:1.143rem; --step-2:1.429rem; --step-3:1.714rem;
+  --space-1:.25rem; --space-2:.5rem; --space-3:.75rem; --space-4:1rem; --space-6:1.5rem; --space-8:2rem;
+  --radius-control:4px; --radius-container:6px;
+  --ease:cubic-bezier(.2,0,0,1); --dur:120ms;
 }
 ```
 
-**Tier 2 — semantics** (role-based; the ONLY thing component CSS references, always via `var(--…)`):
+**Tier 2, semantics.** Named by role. This is the only tier component CSS may reference.
+
 ```css
 :root{ /* light map */
   --bg:var(--c-neutral-50); --surface:var(--c-neutral-0); --surface-2:var(--c-neutral-100);
-  --text:var(--c-neutral-900); --text-muted:var(--c-neutral-500); --border:var(--c-neutral-200);
-  --accent:var(--c-accent-500); --accent-text:#fff; --focus:var(--c-accent-500);
-  --elev-1:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.10);
-  --elev-2:0 4px 12px rgba(16,24,40,.10);
+  --text:var(--c-neutral-900); --text-muted:var(--c-neutral-600); --border:var(--c-neutral-200);
+  --accent:var(--c-accent-600); --accent-text:var(--c-neutral-0); --focus:var(--c-accent-600);
 }
-[data-theme="dark"]{ /* SAME names, tonal remap — see §3 */
-  --bg:var(--c-neutral-900); --surface:#14141c; --surface-2:#1c1c26;
-  --text:var(--c-neutral-50); --text-muted:#94a3b8; --border:rgba(255,255,255,.10);
-  --accent:var(--c-accent-400); --accent-text:#0b0b12; --focus:var(--c-accent-400);
-  --elev-1:0 1px 2px rgba(0,0,0,.4); --elev-2:0 8px 28px rgba(0,0,0,.55);
+[data-theme="dark"]{ /* the same names, re-pointed; see section 3 */
+  --bg:var(--c-neutral-900); --surface:var(--c-neutral-800); --surface-2:var(--c-neutral-700);
+  --text:var(--c-neutral-50); --text-muted:var(--c-neutral-300); --border:var(--c-neutral-700);
+  --accent:var(--c-accent-400); --accent-text:var(--c-neutral-900); --focus:var(--c-accent-400);
 }
 ```
 
-**Hard rule (self-check before serving):** component CSS references only `var(--<semantic>)` — never a `--c-*` primitive and never a raw hex/rgb. Grep the mockup for `#[0-9a-fA-F]{3,6}` or `rgb(` outside the `:root`/`[data-theme]` token blocks; if found, it's a bug (breaks theming + variation).
+The values above show the shape, not a palette to copy. A font other than a system stack goes into `--font-sans` only under the font rule in [visual-companion.md](visual-companion.md): the app already ships it, or the user supplied it.
 
----
+**Self-check before the mockup is shown.** Component CSS references only `var(--<semantic>)`. Search the mockup for `#[0-9a-fA-F]{3,6}` and `rgb(` outside the token blocks. A hit is a defect: it breaks theming.
 
-## 2. Variation — seeded, multi-archetype (ask #2)
+## 2. Direction before CSS
 
-1. **Seed** each run: run `openssl rand -hex 4` (or `date +%s`) and record the printed value in `.workspace/shared/brand.md` so a run is reproducible/regenerable ("re-roll" = new seed).
-2. **Archetype pool** — pick directions that differ on **≥2 axes simultaneously** (font FAMILY, layout SKELETON, density, base personality, motion). Don't reuse the same two fonts + purple every time. Seed → distinct pool selection. A non-exhaustive pool:
-   - *Editorial* — serif display, generous whitespace, asymmetric grid, restrained accent.
-   - *Neo-brutalist* — mono/grotesk, hard borders, high contrast, flat blocks, no shadow.
-   - *Soft-SaaS* — humanist sans, rounded-lg, tinted elevation, pastel accent (the prior house look — keep it, labelled, as one option, not the default).
-   - *Dense-utility* — compact scale, data-first tables, thin borders, small radius.
-   - *Expressive-gradient* — bold display, gradient mesh bg, large radius, motion-forward.
-   - *Minimal-mono* — one hue, type-led hierarchy, near-zero chrome.
-3. When showing **3 directions** at GATE 3, enforce they differ on font family AND layout skeleton AND base tone — reject a set where two look like siblings; re-roll one. This rule (and the no-default-fonts rule) applies only to a greenfield app or an explicit rework: when the app already has a design, the directions keep its fonts, palette and personality and differ only on layout skeleton, density and component choice, and a platform system font the chosen guideline set prescribes (Roboto, SF Pro, Segoe UI) is always allowed.
-4. Each direction is a **token set + one representative layout** (not 3 full apps). Only the chosen direction expands.
+A look is a decision about this product, not a draw from a list of styles. There is no seed and no archetype pool.
 
----
+1. **Ground.** In an existing app, the ground is the app: its tokens, components, screenshots and `brand.md`. In a greenfield app or a rework, the ground is the brief: who uses the screen, how often, on which device, to do what.
+2. **Write the direction, three lines, before any CSS:** purpose and audience; one typographic decision with its reason; one colour decision with its reason. Put the same three lines in `brand.md`.
+3. **Test each line.** Ask: would I write this line for any brief? "Clean, modern and friendly" fits everything, so it decides nothing. "Dense rows and tabular numbers, because agents compare 200 tickets a day" fits one product.
+4. **Build**, then **review** against the [review checklist](../../../lore/deep/design-principles.md#review-checklist).
 
-## 3. Light + dark = ONE design (ask #5)
+When the user asks to see another option, the second mockup differs in a way that follows from the brief (layout, density, which component carries the task), and its direction says which fact led to the difference. In an existing app the two share the app's fonts, palette and components. A platform system font the guideline set prescribes (Roboto, SF Pro, Segoe UI) is always allowed.
 
-Not two designs. Same layout, same spacing/type/radii/shapes/motion — only color & elevation tokens remap.
+The list of defaults to avoid is in [visual-companion.md](visual-companion.md), screen type 5.
 
-- **Structure is theme-agnostic:** all layout/spacing/type/component-shape rules live outside the token blocks and never change between themes.
-- **Dark is a tonal remap, not an inversion:** avoid pure `#000`. Base surfaces `#0b0b12 → #1c1c26`; **elevation by tint** (lighter surface = higher), since shadows barely read on dark. **Desaturate/brighten accents** one step for dark (`--c-accent-400` vs `-500`). **Borders** become low-alpha light (`rgba(255,255,255,.08–.12)`).
-- **Contrast:** verify text/bg ≥ WCAG AA (4.5:1 body, 3:1 large) in **both** maps.
-- **Toggle:** ship a `[data-theme]` switch in the preview so the user flips light↔dark on the *same* screen and sees it's the same design. Respect `prefers-color-scheme` for the initial value.
+## 3. Light and dark are one design
 
----
+The layout, spacing, type, radii and motion are the same in both. Only the colour tokens are re-pointed.
 
-## 4. Responsive (ask #3)
+- **Structure is theme-agnostic.** Layout, spacing, type and component-shape rules live outside the token blocks.
+- **Dark is a second value map, not an inversion.** Do not use pure `#000`. A surface that sits higher is lighter, because a shadow does not read on a dark background. The accent goes one step lighter and less saturated. Borders stay visible: check them against the surface.
+- **Contrast.** Text on its background is at least 4.5:1 in both maps (3:1 for large text). A control's edge is at least 3:1.
+- **Initial theme and switch.** Follow `prefers-color-scheme`; a `[data-theme]` attribute overrides it. Ship a light and dark switch in the mockup so the user sees both on the same screen.
 
-1. **Ask targets first** — at GATE 3, `AskUserQuestion` (multiSelect): *"Which viewports should this design target?"* → Phone / Tablet / Desktop / Wide (default Phone + Desktop). Record in `brand.md`.
-2. **Breakpoints** (mobile-first; `min-width`):
-   `--bp-phone:0 · --bp-tablet:640px · --bp-desktop:1024px · --bp-wide:1440px`.
-   Frame widths for preview: phone 390 · tablet 834 · desktop 1280 · wide 1600.
-3. **Same design across breakpoints** — one token-driven layout that reflows (grid `auto-fit`/`minmax`, fluid `--step-*` via `clamp()`), not separate designs per size. Mobile-first base + `@media (min-width:…)` enhancements.
-4. **Preview** each chosen viewport (multi-iframe harness or Playwright `browser_resize` captures); wait for fonts/animation before capture.
+## 4. Responsive
 
----
+1. **Viewports.** Read the app's breakpoints from its styles or config and use them. With none found, use phone and desktop. State the choice in the direction; do not ask. Record it in `brand.md`.
+2. **Breakpoints** (mobile-first, `min-width`): tablet 640px, desktop 1024px, wide 1440px. Preview widths: phone 390, tablet 834, desktop 1440, wide 1920 (the capture sizes in [capture.md](capture.md)).
+3. **One design across breakpoints.** One token-driven layout that reflows (grid `auto-fit` and `minmax`, a table that becomes a list). Not a separate design per size.
+4. **Check** each stated viewport for horizontal overflow before the mockup is shown.
 
-## 5. What lands in `.workspace/shared/` (handoff)
+## 5. What lands in `.workspace/shared/`
 
-- `brand.md` — chosen archetype, **seed**, token values (both themes), target viewports, breakpoints.
-- `design-tokens.css` — the emitted Tier-1 + Tier-2 token blocks (importable by real code).
-- `spec.md` — references the above so `/blueprint` → `/weave`/`/ward` build against the exact tokens (no re-inventing colors downstream).
+- `brand.md`: the three-line direction, the token values for both themes, the viewports and breakpoints, the guidelines applied.
+- `design-tokens.css`: the tier 1 and tier 2 blocks, importable by real code.
+- The spec references both, so `/blueprint`, `/weave` and `/ward` build against the exact tokens.

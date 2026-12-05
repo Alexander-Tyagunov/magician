@@ -1,79 +1,67 @@
 ---
 name: manifest
-description: Full autonomous SDLC; design, plan, implement, review and ship with 4 human approval gates
+description: Full SDLC run; design, plan, build, review and ship, with approval gates sized to the work
 disable-model-invocation: true
 argument-hint: "[one-sentence feature description]"
 ---
 
-# /manifest — Full Autonomous SDLC
+# /manifest — size the work, then deliver it
 
-The complete end-to-end development flow. Four human gates. Everything else runs autonomously.
+The entry for new work. Measure the size of the request, take the smallest path that fits, and stop only at the gates that size allows. Size classes, paths and the gate budget: [lore/gates.md](../../lore/gates.md).
 
-**Autonomy is the point: gather → plan → memorize → execute.** The human approves the gates below, **not each file read.** Ground via `kg` (not broad grep), memorize the plan + requirements + `kg` pointers + standards to `.workspace/`, and execute the whole plan without stopping to ask about individual reads/searches — Claude Code's built-in read-only commands never prompt, and anything else prompts once unless the user runs in auto mode or approves it. The gates you stop on are writes/commit/push/PR/ticket/destructive ops. If you're bombarding the owner with "can I read this?" the run is broken. See [lore/autonomy.md](../../lore/autonomy.md).
+For work on an **existing** feature (recreate it in another app, swap the vendor behind it, redesign it), use `/transmute`. It reads the existing feature first and then drives the same spine behind a parity contract.
 
-`/manifest` is the **greenfield** entry (build something new). For **brownfield** work — recreate an *existing* feature in another app, or change one in place (swap the vendor behind the scenes, redesign, add a capability) — use **`/transmute`**, which comprehends the existing feature first and then drives the same delivery spine (conjure → blueprint → weave → gateways → seal) behind a parity contract.
+**Autonomy.** Gates: scope (L); design brief or spec, mockup (UI) and plan (M, L); ship summary (S, M, L). Everything else runs without asking. See [lore/autonomy.md](../../lore/autonomy.md).
 
-Prefer the latest model. Effort: `medium` for implementation turns, `high` for certify/review/security turns (`xhigh` for a big feature's design/review; `max` only as a frontier opt-in); on Bedrock/Vertex/gateways hold one level (a change drops the cache). See [lore/models.md](../../lore/models.md).
+**No plan mode.** The spec and plan phases write files, and plan mode blocks writes. The workspace documents are the plan. Do not enter plan mode for this run ([references/phase-notes.md](references/phase-notes.md#plan-mode)).
 
-## Gates (Human Approval Required)
-
-```
-GATE 1: Scope approval
-GATE 2: Spec approval (after /conjure)
-GATE 3: Plan approval (after /blueprint)
-GATE 4: PR title and final go-ahead (before /seal)
-```
+Model and effort: the latest model; `medium` for implementation turns, `high` for verify and review turns ([lore/models.md](../../lore/models.md)).
 
 ## Process
 
-**Plan mode for Phases 0–2 (recommended when interactive).** When the main agent has `EnterPlanMode`, enter plan mode before Phase 0 and **exit it (`ExitPlanMode`) before Phase 3**: plan mode blocks writes. A dispatched `/manifest` has no plan mode and runs as before. Caveats: [references/phase-notes.md](references/phase-notes.md#plan-mode-for-phases-02).
+### Phase 0: Triage
 
-### Phase 0: Scope Triage [GATE 1]
-1. Ask: "What do you want to build?" (one sentence description). **End your turn. Wait for their answer before assessing anything.**
-2. Assess scope — is this one coherent feature or multiple independent subsystems? When `.workspace/shared/north-star.md` exists, read it and check the feature against it. Say so when the feature does not serve it.
-3. If too large: help decompose into sub-features, each with its own /manifest cycle
-4. Present scope to user, then gate with **AskUserQuestion** — options: **Approve** (proceed to Phase 1), **Revise scope** (adjust the boundaries first), **Split into sub-features** (too big — decompose into separate /manifest cycles). **End your turn at the call; wait for the choice.** Treat a free-form "yes / approved / looks good" as Approve; proceed to Phase 1 only on Approve.
-   - On Approve, write the intent file `.workspace/shared/intents/<date>-<feature>.md` from the scope dialogue (format: [references/phase-notes.md](references/phase-notes.md#intent-file-phase-0)). It is committed with the spec, and `/seal` quotes it in the PR body.
+1. **Take the request from `$ARGUMENTS`.** Only when it is empty, ask "What do you want to build?" in plain text and end the turn.
+2. **Measure, do not ask.** Read the request, then run `kg blast` or a grep on what it names: how many files, roughly how many lines, is there UI, is there an open behaviour question. Apply the risk bump (auth, payments, a migration, data deletion, a public API move the work up one class). When `.workspace/shared/north-star.md` exists, read it and say so when the request does not serve it.
+3. **State the verdict in one line and continue in the same turn.** Example: `Medium: 6 files, 1 new endpoint, UI. Design brief, then plan.` The user overrides by saying so ("treat it as small", "full process"). Do not ask the user to confirm the class.
+4. **Take the path for the class:**
 
-### Phase 1: Design [GATE 2]
-5. Run /conjure — full design dialogue
-   - First, if the feature needs external research (library choice, prior art, API capabilities), run /magic — it saves findings to `.workspace/shared/research/`, which /conjure then reads. Optional; skip when the design is well understood.
-6. Write spec to `.workspace/shared/specs/`
-7. Gate with **AskUserQuestion** — options: **Approve spec** (proceed to planning), **Request changes** (revise the spec first). **End your turn at the call; wait for the choice.** A free-form "approved / looks good" counts as Approve.
+| Class | Path | Stops |
+|---|---|---|
+| XS | Make the change, run the check that covers it, report in two lines. No skill, no workspace file. | none |
+| S | Ground with `kg` or a grep, `/ward` inline, `/certify` once, report. Stay on the current branch. Run `/seal` only when the user asks to ship. | ship summary, on request |
+| M | Phases 1 to 5. | design brief, mockup (UI), plan, ship summary |
+| L | Scope gate below, then phases 1 to 5. | scope, spec, mockup (UI), plan, ship summary |
 
-### Phase 2: Planning [GATE 3]
-8. Run /blueprint — create the task plan with its parallelism map
-9. /blueprint writes `plan.json` and renders `plan.md` (what /orchestrate executes), `plan.html` (the walkthrough) and `plan.workflow.js` into `.workspace/shared/plans/<date>-<feature>/`, then serves the page live (local companion, or a Claude Artifact) when it can
-10. **GATE 3 happens where the page is.** When /blueprint runs its live loop, the reviewer's **Approve plan** on the page is the gate: /blueprint prints its Completion Signal only after `plan.approved`, and `plan.rejected` returns this run to GATE 2 (revise the spec with /conjure, then plan again) — do not add a second chat gate on top. When the page is static or the loop paused ("Plan review paused"), gate with **AskUserQuestion** — options: **Approve plan** (proceed to Phase 3), **Request changes** (revise the plan first). **End your turn at the call; wait for the choice. Do NOT proceed to Phase 3 until Approve arrives.** A free-form "approved / looks good" counts as Approve.
+5. **Scope gate, L only.** Show the scope and the decomposition into sub-features. Then call **AskUserQuestion** with header: "Scope" and options: **Approve** (one spec and one plan cover every sub-feature), **First part only** (deliver the first sub-feature now and list the rest as out of scope). End the turn at the call. A free-form "yes" is Approve. A change request arrives as free text: apply it and show the scope again.
+   - On approval, write the intent file `.workspace/shared/intents/<date>-<feature>.md` (format: [references/phase-notes.md](references/phase-notes.md#intent-file-l-only)). `/conjure` commits it with the spec, and `/seal` quotes it in the PR body. M work has no intent file.
 
-### Phase 3: Isolation [GATE 3.5]
-(Leave plan mode here if you entered it — the rest of the run writes files.)
-11. Propose a branch name derived from the feature (e.g. `feature/<kebab-case-name>`). Gate with **AskUserQuestion** — options: **Create worktree** (isolate on branch `feature/<name>`), **Work in current branch** (no worktree). **End your turn at the call; wait for the choice.**
-    - On **Create worktree**: run `/portal <name>` — passes the name directly, no re-prompting
-    - On **Work in current branch**: note "working in current branch" and continue
+### Phase 1: Design (M, L)
 
-### Phase 4: Implementation
-12. **Proceed immediately after Phase 3 without waiting.** Run /orchestrate — it runs the plan's `plan.workflow.js` as one Workflow when present (the `Workflow` approval prompt applies), else executes the waves with parallel agents where safe, sequential where required. For a large multi-item plan (many tickets/features/files), prefer **/weave** to deliver them as one native Workflow with guardrails (TDD per unit, kg grounding, certify, multi-lens review + adversarial verify). For a long **unattended** run, pair with **`/goal`** so Claude keeps driving across turns until the completion condition holds.
-13. /ward discipline enforced throughout (TDD)
+6. When the design depends on outside facts you do not have (a library choice, an API's limits), run `/magic` first. Skip it otherwise.
+7. Run `/conjure`. Its approval is the spec approval: **Design brief** for M, **Spec** for L, plus the mockup gate when there is UI. Do not ask about the spec again here.
 
-### Phase 5: Verification
-14. Run /certify — tests, types, lint, build, evidence collected
+### Phase 2: Plan (M, L)
 
-### Phase 6: Review
-15. Run /scrutinize — 3 specialist reviewers in parallel, then fix critical/high findings (review + remediation are one skill)
+8. Run `/blueprint`. Its plan approval is the only plan gate, on the page or in chat, and it carries the branch line (the default from `.workspace` prefs, else a worktree named from the feature; the user says so to stay on the current branch). A rejected plan returns this run to step 7.
+9. After approval, run `/portal <name>` when the approved branch line names a worktree. No question here.
 
-### Phase 7: Ship [GATE 4]
-16. Run /certify again — clean state after review fixes
-17. Present the proposed PR title, then gate with **AskUserQuestion** — options: **Approve & create PR** (proceed to /seal with this title), **Revise title** (edit it first), **Cancel** (stop before shipping). **End your turn at the call; wait for the choice.** Treat a free-form "approved / ship it" as Approve; proceed to /seal only on Approve.
-18. Run /seal — simplify, commit, PR, watch CI, merge
+### Phase 3: Build
 
-## Autonomous Continuation
+10. Run `/orchestrate` on the approved plan. It does not ask for the plan again, and it picks the engine by size: inline `/ward` cycles, waves, or the plan's Workflow. For an L run with many similar units, use `/weave` on the plan folder. `/ward` discipline (TDD) holds throughout. For a long unattended run, pair with `/goal`.
 
-After each sub-skill completes and prints its completion signal, **immediately proceed to the next phase**. Do not stop and ask "should I continue?" unless the phase is a defined GATE. Blueprint ending with "Run /orchestrate…" is a signal it is done — manifest continues autonomously from there.
+### Phase 4: Verify and review
 
-## Reporting
+11. Run `/certify`: tests, types, lint, build, with evidence.
+12. Run `/scrutinize`. It fixes Critical and Important findings and reports after. When it changed code, run `/certify` again.
 
-After each phase, brief status: "Phase N complete: <what happened>. Starting Phase N+1."
+### Phase 5: Ship
+
+13. Run `/seal`. Its ship summary (title, body, branch, what gets pushed) is the only gate before anything leaves the machine. Do not ask about the PR title here. `/seal` stages the spec and plan documents with the feature.
+
+## Continuation
+
+When a sub-skill finishes, start the next phase in the same turn. Stop only at a gate named above, a write gate, or a blocker. After each phase print one line: `Phase N done: <what happened>.`
 
 ## Obstacles
 
@@ -81,4 +69,4 @@ Every dispatched skill or agent returns an Obstacles block on a non-clean run. R
 
 ## Completion Signal
 
-"Manifest complete. Feature shipped. Chronicle records this session at stop (unless session history is turned off)."
+"Manifest complete (<class>): <what was built>. <Shipped as PR <url> | Verified, not shipped>. Stops: <n>."

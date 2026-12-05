@@ -1,10 +1,10 @@
 # almanac — optional extras (step 9)
 
-Step 9 of [`../SKILL.md`](../SKILL.md) offers three extras. Write only the ones the user selects. Never overwrite a file that exists. Never install a hook or change a settings file: magician writes no user settings.
+The setup call of [`../SKILL.md`](../SKILL.md) lists three extras. Write only the ones the user selected. Never overwrite a file that exists. Never install a hook or change a settings file: magician writes no user settings.
 
 ## North star
 
-Write `.workspace/shared/north-star.md` with one paragraph of 120 words or fewer. Ask the user for it, or draft it from the README and let the user correct it. The paragraph says what the project is for, who it serves, and the one outcome that shows it works.
+Write `.workspace/shared/north-star.md` with one paragraph of 120 words or fewer. Draft it from the README and the repository, show it in the closing message, and change it when the user says so. Do not ask for it in a separate question. With no README to draw on, write the template with its placeholder and say so. The paragraph says what the project is for, who it serves, and the one outcome that shows it works.
 
 ```markdown
 # North star
@@ -101,4 +101,4 @@ On Codex, local hooks live in `hooks.json` under `<repo>/.codex/`, use the same 
 Print these hints in chat and write nothing:
 - Claude Code exports OpenTelemetry metrics, cost and tokens included, when the user turns on its telemetry setting. Set `OTEL_RESOURCE_ATTRIBUTES` (for example `team=payments,project=<repo>`) so the cost of each team and project shows up as its own series.
 - `claude plugin details magician` prints magician's always-on token cost and the cost of each skill when invoked.
-- `/weave` and `/orchestrate` report the session cost delta in their completion line when a cost source is available: the file `~/.claude/magician/status/<session id>.cost` (`$MAGICIAN_HOME/status/` when that is set), which the magician status line writes from the cost Claude Code passes it, or the status band of the experimental mod. With neither, they omit the cost. They never estimate it.
+- `/weave` and `/orchestrate` report the session cost delta in their completion line when a cost source is available: the file `~/.claude/magician/status/<session id>.cost` (`$MAGICIAN_HOME/status/` when that is set), which the magician status line writes from the cost Claude Code passes it, or the status band of the HUD plugin when it is installed. With neither, they omit the cost. They never estimate it.

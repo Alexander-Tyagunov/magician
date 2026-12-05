@@ -7,12 +7,12 @@ conserving its behavior, not its environment.
 
 ## B1 (PORT) — target-app fit
 
-Point `kg` at the **target** repo (`kg check` there, offering `kg init` if it isn't indexed and building only on the user's yes, then `kg query`/`kg neighbors` for the
+Point `kg` at the **target** repo (`kg check` there; with no index, search with `grep` and say in one line that `kg init` would help; then `kg query`/`kg neighbors` for the
 insertion area). Map the **target seam**: where the feature plugs in (routes/screens, data layer,
 config, auth), what already exists to reuse, and what conventions the target imposes (stack, patterns,
 design tokens). Record it in `<change_plan_seed><weave_shape>` and the parity contract's `<boundary>`.
 
-## B2 (PORT) — upgrade decision  (AskUserQuestion)
+## B2 (PORT) — upgrade decision (a recommendation in the contract)
 
 The source feature may be built on an old vendor/library version — porting is the moment to consider
 upgrading. Via `/magic` + context7 (queries keyed on the **public vendor name/version only**):
@@ -20,7 +20,9 @@ upgrading. Via `/magic` + context7 (queries keyed on the **public vendor name/ve
 - breaking changes / migration cost / API deltas between them;
 - a recommendation with the trade-off (parity-fast vs upgraded-but-more-work).
 
-Present it — **don't silently default to parity**. Record the choice in `<upgrade_decision>`. If the
+Do not ask about it on its own. Write the recommendation and its trade-off into `<upgrade_decision>`,
+and offer the other choice ("Port as is", or the upgrade) as the alternative on the contract approval.
+**Never default to parity without saying so.** If the
 user upgrades, the behavioral golden still defines "correct" (the feature must behave the same for the
 user even on the newer vendor), and the migration notes go into the blueprint.
 
@@ -36,7 +38,8 @@ State this split in `<parity_contract>` so the loop terminates.
 ## Delivery (PORT)
 
 Follow [delivery.md](delivery.md): `/conjure` if the port needs its own UI (else reuse the target's
-design system), `/blueprint`, optional `/jira`, then `/weave` with the parity loop. There is no
+design system; only its mockup gate shows), `/blueprint` (its plan approval carries the branch line),
+`/jira` on request, then `/weave` with the parity loop. There is no
 strangler/cutover here (nothing to replace in the target) — but G6 rollback still applies: the ported
 feature ships behind a flag so it can be disabled cleanly.
 

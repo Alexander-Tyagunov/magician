@@ -5,11 +5,11 @@ Detail for `/chronicle consolidate`, `/chronicle lessons` and `/chronicle clear 
 ## Consolidate
 
 1. Run `ctx consolidate`. Its first line is the learnings count. It then lists recurring learnings, and one "clean / blocked" line per agent or skill from `.workspace/local/obstacles.jsonl` (the `subagent-stop` hook writes a CLEAN or BLOCKED/DEGRADED row per finished agent; `.workspace/local/certify-history.jsonl` is read when present).
-2. Offer to promote each high-frequency learning to the global references. Confirm each one.
+2. List the high-frequency learnings as candidates for the global references. Promote only the ones the user names, through one save gate for all of them (SKILL.md, Process step 3).
 3. Trust is per task type. `ctx consolidate` names the agents with 5 or more clean runs and no blocked run (`--min N` changes the 5). Suggest `/almanac` permission rules only for those. For every other agent, say that prompts stay on.
 4. Read the reviewer memories (below).
 
-**Reviewer memories (part of `consolidate`).** The `reviewer`, `sentinel` and `simplifier` agents keep project memory, so Claude Code writes a `MEMORY.md` for each under `.claude/agent-memory/<agent>/` (or `.claude/agent-memory-local/<agent>/` for a `memory: local` copy). Glob both folders and Read each `MEMORY.md` that exists. An entry is a finding class seen at least twice, with both `file:line` locations. For each entry, offer a lint rule or one line in `CLAUDE.md` (Anthropic's move for a recurring finding), gated with **AskUserQuestion** (Add / Skip), and write only on Add. `/chronicle` never edits the memory files and never copies them to the global store, because they can name project files (rules: [`lore/deep/review.md#reviewer-memory`](../../../lore/deep/review.md#reviewer-memory)).
+**Reviewer memories (part of `consolidate`).** The `reviewer`, `sentinel` and `simplifier` agents keep project memory, so Claude Code writes a `MEMORY.md` for each under `.claude/agent-memory/<agent>/` (or `.claude/agent-memory-local/<agent>/` for a `memory: local` copy). Glob both folders and Read each `MEMORY.md` that exists. An entry is a finding class seen at least twice, with both `file:line` locations. For each entry, print the lint rule or the one line for `CLAUDE.md` that would prevent it (Anthropic's move for a recurring finding). Print the suggestions as text and ask nothing: the user adds a line by saying so. `/chronicle` never edits the memory files and never copies them to the global store, because they can name project files (rules: [`lore/deep/review.md#reviewer-memory`](../../../lore/deep/review.md#reviewer-memory)).
 
 ## Lessons
 

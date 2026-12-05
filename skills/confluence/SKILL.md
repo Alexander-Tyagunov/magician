@@ -9,9 +9,9 @@ argument-hint: "[page URL/id · 'search …' · space · 'create …' · setup]"
 
 > **Bundled command:** if `confluence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/confluence` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), or magician's connection settings can't be entered (Cowork doesn't ask for them), suggest a Confluence connector instead if the user has one.
 
-Work with Confluence through the plugin's **`confluence` helper** (on PATH when magician is enabled). It calls the Confluence REST API over HTTPS using the connection settings from magician's plugin configuration, one short command per call, and handles auth, retries, pacing, and caching for you, so there's no need to build HTTP requests by hand. This skill pre-approves the read commands (`whoami`, `get`, `search`/`cql`, `children`, `comments`, `raw GET`); writes (`raw POST|PUT`) ask for approval.
+Work with Confluence through the plugin's **`confluence` helper** (on PATH when magician is enabled). It calls the Confluence REST API over HTTPS with the connection settings from magician's plugin configuration, one short command per call, and handles auth, retries, pacing and caching. This skill pre-approves the read commands (`whoami`, `get`, `search`/`cql`, `children`, `comments`, `raw GET`); writes (`raw POST|PUT`) prompt.
 
-This skill uses the bundled `confluence` CLI. If the user prefers another installed Confluence integration, use that. Workflow subagents have `confluence` on PATH whenever you do.
+If the user prefers another installed Confluence integration, use that. Workflow subagents have `confluence` on PATH whenever you do.
 
 - **CQL patterns, page-id rules, raw REST shapes** → [reference.md](reference.md)
 - **Content formats (storage / wiki), macros** → [authoring.md](authoring.md)
@@ -24,9 +24,9 @@ Trigger phrases: "check/read/open confluence", "search confluence", "summarize t
 
 ## Phase 0 — Check access & opt-out
 
-Run **`confluence whoami`**. If it prints your name → connected. If it says config is missing or not loaded → follow [setup.md](setup.md); on connection error → surface it (VPN / base URL), don't retry blindly.
+Run **`confluence whoami`**. A name: connected. Config missing or not loaded: follow [setup.md](setup.md). A connection error: report it (VPN / base URL) and do not retry blindly.
 
-**Opt-out (respect it):** if the user previously opted out of Confluence ([lore/integration-prefs.md](../../lore/integration-prefs.md)) and this run came from a *proactive* suggestion, stay silent. A **direct** request overrides and clears the opt-out. If the user says they don't use Confluence or declines setup with "don't ask again", record the opt-out.
+**Opt-out (respect it):** if the user previously opted out of Confluence ([lore/integration-prefs.md](../../lore/integration-prefs.md)) and this run came from a *proactive* suggestion, stay silent. A **direct** request overrides and clears the opt-out. If the user says they don't use Confluence, record the opt-out.
 
 ## Commands (use the CLI)
 
@@ -43,16 +43,20 @@ Run **`confluence whoami`**. If it prints your name → connected. If it says co
 
 The page id comes from the URL (`…/pages/<id>/…` or `viewpage.action?pageId=<id>`). Request bodies for create/update and CQL examples are in [reference.md](reference.md).
 
-**Reads fetch the whole record — no silent truncation.** `get … body`, `comments`, and `raw` return the full page/thread/resource, so you never work off half an article. `body` is block-aware readable text (headings, list items, table cells, decoded entities preserved); use `storage` when you need the exact XHTML to edit or to inspect macros. The optional `CONFLUENCE_BODY_MAX` / `CONFLUENCE_RAW_MAX` environment settings take a char count if the user deliberately wants shorter output.
+**Reads fetch the whole record — no silent truncation.** `get … body`, `comments`, and `raw` return the full page/thread/resource. `body` is block-aware readable text (headings, list items, table cells, decoded entities preserved); use `storage` when you need the exact XHTML to edit or to inspect macros. The optional `CONFLUENCE_BODY_MAX` / `CONFLUENCE_RAW_MAX` environment settings take a char count if the user deliberately wants shorter output.
+
+## Autonomy
+
+Gates: each write (create, update, comment, label), confirmed one by one. Everything else runs without asking.
 
 ## Writes — confirm every one
 
 <HARD-GATE>
-Before any create / update / comment / label (all via `confluence raw <POST|PUT> …`): show the **full proposed change** (target + new content; a diff for edits) and wait for an explicit "yes". Per-action gate. Reads need no confirmation. Never overwrite a shared page silently.
+Before any create / update / comment / label (all via `confluence raw <POST|PUT> …`): show the **full proposed change** (target + new content; a diff for edits), then call **AskUserQuestion** with header: "Page write" and options: **Send it** (make exactly this change), **Cancel** (send nothing). A free-form "yes" is **Send it**. One gate per action, never a standing approval. Reads need no confirmation. Never overwrite a shared page silently.
 </HARD-GATE>
 
-- Titles are **unique per space** — `confluence search` first; **update if it exists, else create**.
-- `update` replaces the whole body — pass the full intended content and bump the version with a message (see [reference.md](reference.md)). If authoring needs research, invoke **`/magic`** first.
+- Titles are **unique per space**: `confluence search` first; **update if it exists, else create**.
+- `update` replaces the whole body: pass the full intended content and bump the version with a message (see [reference.md](reference.md)). If authoring needs research, invoke **`/magic`** first.
 
 ## Security
 
@@ -78,5 +82,3 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 ## Completion Signal
 
 > "Confluence: <what was read/created/changed> — <title + URL>."
-
-Need external grounding before authoring → `/magic`.

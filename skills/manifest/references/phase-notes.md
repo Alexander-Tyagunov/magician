@@ -1,37 +1,34 @@
 # /manifest — phase notes
 
-## Plan mode for Phases 0–2
+Read the section a `/manifest` step links to. Each section stands alone.
 
-Use plan mode when `/manifest` runs in an interactive session and the main agent has the `EnterPlanMode` tool. Phases 0–2 only read, research and write workspace documents. Claude Code re-injects a plan-mode plan after compaction.
+## Plan mode
 
-1. Enter plan mode before Phase 0.
-2. Exit it with `ExitPlanMode` before Phase 3. Plan mode blocks writes, so the worktree, the implementation and every later phase run outside it.
+Do not enter plan mode for a `/manifest` run, and do not suggest it.
 
-Caveats:
-- `ExitPlanMode` goes through the normal permission prompt ("Yes, and use auto mode" / "Yes, manually approve edits" / "No, keep planning").
-- Under `useAutoModeDuringPlan`, the classifier approves shell commands in plan mode.
-- Neither tool exists inside a subagent or in `-p`. A dispatched `/manifest` skips plan mode and runs the phases as before.
-- Plan mode changes when writes are allowed, not what is produced. The spec and plan files are the deliverables either way.
-- The Phase 0 intent file is a workspace document. In plan mode, write it right after `ExitPlanMode`, before Phase 3 starts. That is after `/conjure`'s GATE 4 commit, so that commit does not carry it. `/seal` step 4 (`git add -A`) stages it with the feature, and the PR body still links it.
+- Plan mode blocks writes. The design and plan phases write the spec, the plan folder and the design screens, so plan mode would block the phases themselves.
+- The workspace documents are the plan. The spec under `.workspace/shared/specs/` and the plan folder under `.workspace/shared/plans/` survive compaction, and the next phases read them by path.
+- When the session is already in plan mode, say in one sentence that this run writes workspace files and ask the user to leave plan mode. Then start at Phase 0.
+- An XS or S change needs neither plan mode nor workspace documents.
 
-## Intent file (Phase 0)
+## Intent file (L only)
 
-Write the intent file after GATE 1 approves the scope. `/manifest` has no `allowed-tools`, so this write goes through the normal permission prompt. Path: `.workspace/shared/intents/<YYYY-MM-DD>-<feature>.md`, with `<feature>` in kebab-case. It is committed with the spec in `/conjure`'s GATE 4 commit. In plan mode it is written later and `/seal`'s commit stages it ([plan mode](#plan-mode-for-phases-02)).
+Write the intent file after the user approves the scope. M, S and XS work has no intent file: the spec's Goal line carries the intent. `/manifest` has no `allowed-tools`, so this write goes through the normal permission prompt. Path: `.workspace/shared/intents/<YYYY-MM-DD>-<feature>.md`, with `<feature>` in kebab-case. `/conjure` commits it with the spec after the spec approval.
 
 ```markdown
 # Intent: <feature>
 
 **Date:** <YYYY-MM-DD>
 **Intent:** <one sentence: who gets what, and why>
-**In scope:** <bullets from the approved scope>
+**In scope:** <bullets from the approved scope, one per sub-feature>
 **Out of scope:** <bullets, or "none stated">
 **Success looks like:** <1–3 checkable outcomes>
 **North star:** <one line on how this serves .workspace/shared/north-star.md, or "no north star recorded">
 ```
 
 Rules:
-- Write only what the scope dialogue settled. Do not add requirements.
-- On **Revise scope**, update the same file. On **Split into sub-features**, write one intent file per sub-feature.
+- Write only what the scope approval settled. Do not add requirements.
+- When the user changes the scope, update the same file. On **First part only**, move the other sub-features to **Out of scope**.
 - `/seal` copies the Intent line into the PR body.
 
 ## Obstacles roll-up

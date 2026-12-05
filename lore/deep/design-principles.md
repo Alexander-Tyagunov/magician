@@ -293,39 +293,37 @@ Follow the two-tier model in `skills/conjure/references/design-tokens.md`; it ma
 Rules that follow from all three systems:
 
 - **Tier 1 is named by value, tier 2 by role.** Components reference only `var(--semantic-name)`; a raw hex or `--c-*` inside component CSS is a bug (the self-check grep in design-tokens.md).
-- **Dark mode is the second map of tier 2** on `[data-theme="dark"]`: same names, re-pointed to other primitives. Surfaces get lighter as they rise (Material tiers, Fluent background1-6 reversed), accents go one step lighter and less saturated (Material tone 40 -> 80, the `--c-accent-400` rule), borders become low-alpha light, shadows give way to tint.
+- **Dark mode is the second map of tier 2** on `[data-theme="dark"]`: same names, re-pointed to other primitives. Surfaces get lighter as they rise (Material tiers, Fluent background1-6 reversed), accents go one step lighter and less saturated (Material tone 40 -> 80), borders stay visible against the surface, shadows give way to tint.
 - **Add role groups as the mockup needs them,** in this order and with these names so later skills can rely on them: status (`--success`, `--warning`, `--danger`, `--info` and their `-bg` variants), state layers (`--hover`, `--pressed` as alpha overlays of `--text` at 8%/10%), `--focus` ring colour plus `--focus-ring-width` 2px, `--radius-control` / `--radius-container`, `--dur-fast/normal/slow` (100/200/300ms) and `--ease-in/out/standard`.
-- **Type roles are tokens too:** `--font-display`, `--font-sans`, `--font-mono` plus the fluid `--step-*` scale; map them to platform role names in the spec (e.g. `--step-3` = Material headline-small = Apple Title 2 = Fluent title3).
+- **Type roles are tokens too:** `--font-sans`, `--font-mono` (a `--font-display` only when the direction calls for a second family) plus the `--step-*` scale; map them to platform role names in the spec (e.g. `--step-3` = Material headline-small = Apple Title 2 = Fluent title3).
 - **Spacing stays on one grid:** 4px (Material, Fluent) or 8pt rhythm with 4pt half-steps (Apple); `--space-N` values must be multiples of it.
 - **Density and viewport are parameters, not themes:** breakpoints (`--bp-tablet` 640, `--bp-desktop` 1024, `--bp-wide` 1440) and an optional `[data-density="compact"]` map that only shrinks `--space-*` and control heights.
 - **Emit the file** to `.workspace/shared/design-tokens.css` and reference it from `brand.md` and `spec.md` so `/blueprint`, `/weave` and `/ward` build against the exact names.
 
 ## Review checklist <a id="review-checklist"></a>
 
-Run before a mockup or design proposal is shown. Each item is pass/fail; note the failing number in the gate message. Items 1-2 are gates: if they fail, stop and fix before judging the rest.
+Run before a mockup or design proposal is shown. Each item is pass or fail; name the failing numbers in the message that presents the mockup. Items 1-2 are gates: if one fails, stop and fix it before judging the rest. Items 1-13 check hygiene. Items 14-18 check intent: a screen can pass all of 1-13 and still be a generic template.
+
+Hygiene
 
 1. **Existing-app consistency.** The mockup reuses the host app's tokens, components, typography and navigation. New tokens appear only when none exist, or a visual rework was requested explicitly.
-2. **Platform idiom match.** Navigation, modals, buttons and lists follow the target's system (Material 3 / Apple HIG / Fluent 2 per the sections above); no cross-platform borrowing (FAB on iOS, iOS tab bar on Windows, hamburger drawer as primary nav on iPhone).
+2. **Platform idiom match.** Navigation, modals, buttons and lists follow the target's system (Material 3 / Apple HIG / Fluent 2 per the sections above); no cross-platform borrowing (FAB on iOS or on a desktop review page, iOS tab bar on Windows, hamburger drawer as primary nav on iPhone).
 3. **Token discipline.** Component CSS references semantic tokens only; no raw hex/rgb or tier-1 names outside the token blocks.
 4. **Text contrast >= 4.5:1** for body text in both light and dark maps; large text (>= 24px regular / 18.7px bold) >= 3:1.
 5. **UI contrast >= 3:1** for control boundaries, icons, focus rings and state indicators against adjacent colours.
-6. **Target sizes:** 44x44pt (Apple), 48x48dp (Material), 24px pointer / 44px touch (Fluent); >= 8px between adjacent targets.
-7. **Type scale uses named roles** (display/headline/title/body/label, or the HIG/Fluent equivalents), body at the platform default (17pt / 14-16sp / 14px), nothing below the platform minimum (11pt / 12sp / 10px), weights no lighter than Regular for small text.
-8. **Spacing on the grid:** every margin, gap and padding is a multiple of 4 (or the app's own base); page margins match the platform (16/24dp, 16/20pt, 16-24px).
-9. **Every interactive element shows all states:** default, hover, focus, pressed, selected, disabled; forms add error; async views add loading, empty and error screens.
-10. **Focus is visible** (ring >= 2px, 3:1 against background) and never removed; Tab order matches reading order.
-11. **Responsive classes covered** for each target viewport chosen at GATE 3 (phone 390 / tablet 834 / desktop 1280 / wide 1600) and the navigation component changes with window class, not device.
-12. **Dark mode parity:** the dark map is the same layout with re-pointed tokens; surfaces rise by tint, accents one step lighter, no pure #000, contrast re-verified.
-13. **Motion durations** within the platform range (Material 50-400ms user-triggered, Apple ~0.2-0.35s springs, Fluent 100-500ms with page transitions 300-400ms, never above 500ms), entrances decelerate, exits accelerate.
-14. **Reduced motion honoured:** slides, zooms and container transforms degrade to fades; no auto-playing loops.
-15. **RTL and localisation:** layout mirrors (leading/trailing, not left/right); labels tolerate ~30% longer strings and German/Finnish compound words without truncating critical text; numerals and media controls stay unmirrored.
-16. **Font scaling:** layout reflows at 200% (Dynamic Type AX sizes, Android font scale 2.0, Windows 225%) with no clipped or overlapping text.
-17. **Accessibility names:** every icon-only control, image and form field has a label; decorative images are marked hidden; compound rows read as one element with state.
-18. **Keyboard navigation:** all actions reachable by keyboard, Escape closes transient surfaces and returns focus to the trigger, arrow keys work inside menus/tabs/grids.
-19. **One primary action per view** (one filled/prominent/primary button, one FAB at most); destructive actions styled as such and never the default.
-20. **Navigation limits:** 3-5 top-level destinations; back/up is where the platform puts it; deep links land on a screen with a way back.
-21. **Dialog hygiene:** titles are questions or statements of the action, 2-3 buttons, confirming action in the platform's position, cancel always present and reachable.
-22. **Colour is never the only carrier** of status, selection or interactivity; icon, text or shape backs it up.
-23. **Material/elevation sanity:** no glass-on-glass (Apple), no shadow-only elevation in dark mode (Material), Mica/Acrylic once per window and only on the right layer (Fluent).
-24. **Density consistent** across the surface (one of compact/default/comfortable or Fluent small/medium/large).
-25. **Handoff artefacts present:** `brand.md` (archetype, seed, viewports), `design-tokens.css` (both maps), and the spec references the exact token and component names used in the mockup.
+6. **Target sizes:** 44x44pt (Apple), 48x48dp (Material), 24px pointer / 44px touch (Fluent and the web); >= 8px between adjacent targets.
+7. **Every interactive element shows all states:** default, hover, focus, pressed, selected, disabled; forms add error; async views add loading, empty and error screens.
+8. **Focus is visible** (ring >= 2px, 3:1 against background) and never removed; Tab order matches reading order; every choice is a real control, reachable by keyboard.
+9. **Responsive classes covered** for each viewport stated in the direction (phone 390 / tablet 834 / desktop 1440 / wide 1920), with no horizontal overflow, and the navigation component changes with window class, not device.
+10. **Dark mode parity:** the dark map is the same layout with re-pointed tokens; surfaces rise by tint, accents one step lighter, no pure #000, contrast re-verified.
+11. **Reduced motion honoured:** slides, zooms and container transforms degrade to fades; no auto-playing loops.
+12. **One primary action per view** (one filled/prominent/primary button, one FAB at most); destructive actions styled as such and never the default.
+13. **Colour is never the only carrier** of status, selection or interactivity; a word, an icon or a shape backs it up.
+
+Intent
+
+14. **Decoration carries information, or it is removed.** For each gradient, shadow, icon, glyph, rule, tint and animation, name the fact it tells the user. With no fact to name, delete it.
+15. **Copy is sentence case and specific.** Headings and buttons say what this screen is and what happens ("Export 2,500 rows", not "Get started"). Real labels and realistic data, no placeholder text, no exclamation marks, no emoji as icons. Quantities are numbers with units.
+16. **Hierarchy has one top.** One accent colour, used for the primary action and the current selection only. One element is clearly the most prominent, and it is the one the user came for. At most six text sizes and two weights.
+17. **Density fits the task.** The first viewport shows the real content, not a banner or an introduction. Three or more like items with three or more attributes are a table or a list, not a grid of cards. No container inside a container inside a container.
+18. **Not the default.** Compare with the defaults to avoid in `skills/conjure/references/visual-companion.md` (screen type 5). Each one present is justified by a line of the written direction, or removed. Then ask: would this screen look the same for a different product? If yes, the direction is not in it yet.

@@ -39,6 +39,9 @@ N. **[Important]** <title> — `file:line`
 ### Pre-existing
 - **[Pre-existing]** `file:line` — <one-liner; code the change did not touch, reported once, not counted against the author>
 
+### Cleanup
+<one line, only when there are candidates: "N cleanup candidates (reuse, simplification, efficiency) are not findings; `/simplify` reviews and applies them." Leave the `/simplify` clause out when the session does not have it.>
+
 ### ✅ Dropped (false positives)
 <candidates considered and refuted in verification, one line each + why — e.g. "X looked unguarded but the caller validates at Y.">
 
@@ -55,14 +58,15 @@ Rules:
 - The **count line** is the first line of the report, directly under the heading and before the verdict. The Completion Signal at the end repeats it; it never replaces it. The verdict and the findings follow it. Before remediation the second half reads `0 fixed, 0 closed with reason`. Fill it in last: after deduplication and verification, count the findings you actually list under each tag, and make every number match that list. A candidate the verification stage dropped is not counted.
 - Every listed finding, each Nit and Low one-liner included, carries exactly one **tag** (Important / Nit / Pre-existing), written first on its line as `**[Important]**`, `**[Nit]**` or `**[Pre-existing]**` per [`lore/review.md`](../../../lore/review.md). A finding without `file:line` is dropped. A coverage gap cites the lines of the untested code (`client/fetch.py:17-24`), never a whole file or nothing. A concern about a whole file (an import path, a missing file-level setting) cites line 1 or the nearest relevant line. This holds for Nits and Pre-existing lines too.
 - **Number** Critical/High/Medium findings continuously so they are easy to reference in discussion and PR comments.
-- Every finding states **impact**, not just the defect — *why it matters* is what makes a review actionable.
+- A finding is a bug or a violation of a rule written in `CLAUDE.md` or `REVIEW.md` (cite the rule), as in the built-in `/code-review`. A cleanup is not a finding and goes to the Cleanup line.
+- Every finding states **impact**, not just the defect, and ends with a suggested **fix**. *Why it matters* and what to do are what make a review actionable.
 - Cite **`file:line`** precisely, and link to the requirement (PRD §, AC, DoD line, story key) when one exists.
 - Keep Low as terse one-liners. Do not pad the report.
 - If you capped coverage (large-PR partition, sampling), say so explicitly under Overall.
 
 ## Posting to the PR
 
-Only after the explicit Phase 5 gate (publishing on the user's behalf).
+Only when the user asked to post, and after the Phase 5 gate (a post publishes on the user's behalf).
 
 **Step 0 — verify the account before any write** (mirror `change-context.md`): check the active `gh`/`glab` account against the repo's org. Switch if it is wrong (for example the work account for a work-org repo), and restore afterward. The write commands below assume this check passed. Do not skip it because you jumped to the snippet.
 
@@ -88,6 +92,6 @@ Show the user the exact body / comment set before sending. Default to a single `
 
 After posting, report the review URL.
 
-For a large review the user will want to circulate, you can also publish the severity-ranked report as a Claude Code **Artifact**. That is a live page on claude.ai. It updates in place as findings are remediated, and the team can **co-edit together** (multiplayer, Team/Enterprise plans). Offer it, and do not create it unprompted.
+For a large review the user wants to circulate, you can publish the severity-ranked report as a Claude Code **Artifact**. That is a live page on claude.ai. It updates in place as findings are remediated, and the team can **co-edit together** (multiplayer, Team/Enterprise plans). Create it only when the user asks.
 
 A **public** link (anyone with the URL can view it) is an outward sharing action. **Confirm it explicitly, and keep the report account-private by default. Never expose a review that quotes proprietary code, secrets, or unremediated vulnerability detail to a public link.**

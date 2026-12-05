@@ -1,6 +1,6 @@
 ---
 name: unravel
-description: Hypothesis-first debugging; one change at a time, then a regression test. Use when a bug, error, regression, failing test, or outage is reported; not for features.
+description: Evidence-first debugging; one change at a time, then a regression test. Use when a bug, error, regression, failing test, or outage is reported; not for features.
 effort: high
 allowed-tools: Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg query *), Bash(kg neighbors *), Bash(kg blast *)
 argument-hint: "<bug or error description>"
@@ -15,54 +15,51 @@ Debug systematically. No random changes in the hope something helps.
 Scale `/effort` to bug complexity — for deep, multi-layer root-cause hunts use `xhigh` (`max` only as an opt-in for a frontier problem; it is session-only). See [lore/models.md](../../lore/models.md).
 
 <HARD-GATE>
-State your hypothesis and evidence BEFORE reading any code or making any change. This prevents the most common AI debugging failure: making changes without understanding the cause.
+Make no code change before you have evidence for the cause. A change without a known cause is the most common debugging failure.
 </HARD-GATE>
 
 ## When to use
 
-Trigger phrases: "I have a bug / it's broken / not working / crashing", an error, exception, or stack trace, a regression, a test failure, a production issue or outage when the app is deployed. The investigation is grounded with `/magic` and the knowledge graph (`kg query` / `kg blast`) for root-cause research. Not for new features (`/conjure`, `/ward`) or performance tuning (`/accelerate`).
+Trigger phrases: "I have a bug / it's broken / not working / crashing", an error, exception, or stack trace, a regression, a test failure, a production issue or outage when the app is deployed. Not for new features (`/conjure`, `/ward`) or performance tuning (`/accelerate`).
+
+## Autonomy
+
+Gates: the hypothesis question, only on a failed reproduction or a tie. Everything else runs without asking.
 
 ## Process
 
-### Phase 1: Hypothesis Preflight
-1. **Describe the symptom** — exact error message, stack trace, reproduction steps
-2. **State what you believe is wrong** — one sentence: "I believe X is failing because Y"
-3. **State what evidence would confirm or refute it**
-4. **Hypothesis gate (AskUserQuestion).** Put the hypothesis to the user via **AskUserQuestion** (never bare prose) — "Does this hypothesis match what you're seeing?":
-   - **Matches — investigate** *(default)* — the hypothesis fits; proceed to Phase 2 and run Phases 2–4 autonomously.
-   - **Different theory** — you have another explanation; share it and I'll re-state the hypothesis before touching anything.
+### Phase 1: Evidence
+1. **Read the error and stack trace in full**, before opening any file. The trace usually names the failing `file:line` and often the fix itself. The top frame shows where it blew up; the first frame in your own code is usually the real culprit.
+2. **Targeted read.** Read only the code the trace or the symptom names. With a knowledge-graph index, `kg query "<symptom/error/symbol>"` jumps to the relevant `file:line`, and `kg neighbors` / `kg blast` show what interacts with it. Read those ranges, not whole files.
+3. **Reproduce.** Run the failing case and capture the exact output. Pin down the steps or inputs that trigger it every time: a bug you cannot reproduce on demand is not understood yet.
+   - In a **multi-component system** (CI → build → sign, api → service → db), log what enters and exits each component boundary and run the reproduction **once** to locate where the flow breaks. Fix where it breaks, not the first place you suspect.
+   - For an intermittent or async bug, run the reproduction in the background with the Bash tool and read its output when it exits, so the failing event (a 5xx, a crash, a log line) is captured.
+   - For an unfamiliar error, library or framework behavior, use `/magic` (context7 and web) for external evidence: known issues, version-specific bugs, correct API usage.
 
-   **End your turn at the tool call. Do not read any code or make any change until the user picks or redirects.** Treat a free-form "yes / matches / looks right" as **Matches — investigate**.
+### Phase 2: Hypothesis
+4. **State the hypothesis with its evidence** in one or two sentences: "I believe X fails because Y. Evidence: `file:line`, the reproduction output." Say what would refute it. Then go on to Phase 3 without waiting.
+5. **Ask only in two cases.** Each is one `AskUserQuestion` call whose text cites what you found.
+   - **The reproduction fails.** Ask for what only the user has: the exact steps, the input, the environment or the log. Offer the two or three most likely conditions you found as options.
+   - **Two hypotheses stay tied after the evidence.** Name both with their evidence, the more likely first, and ask which matches what the user sees.
 
-### Autonomy — approve the plan, then run
+   A dispatched run does not ask: it returns `NEEDS_CONTEXT` with the question.
 
-Once the hypothesis is agreed at the Phase 1 gate, run Phases 2–4 **autonomously**: don't stop to ask the owner before reading code, `grep`, `kg query`/`blast`/`neighbors`, adding targeted logging, running the failing case, or running the test suite. This skill pre-approves reads and the `kg` lookups only; reproduction commands, test runs, and edits go through Claude Code's normal permission prompt unless the user runs in auto mode or approves them. Re-gate **only** on the real side effect — the **commit** (`git add`/`commit`/`push`, per Phase 4). This does not weaken the Phase 1 HARD-GATE. See [lore/autonomy.md](../../lore/autonomy.md).
+### Phase 3: Hypothesis testing
+6. **Rank the hypotheses** by the evidence, most likely first.
+7. **Test the most likely one.** Make one change and observe the result.
+8. If it is refuted, revert the change, mark the hypothesis off and test the next.
 
-### Phase 2: Evidence Gathering
-5. **Read relevant code** — only the code related to the hypothesis. If a knowledge-graph index exists, `kg query "<symptom/error/symbol>"` to jump straight to the relevant `file:line` (and `kg neighbors`/`kg blast` to see what interacts with it) instead of broad greps — then read just those ranges.
-   - **Read the error and stack trace in full first** — before opening any file. The trace usually names the failing `file:line` and often the fix itself; the top frame shows where it blew up, but the first frame in your own code is usually the real culprit. Feed that symbol straight into `kg query`.
-6. **Add targeted logging/assertions** if needed — not scattered throughout
-   - In a **multi-component system** (CI → build → sign, api → service → db), instrument each component boundary — log what enters and exits every hop — and run the reproduction **once** to locate exactly where the flow breaks before changing anything. Fix where it actually breaks, not the first place you suspect.
-7. **Run the failing case** — capture exact output
-   - **Reproduce it consistently before proposing a fix** — pin down the exact steps or inputs that trigger it every time. A bug you can't reproduce on demand isn't understood yet, and a fix for it is a guess you can't verify.
-   - For an intermittent or async bug, run the reproduction in the background with the Bash tool and read its output when you're notified it exits (or check it as it runs), so the failing event (a 5xx, a crash, a specific log line) is captured instead of tailed by hand.
-   - If the bug involves an unfamiliar error, library, or framework behavior, use `/magic` (context7 + web) to gather external evidence — known issues, version-specific bugs, correct API usage — and fold it into the hypothesis ranking in Phase 3.
-
-### Phase 3: Hypothesis Testing
-8. **Rank hypotheses** by likelihood based on evidence (most likely first)
-9. **Test the most likely hypothesis** — make one change, observe result
-10. If refuted, mark it off and test the next
-
-### Phase 4: Fix and Verify
-11. **Implement the fix** for the confirmed root cause
-    - **Re-run the ORIGINAL failing symptom** — the exact command or steps from Phase 1 — and confirm it no longer reproduces. A fix isn't done until the symptom you started with is re-run and gone; code changed is not the same as bug fixed. See [lore/verification.md](../../lore/verification.md).
-12. **Write a regression test** that would have caught this bug
-13. **Run full test suite** — no new failures
-14. **Commit** with message explaining root cause: `fix: <root cause>, not just symptom` — in auto mode, confirm with the user before committing (the commit is a side effect).
+### Phase 4: Fix and verify
+9. **Implement the fix** for the confirmed root cause.
+   - **Re-run the original failing symptom**, the exact command or steps from Phase 1, and confirm it no longer reproduces. Code changed is not the same as bug fixed. See [lore/verification.md](../../lore/verification.md).
+10. **Write a regression test** that would have caught this bug.
+11. **Run the full test suite.** No new failures.
+12. **Commit only when the request asks for it**, with a message that names the root cause: `fix: <root cause>`.
 
 ## Anti-Patterns (Never Do These)
 - Making 3 changes at once to "see what helps"
 - Reading the entire codebase before forming a hypothesis
+- Asking the user to confirm a guess you have not checked
 - Fixing the symptom without understanding the cause
 - Skipping the regression test
 
@@ -72,4 +69,4 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 ## Completion Signal
 
-"Root cause confirmed: <explanation>. Fix applied and regression test added. Run /certify."
+"Root cause confirmed: <explanation>. Fix applied, regression test added, full suite <result>."

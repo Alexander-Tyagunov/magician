@@ -1,7 +1,7 @@
 ---
 name: weave
 description: Runs a large multi-item delivery (N tickets, an epic, a codebase-wide migration, a sweep) as ONE native Workflow with TDD and review. Not for one task (/ward).
-allowed-tools: Workflow, Task, Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg refresh), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Edit(./.workspace/local/session-state.md)
+allowed-tools: Workflow, Agent, Read, Grep, Glob, Bash(ugrep *), Bash(bfs *), Bash(rg *), Bash(grep *), Bash(find *), AskUserQuestion, Bash(kg check), Bash(kg refresh), Bash(kg query *), Bash(kg blast *), Bash(kg neighbors *), Edit(./.workspace/local/session-state.md)
 argument-hint: "[goal · \"implement these N tickets\" · \"migrate X across repo\" · blueprint path]"
 ---
 
@@ -19,15 +19,17 @@ The full, copy-and-adapt Workflow template (schemas, stages, kg grounding, the v
 
 Trigger phrases: "implement these N stories/tickets/tasks", "deliver the epic", "build out all these features/endpoints", "migrate X across the codebase", "do all of the following", any batch or sweep of similar units. Not for one task (`/ward`) or an existing blueprint (`/orchestrate`).
 
-## Phase 0 — scope, ground, and plan (gate before running)
+## Phase 0 — scope, ground, and plan
 
 1. **Enumerate the units.** The N things to deliver (tickets, files, features). Pull ticket detail via `magician:jira` if relevant; read a blueprint from `.workspace/shared/plans/` if one exists.
    **Fold first.** When all units together touch 3 files or fewer and about 300 changed lines or fewer, do not compose a Workflow: run them in order in the main loop, one `/ward` cycle each ([lore/fold-first.md](../../lore/fold-first.md)). The guardrails below still apply.
-2. **Ground in the codebase (kg, not grep).** `kg check`; if there is no index, offer to build one (`kg init`) and run it only on the user's explicit yes — a shared graph is what keeps every worker cheap and consistent. With that yes, **index every repo the work touches** (`kg init` in each repo — kg is per-repo; cross-repo parity/migration greps are the wrong tool, see [knowledge-graph/references/retrieval.md](../knowledge-graph/references/retrieval.md#multi-repo-cross-repo-work)); on a no, ground with targeted `Grep`/`Read` instead. For each unit, `kg query`/`kg blast` to scope the files it touches and its blast radius (pass these as `file:line` pointers into worker prompts; never paste whole files). A hand-rolled Workflow script must ground via kg too — don't fan out grep/whole-file-read loops.
+2. **Ground in the codebase (kg, not grep).** `kg check`. With no index, ground with targeted `Grep`/`Read` and say in one line that `kg init` in each repo the work touches would make every worker cheaper (kg is per-repo, see [knowledge-graph/references/retrieval.md](../knowledge-graph/references/retrieval.md#multi-repo-cross-repo-work)). Do not ask about it. For each unit, `kg query`/`kg blast` to scope the files it touches and its blast radius (pass these as `file:line` pointers into worker prompts; never paste whole files). A hand-rolled Workflow script must ground via kg too — don't fan out grep/whole-file-read loops.
 3. **Pick the structure** (adaptive — see below) and the per-stage model/effort.
 
    **A plan folder as the composed workflow.** When `$ARGUMENTS` names a `/blueprint` folder that holds `plan.workflow.js` (rendered by `plan-render workflow` next to `plan.json`; one `phase()` per wave, one `agent()` with a `schema` per step, deferred steps omitted, literal `meta`), that file *is* the composition: skip the structure choice, read it, pass its contents as the `Workflow` script and run it under the same write gates — the plan's approved `verify` commands are each agent's definition of done. Re-render (`plan-render all`) rather than hand-editing it when the plan changes; a `meta.description` version that differs from `plan.json.version` is stale. For a batch of units that has no plan yet, compose as below and, when the units are large enough to deserve a reviewed plan each, emit a `plan.json` with one step per unit so the `/blueprint` page reviews the batch.
-4. **Show the plan and get a go.** A large Workflow spawns many agents and costs real tokens. Use **AskUserQuestion**: list the units, the structure, the guardrails, and the rough agent/token scale. **Wait for approval before running.** Once approved, run to completion **autonomously** — don't stop to ask the owner about individual reads; Claude Code's built-in read-only commands never prompt, and anything else prompts once unless the user runs in auto mode or approves it. Only the write gates below are yours to stop on ([lore/autonomy.md](../../lore/autonomy.md)). Gather → plan → memorize → execute.
+4. **Go, once, and only for a plan nobody approved.** When `$ARGUMENTS` names a plan folder whose `plan.json` has `status: approved`, the approval already happened: say "Plan v<n> is approved, starting" and run. Otherwise show the units, the structure, the guardrails and the rough agent count, then call **AskUserQuestion** with header: "Run" and options: **Start** (run all units now), **Plan first** (write a plan with one step per unit and review it before anything runs). A request that already says to go ("just run it") is the answer: do not ask.
+
+**Autonomy.** Gates: the go for an unapproved plan, one batched call for worker questions per phase, and the write gates below. Everything else runs without asking. See [lore/autonomy.md](../../lore/autonomy.md).
 
 ## Adaptive within guardrails
 
@@ -71,8 +73,8 @@ Stages run on the latest code-optimal tier; narrow lenses on small diffs can tak
 
 ## Completion Signal
 
-> "Weave complete: <N>/<N> units delivered (1 commit each), certified, reviewed (<C> criticals resolved over <R> remediation round(s)); cost ≈ $X (session delta). Branch <name> — ready for you to push/PR (write-gated)."
+> "Weave complete: <N>/<N> units delivered (1 commit each), certified, reviewed (<C> criticals resolved over <R> remediation round(s)); cost ≈ $X (session delta). Branch <name>, not pushed."
 
-Cost clause: only with a reading at start and end, from `~/.claude/magician/status/${CLAUDE_SESSION_ID}.cost` (status line) or the mods band's `$.session.usage()`. Report the difference. Omit the clause otherwise. Never estimate it.
+Cost clause: only with a reading at start and end, from `~/.claude/magician/status/${CLAUDE_SESSION_ID}.cost` (status line) or, when the HUD plugin is installed, its `$.session.usage()`. Report the difference. Omit the clause otherwise. Never estimate it.
 
-Grounding for a unit's domain → `/magic`. Reviewing the whole changeset afterward → `/divine`. Shipping → `/seal` (gated).
+When no parent skill invoked this one, add one line: "Next: /seal ships the branch (it asks before the push)."

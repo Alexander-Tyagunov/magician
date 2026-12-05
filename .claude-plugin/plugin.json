@@ -10,6 +10,22 @@
   "homepage": "https://github.com/Alexander-Tyagunov/magician",
   "repository": "https://github.com/Alexander-Tyagunov/magician",
   "license": "MIT",
+  "privacyPolicyUrl": "https://github.com/Alexander-Tyagunov/magician/blob/main/PRIVACY.md",
+  "supportUrl": "https://github.com/Alexander-Tyagunov/magician/issues",
+  "documentationUrl": "https://github.com/Alexander-Tyagunov/magician/blob/main/README.md",
+  "engines": {
+    "claude-code": ">=2.1.330"
+  },
+  "network": {
+    "hosts": [
+      "*.atlassian.net",
+      "api.github.com",
+      "github.com",
+      "gitlab.com",
+      "localhost",
+      "127.0.0.1"
+    ]
+  },
   "keywords": [
     "sdlc",
     "agents",
@@ -44,7 +60,7 @@
     "jira_api_token": {
       "type": "string",
       "title": "Jira API token or personal access token",
-      "description": "Cloud: an API token from id.atlassian.com. Server/Data Center: a personal access token. Kept in your system's secure credential store, never in settings.json.",
+      "description": "Cloud: an API token from id.atlassian.com. Server/Data Center: a personal access token. Claude Code keeps it in your system's secure credential store, never in settings.json. At session start magician also writes it to a file only you can read in its data folder, so its jira command can use it.",
       "required": false,
       "sensitive": true
     },
@@ -63,7 +79,7 @@
     "confluence_api_token": {
       "type": "string",
       "title": "Confluence API token or personal access token",
-      "description": "Cloud: the same Atlassian API token works for Jira and Confluence on one site. Server/Data Center: a Confluence personal access token. Kept in your secure credential store.",
+      "description": "Cloud: the same Atlassian API token works for Jira and Confluence on one site. Server/Data Center: a Confluence personal access token. Kept in your secure credential store; magician also writes it to a file only you can read in its data folder.",
       "required": false,
       "sensitive": true
     },

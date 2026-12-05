@@ -8,6 +8,50 @@
   const BASE    = `/magician/${PROJECT}/v${VERSION}`;
   let ws;
 
+  // A screen shown as a preview inside another screen (an <iframe> in a side-by-side comparison)
+  // stays inert: no status strip, no second connection, no click events from inside the preview.
+  if (window.top !== window.self) return;
+
+  // ─── styles for the parts this script adds (status strip, Ask Claude panel) ──
+  // A full-document mockup brings its own custom properties, so these are namespaced --vc-*.
+  // The values are the shared view tokens (tools/companion/frame-template.html); the style lint
+  // (tests/claude/test_view_style.py) fails on any colour here that is not one of them.
+  const CSS = `
+#__vc_bar,#__vc_chat_panel,#__vc_chat_btn{--vc-surface:#FFFFFF;--vc-sunk:#F1F1EE;--vc-ink:#1B1D21;--vc-ink-3:#646A73;--vc-line:#D9D9D4;--vc-line-strong:#85888E;--vc-accent:#1F4FD8;--vc-on-accent:#FFFFFF;--vc-ok:#1B6B3A;--vc-warn:#8A5300;
+  --vc-sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]) #__vc_bar,:root:not([data-theme="light"]) #__vc_chat_panel,:root:not([data-theme="light"]) #__vc_chat_btn{--vc-surface:#1D2024;--vc-sunk:#24272C;--vc-ink:#E6E7E9;--vc-ink-3:#9197A0;--vc-line:#34383E;--vc-line-strong:#7A808A;--vc-accent:#8FB0FF;--vc-on-accent:#0E1730;--vc-ok:#7CCB95;--vc-warn:#E3B45C}}
+:root[data-theme="dark"] #__vc_bar,:root[data-theme="dark"] #__vc_chat_panel,:root[data-theme="dark"] #__vc_chat_btn{--vc-surface:#1D2024;--vc-sunk:#24272C;--vc-ink:#E6E7E9;--vc-ink-3:#9197A0;--vc-line:#34383E;--vc-line-strong:#7A808A;--vc-accent:#8FB0FF;--vc-on-accent:#0E1730;--vc-ok:#7CCB95;--vc-warn:#E3B45C}
+#__vc_bar{position:fixed;left:0;right:0;bottom:0;z-index:9999;display:flex;align-items:center;gap:16px;min-height:40px;padding:4px 16px;background:var(--vc-surface);color:var(--vc-ink);border-top:1px solid var(--vc-line);font-family:var(--vc-sans);font-size:13px;line-height:1.5;font-weight:400}
+#__vc_bar b{font-weight:600}
+#__vc_bar #__vc_selection{color:var(--vc-ink-3)}
+#__vc_selection[data-state="ok"]{color:var(--vc-ok)}
+#__vc_selection[data-state="warn"]{color:var(--vc-warn)}
+#__vc_selection a{color:var(--vc-accent)}
+#__vc_chat_btn,#__vc_chat_panel button{font-family:var(--vc-sans);font-size:13px;font-weight:400;line-height:1.5;color:var(--vc-ink);background:var(--vc-surface);border:1px solid var(--vc-line-strong);border-radius:4px;min-height:32px;padding:0 12px;cursor:pointer}
+#__vc_bar #__vc_chat_btn{margin-left:auto}
+#__vc_chat_btn[aria-expanded="true"]{background:var(--vc-sunk)}
+#__vc_chat_panel button.__vc_primary{background:var(--vc-accent);border-color:var(--vc-accent);color:var(--vc-on-accent);font-weight:600}
+#__vc_chat_panel{display:flex;flex-direction:column;width:340px;max-width:100%;flex:none;background:var(--vc-surface);color:var(--vc-ink);border-left:1px solid var(--vc-line);font-family:var(--vc-sans);font-size:13px;line-height:1.5}
+#__vc_chat_panel[hidden]{display:none}
+#__vc_chat_panel.__vc_in_frame{position:sticky;top:0;height:calc(100vh - 45px)}
+#__vc_chat_panel.__vc_over_page{position:fixed;top:0;right:0;bottom:41px;z-index:9998}
+#__vc_chat_panel .__vc_head{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--vc-line);font-weight:600}
+#__vc_chat_log{flex:1;overflow-y:auto;padding:8px 12px}
+#__vc_chat_log .__vc_row{margin:0 0 12px;overflow-wrap:anywhere}
+#__vc_chat_log .__vc_who{display:block;font-size:12px;font-weight:600;color:var(--vc-ink-3)}
+#__vc_chat_status{min-height:20px;padding:0 12px;font-size:12px;color:var(--vc-warn)}
+#__vc_chat_panel form{display:flex;gap:8px;padding:8px 12px 12px;border-top:1px solid var(--vc-line);margin:0}
+#__vc_chat_input{flex:1;min-width:0;font-family:var(--vc-sans);font-size:13px;color:var(--vc-ink);background:var(--vc-surface);border:1px solid var(--vc-line-strong);border-radius:4px;min-height:32px;padding:4px 8px}
+#__vc_bar :focus-visible,#__vc_chat_panel :focus-visible,#__vc_chat_btn:focus-visible{outline:2px solid var(--vc-accent);outline-offset:2px}
+@media (max-width:720px){#__vc_chat_panel.__vc_in_frame{position:static;width:100%;height:60vh;border-left:0;border-top:1px solid var(--vc-line)}}
+@media (prefers-reduced-motion:reduce){#__vc_bar,#__vc_chat_panel,#__vc_chat_panel *{transition:none!important;animation:none!important}}
+@media print{#__vc_bar,#__vc_chat_panel,#__vc_chat_btn{display:none!important}}
+`;
+  const style = document.createElement("style");
+  style.id = "__vc_style";
+  style.textContent = CSS;
+  document.head.appendChild(style);
+
   // ─── selection locator: a stable-ish handle for any clicked element ──────────
   function locate(el) {
     if (!el || el === document.body) return { selector: "body", tag: "body" };
@@ -40,48 +84,71 @@
 
   function connect() {
     ws = new WebSocket(`ws://localhost:${PORT}/magician/${PROJECT}/v${VERSION}/`);
-    ws.onopen  = function () { updateBar("connected", "#10b981"); };
-    ws.onclose = function () { updateBar("reconnecting…", "#f59e0b"); setTimeout(connect, 1500); };
+    ws.onopen  = function () { updateBar("Connected to the session", "ok"); };
+    ws.onclose = function () { updateBar("Reconnecting to the session", "warn"); setTimeout(connect, 1500); };
     ws.onerror = function () { ws.close(); };
     ws.onmessage = function (e) {
       let msg; try { msg = JSON.parse(e.data); } catch { return; }
       if (msg.type === "reload") { location.reload(); return; }
       if (msg.type === "new_version") {
-        const bar = document.getElementById("__vc_bar");
-        if (bar) {
-          bar.innerHTML = `<span style="color:#a78bfa;cursor:pointer">✦ New prototype ready — click to open →</span>`;
-          bar.onclick = function () { location.href = msg.url; };
+        // A real link, so it is reachable by keyboard; the URL comes from the local server.
+        const bar = document.getElementById("__vc_selection");
+        if (bar && typeof msg.url === "string") {
+          bar.textContent = "A newer screen set is ready. ";
+          bar.removeAttribute("data-state");
+          const a = document.createElement("a");
+          a.href = msg.url;
+          a.textContent = "Open version " + (msg.version || "");
+          bar.appendChild(a);
         }
         return;
       }
       if (msg.type === "chat_ack")   { chatWorking(true); return; }
       if (msg.type === "chat_reply") { chatWorking(false); chatAppend("claude", msg.text || ""); return; }
-      if (msg.type === "toast")      { updateBar(msg.text || "", "#a78bfa"); return; }
+      if (msg.type === "toast")      { updateBar(msg.text || ""); return; }
     };
   }
 
   function send(msg) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg)); }
 
-  function updateBar(text, color) {
+  // state: "ok" | "warn" | "picked" | undefined. The words carry the meaning; colour only backs them up.
+  function updateBar(text, state) {
     const bar = document.getElementById("__vc_selection");
-    if (bar) { bar.textContent = text; if (color) bar.style.color = color; }
+    if (!bar) return;
+    bar.textContent = text;
+    if (state) bar.setAttribute("data-state", state); else bar.removeAttribute("data-state");
   }
+
+  // The form control a choice wraps or is: the radio or checkbox inside a <label data-choice>.
+  function controlOf(choiceEl) {
+    if (choiceEl.matches("input")) return choiceEl;
+    if (choiceEl.tagName === "LABEL") return choiceEl.control || choiceEl.querySelector("input");
+    return null;
+  }
+
+  function choiceTextOf(el) { return el.dataset.text || el.textContent.trim().replace(/\s+/g, " ").slice(0, 80); }
 
   // ─── click / selection capture ──────────────────────────────────────────────
   document.addEventListener("click", function (e) {
-    if (e.target.closest && e.target.closest("#__vc_chat")) return; // ignore our own UI
+    if (e.target.closest && e.target.closest("#__vc_chat_panel, #__vc_chat_btn, #__vc_bar")) return; // ignore our own UI
     const choiceEl = e.target.closest("[data-choice]");
     if (choiceEl) {
+      // A click on a <label> is followed by a synthetic click on its input, which bubbles through
+      // the same label. Count only that second one; it is also the only one a keyboard user fires
+      // (arrow keys and Space on a radio dispatch click on the input).
+      const control = controlOf(choiceEl);
+      if (control && !control.disabled && e.target !== control && !e.target.closest("a, button")) return;
       const container  = choiceEl.closest("[data-multiselect]");
       const choiceKey  = choiceEl.dataset.choice;
-      const choiceText = choiceEl.dataset.text || choiceEl.textContent.trim().slice(0, 80);
-      if (container) { choiceEl.classList.toggle("selected"); }
-      else {
-        const group = choiceEl.closest(".approaches, [data-group]");
+      const choiceText = choiceTextOf(choiceEl);
+      if (container) {
+        if (control) choiceEl.classList.toggle("selected", !!control.checked); else choiceEl.classList.toggle("selected");
+      } else {
+        const group = choiceEl.closest("[data-group], form, table, .options, .approaches");
         if (group) group.querySelectorAll("[data-choice]").forEach(c => c.classList.remove("selected"));
         choiceEl.classList.add("selected");
       }
-      updateBar(`Selected: ${choiceText}`, "#a78bfa");
+      updateBar(`Selected: ${choiceText}`, "picked");
       send({ type: "click", choice: choiceKey, text: choiceText, target: locate(choiceEl), timestamp: Date.now() });
     } else {
       // general "what did the user click" — a stable locator the session can act on
@@ -91,70 +158,88 @@
 
   window.vcToggle = function (el) {
     el.classList.toggle("selected");
-    send({ type: "click", choice: el.dataset.choice, text: el.dataset.text || el.textContent.trim().slice(0, 80), target: locate(el), timestamp: Date.now() });
+    send({ type: "click", choice: el.dataset.choice, text: choiceTextOf(el), target: locate(el), timestamp: Date.now() });
   };
 
-  connect();
-
-  // ─── status bar (full-doc mockups) ───────────────────────────────────────────
-  if (!document.getElementById("__vc_bar")) {
+  // ─── status strip (full-document mockups have no frame header) ───────────────
+  if (!document.getElementById("__vc_selection")) {
     const bar = document.createElement("div");
     bar.id = "__vc_bar";
-    bar.style.cssText = "position:fixed;bottom:0;left:0;right:0;z-index:9999;padding:8px 20px;font:12px/1 'JetBrains Mono',monospace;background:rgba(10,10,15,0.9);backdrop-filter:blur(8px);border-top:1px solid #1e1e2e;display:flex;align-items:center;gap:12px;color:#64748b";
-    bar.innerHTML = `<span style="color:#7c3aed;font-weight:700">✦ Magician</span> <span style="color:#1e1e2e">|</span> <span id="__vc_selection">waiting…</span>`;
+    const word = document.createElement("b");
+    word.textContent = "Magician";
+    const sel = document.createElement("span");
+    sel.id = "__vc_selection";
+    sel.setAttribute("role", "status");
+    sel.textContent = "Connecting to the session";
+    bar.appendChild(word); bar.appendChild(sel);
     document.body.appendChild(bar);
   }
 
-  // ─── companion chat widget (opt-in via window.__VC_CHAT) ─────────────────────
-  let chatOpen = false;
+  connect();
+
+  // ─── Ask Claude: a labelled button and a docked panel (opt-in via window.__VC_CHAT) ───
   function chatWorking(on) {
     const s = document.getElementById("__vc_chat_status");
-    if (s) s.textContent = on ? "Claude is working…" : "";
+    if (s) s.textContent = on ? "Claude is working on it" : "";
   }
   function chatAppend(who, text) {
     const log = document.getElementById("__vc_chat_log");
     if (!log) return;
     const row = document.createElement("div");
-    row.style.cssText = "margin:6px 0;font:13px/1.4 system-ui,sans-serif";
-    row.innerHTML = `<span style="color:${who === "you" ? "#7c3aed" : "#10b981"};font-weight:600">${who === "you" ? "You" : "✦ Claude"}</span><br><span style="color:#cbd5e1"></span>`;
-    row.querySelector("span:last-child").textContent = text;
+    row.className = "__vc_row";
+    const name = document.createElement("span");
+    name.className = "__vc_who";
+    name.textContent = who === "you" ? "You" : "Claude";
+    row.appendChild(name);
+    row.appendChild(document.createTextNode(text));
     log.appendChild(row); log.scrollTop = log.scrollHeight;
   }
   function buildChat() {
-    if (document.getElementById("__vc_chat")) return;
-    const wrap = document.createElement("div");
-    wrap.id = "__vc_chat";
-    wrap.innerHTML = `
-      <button id="__vc_chat_btn" title="Talk to Claude about this design"
-        style="position:fixed;bottom:56px;right:20px;z-index:10000;width:52px;height:52px;border-radius:50%;border:none;cursor:pointer;background:linear-gradient(135deg,#7c3aed,#a78bfa);color:#fff;font-size:22px;box-shadow:0 6px 24px rgba(124,58,237,.5)">✦</button>
-      <div id="__vc_chat_panel" style="display:none;position:fixed;bottom:120px;right:20px;z-index:10000;width:340px;max-width:calc(100vw - 40px);height:420px;max-height:70vh;background:#0f0f18;border:1px solid #2a2a3e;border-radius:14px;box-shadow:0 12px 48px rgba(0,0,0,.6);display:flex;flex-direction:column;overflow:hidden">
-        <div style="padding:12px 14px;background:rgba(124,58,237,.15);border-bottom:1px solid #2a2a3e;font:600 13px system-ui;color:#e2e8f0;display:flex;justify-content:space-between;align-items:center">
-          <span>✦ Talk to Claude</span><span id="__vc_chat_close" style="cursor:pointer;color:#64748b">✕</span>
-        </div>
-        <div id="__vc_chat_log" style="flex:1;overflow-y:auto;padding:12px 14px"></div>
-        <div id="__vc_chat_status" style="padding:0 14px;font:12px system-ui;color:#f59e0b;min-height:16px"></div>
-        <div style="padding:10px;border-top:1px solid #2a2a3e;display:flex;gap:8px">
-          <input id="__vc_chat_input" placeholder="e.g. move the title up a bit" autocomplete="off"
-            style="flex:1;background:#1a1a28;border:1px solid #2a2a3e;border-radius:8px;padding:9px 11px;color:#e2e8f0;font:13px system-ui;outline:none">
-          <button id="__vc_chat_send" style="background:#7c3aed;border:none;border-radius:8px;color:#fff;padding:0 14px;cursor:pointer;font:600 13px system-ui">↑</button>
-        </div>
-      </div>`;
-    document.body.appendChild(wrap);
-    const panel = document.getElementById("__vc_chat_panel");
+    if (document.getElementById("__vc_chat_panel")) return;
+    let btn = document.getElementById("__vc_chat_btn");
+    if (!btn) {                      // full-document mockup: the button sits in the status strip
+      btn = document.createElement("button");
+      btn.type = "button"; btn.id = "__vc_chat_btn"; btn.textContent = "Ask Claude";
+      btn.setAttribute("aria-controls", "__vc_chat_panel");
+      const bar = document.getElementById("__vc_bar");
+      (bar || document.body).appendChild(btn);
+    }
+    btn.hidden = false;
+    btn.setAttribute("aria-expanded", "false");
+
+    const panel = document.createElement("aside");
+    panel.id = "__vc_chat_panel";
+    panel.hidden = true;
+    panel.setAttribute("aria-label", "Ask Claude about this screen");
+    panel.innerHTML = `
+      <div class="__vc_head"><span>Ask Claude</span><button type="button" id="__vc_chat_close">Close</button></div>
+      <div id="__vc_chat_log" aria-live="polite"></div>
+      <div id="__vc_chat_status" role="status"></div>
+      <form id="__vc_chat_form">
+        <input id="__vc_chat_input" type="text" aria-label="Message to Claude" placeholder="For example: move the title above the table" autocomplete="off">
+        <button type="submit" class="__vc_primary" id="__vc_chat_send">Send</button>
+      </form>`;
+    const shell = document.getElementById("__vc_shell");
+    panel.className = shell ? "__vc_in_frame" : "__vc_over_page";
+    (shell || document.body).appendChild(panel);
+
     const input = document.getElementById("__vc_chat_input");
-    const toggle = (show) => { chatOpen = show; panel.style.display = show ? "flex" : "none"; if (show) input.focus(); };
-    document.getElementById("__vc_chat_btn").onclick = () => toggle(!chatOpen);
-    document.getElementById("__vc_chat_close").onclick = () => toggle(false);
-    function submit() {
+    const toggle = (show) => {
+      panel.hidden = !show;
+      btn.setAttribute("aria-expanded", show ? "true" : "false");
+      if (show) input.focus(); else btn.focus();
+    };
+    btn.addEventListener("click", () => toggle(panel.hidden));
+    document.getElementById("__vc_chat_close").addEventListener("click", () => toggle(false));
+    panel.addEventListener("keydown", e => { if (e.key === "Escape") toggle(false); });
+    document.getElementById("__vc_chat_form").addEventListener("submit", e => {
+      e.preventDefault();
       const text = input.value.trim(); if (!text) return;
       input.value = ""; chatAppend("you", text); chatWorking(true);
-      // include whatever the user last clicked so "move THIS" has context
       fetch(`${BASE}/chat`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
-        .catch(() => { chatWorking(false); chatAppend("claude", "(couldn't reach the session — is it still running?)"); });
-    }
-    document.getElementById("__vc_chat_send").onclick = submit;
-    input.addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
-    chatAppend("claude", "Ask me to tweak this design — I'll update it live. (Replies appear when your Claude session is engaged.)");
+        .catch(() => { chatWorking(false); chatAppend("claude", "The message did not reach the session. Check that Claude Code is still running, then send it again."); });
+    });
+    chatAppend("claude", "Say what to change on this screen. The reply appears here when the Claude session picks it up.");
   }
   if (CHAT_ON) buildChat();
 })();

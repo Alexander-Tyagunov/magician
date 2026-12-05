@@ -1,7 +1,4 @@
 {
-  "modules": [
-    "../mods/register.js"
-  ],
   "hooks": {
     "SessionStart": [
       {
@@ -104,17 +101,6 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/subagent-stop.sh",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
-    "PreModelSwitch": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/pre-model-switch.sh",
             "timeout": 10
           }
         ]

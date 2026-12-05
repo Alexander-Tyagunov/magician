@@ -1,7 +1,7 @@
 ---
 name: inscribe
 description: Turns a workflow into a reusable project skill (.claude/skills/NAME/SKILL.md). Use to scaffold a new SKILL.md.
-allowed-tools: Read, Glob, AskUserQuestion, Edit(./.claude/skills/**), Bash(git commit -m *)
+allowed-tools: Read, Glob, Edit(./.claude/skills/**), Bash(git commit -m *)
 disable-model-invocation: true
 argument-hint: "[skill-name or pattern description]"
 ---
@@ -15,23 +15,28 @@ Create a new project skill from a recurring pattern. Claude Code loads project s
 - User explicitly requests a new skill
 - You observe a workflow worth capturing and the user wants it saved as a skill
 
+## Autonomy
+
+Gates: none. Everything else runs without asking.
+
 ## Process
 
-1. **Understand the pattern** — ask: "What is the behavior you want to capture as a skill? Describe it in a sentence or two." **End your turn. Wait for their description before naming or drafting anything.**
-2. **Name it** — one word, verb-like, lowercase (e.g., `migrate`, `localize`, `document`). Glob `.claude/skills/*/SKILL.md` first so the name doesn't collide with an existing project skill.
-3. **Define the scope** — what does the skill do, where does it start, where does it end
-4. **Draft the skill**:
+1. **Take the pattern from `$ARGUMENTS` and the conversation.** Only when neither describes it, ask in plain text "What should the skill do? One or two sentences." and end the turn.
+2. **Name it**: one word, verb-like, lowercase (`migrate`, `localize`, `document`). Glob `.claude/skills/*/SKILL.md` first, so the name does not collide with an existing project skill. State the name; the user renames by saying so.
+3. **Define the scope**: what the skill does, where it starts, where it ends, and where it must stop for the user (its gates).
+4. **Draft the skill** from this template:
 
 ```
 ---
-# Required: a specific description naming the trigger context (used for auto-invocation).
+# Required: one sentence that names when and why to use this skill (used for auto-invocation).
 # Use a >- block if the description contains ": " (colon + space).
-description: <one sentence; name when/why to use this skill and the trigger context>
+description: <what it does; "Use when ..." with the trigger context>
 # Optional: short slug name (defaults to the directory name)
 name: <name>
-# Recommended: scope tools to reduce permission prompts, e.g. Read, Edit(./src/**), Bash(git status)
-# Never grant bare Bash, Write, WebFetch or WebSearch, a whole CLI (Bash(git *)), or an
-# interpreter or shell; scope each command, e.g. Bash(npm test *).
+# Recommended: scope tools to reduce permission prompts, e.g. Read, Edit(./src/**), Bash(npm test *)
+# Never grant bare Bash, Write, WebFetch or WebSearch, a whole CLI (Bash(git *)), an interpreter
+# or a shell. Never pre-approve a push, a merge or `git add -A`: those prompts are the human gate.
+# Subagents are dispatched with the Agent tool (the old name Task is not used).
 # allowed-tools: <comma-separated tools>
 # For side-effectful or standalone skills, prevent silent auto-invocation:
 # disable-model-invocation: true
@@ -43,13 +48,25 @@ name: <name>
 
 # /<name> — <Title>
 
-<One paragraph describing the skill's purpose and when to use it.>
+<One paragraph: what the skill does and when to use it.>
+
+## Autonomy
+
+Gates: <each stop that needs the user, or "none">. Everything else runs without asking.
 
 ## Process
 
-1. <step>
+1. <step: what to do and why, concretely>
 2. <step>
 ...
+
+<Write a gate only for what only the user knows or for an irreversible outward action. Take
+everything else from the arguments, the repository and the preferences, state the default you
+chose, and go on. A gate is one AskUserQuestion call: header of 12 characters or fewer, 2 to 4
+options that exclude each other, the recommended option first, each label in the user's words.
+An approval is Approve plus one real alternative; the user can always type a change. Never an
+option that only means "I will type more", and never a closing question: an offer is one
+closing line.>
 
 ## Obstacles
 
@@ -57,22 +74,20 @@ State how this skill surfaces obstacles. If it does dispatchable work, include t
 
 ## Completion Signal
 
-"<name> complete. <what was accomplished>."
+"<name> complete: <the result, with paths or numbers>."
+<The signal states the result. It never tells the user to run a command. At most one
+"Next: ..." line, and none when another skill invoked this one.>
 ```
 
 Quote any other frontmatter value that contains `: ` or `#`, or that starts with `[ { | > ! & * '` or `"`, so it parses as a plain string.
 
-5. **Write to disk** — write the drafted content to `.claude/skills/<name>/SKILL.md` (writing the file creates the folders).
-
-6. **Test it** — invoke the skill once to verify it works as expected
-
-7. **Commit** — only after the user confirms they want it committed:
+5. **Write to disk**: write the draft to `.claude/skills/<name>/SKILL.md` (writing the file creates the folders).
+6. **Check it** against the checklist below and fix what fails. Then invoke the skill once when it is safe to run (no outward action) and read the result.
+7. **Commit only when the request asks for a commit:**
 ```bash
 git add .claude/skills/<name>/
 git commit -m "feat: add /<name> skill"
 ```
-
-8. Say: "Skill /<name> created in .claude/skills/<name>/. If /<name> does not show up yet, restart Claude Code."
 
 ## If the skill needs an MCP tool
 
@@ -95,13 +110,15 @@ Prefer a bundled CLI or an existing tool. Each MCP tool definition costs context
 ## Skill Quality Checklist
 
 - [ ] Frontmatter uses only valid fields (description, name, allowed-tools, disable-model-invocation, argument-hint, context), parses as strict YAML, and has a specific description
-- [ ] `allowed-tools` is scoped: no bare Bash/Write/WebFetch/WebSearch, no whole-CLI or interpreter grants, file writes as `Edit(<path>)`
-- [ ] SKILL.md stays lean (<~250 lines); heavy reference material lives in references/ and is linked
-- [ ] Has a clear completion signal
-- [ ] Has an `## Obstacles` section — a producer block if it does dispatchable work, roll-up/detect/memorize wiring if it consumes workers, or a one-line terminal note otherwise (see lore/obstacles.md)
-- [ ] Process steps are concrete and actionable (not vague)
-- [ ] Does not duplicate an existing skill
-- [ ] Name is memorable and matches the behavior
+- [ ] `allowed-tools` is scoped: no bare Bash/Write/WebFetch/WebSearch, no whole-CLI or interpreter grants, no pre-approved push, merge or `git add -A`, file writes as `Edit(<path>)`, `Agent` and not `Task`
+- [ ] SKILL.md stays lean (<~250 lines); heavy reference material lives in references/, one level deep, linked from SKILL.md
+- [ ] The Autonomy paragraph has the one short form: "Gates: <list>. Everything else runs without asking." (40 words or fewer)
+- [ ] Every question passes the question standard ([lore/questions.md](../../lore/questions.md)): only what the user alone knows, asked after the read-only pass, 2 to 4 options, header of 12 characters or fewer, recommended first, no option that only defers, no internal vocabulary
+- [ ] No blanket "always ask" rule; a HARD-GATE names one irreversible action
+- [ ] The Completion Signal states the result, never tells the user to run a command, and has at most one "Next:" line
+- [ ] Has an `## Obstacles` section: a producer block if it does dispatchable work, roll-up/detect/memorize wiring if it consumes workers, or a one-line terminal note otherwise (see lore/obstacles.md)
+- [ ] Process steps are concrete: what to do and why
+- [ ] Does not duplicate an existing skill; the name matches the behavior
 - [ ] A rule that must hold every time is a hook, not only skill text: a skill is advisory ([advisory vs enforced](../../lore/skill-authoring.md#advisory-vs-enforced))
 - [ ] Any MCP tool has one intent, a `readOnlyHint`, and its preconditions checked in the tool
 
@@ -111,4 +128,4 @@ Prefer a bundled CLI or an existing tool. Each MCP tool definition costs context
 
 ## Completion Signal
 
-"Inscribe complete. New skill /<name> ready. Invoke it with /<name>."
+"Inscribe complete: /<name> written to .claude/skills/<name>/SKILL.md (<committed | not committed>). It loads in a new session if it does not show up yet."

@@ -1,7 +1,7 @@
 ---
 name: deploy
 description: Creates, updates and monitors CI/CD pipelines (GitHub Actions, GitLab CI, CircleCI). Use to set up or fix CI/CD.
-allowed-tools: Read, Glob, AskUserQuestion, Edit(./.github/workflows/**), Edit(./.gitlab-ci.yml), Edit(./.circleci/**), Bash(gh run list *), Bash(gh run view *), Bash(gh run watch *), Bash(kg query *)
+allowed-tools: Read, Glob, AskUserQuestion, Edit(./.github/workflows/**), Edit(./.gitlab-ci.yml), Edit(./.circleci/**), Bash(gh run list *), Bash(gh run view *), Bash(gh run watch *)
 disable-model-invocation: true
 paths:
   - ".github/**"
@@ -12,9 +12,13 @@ argument-hint: "[create|monitor|fix] [provider]"
 
 # /deploy — CI/CD Management
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
-
 Create and manage CI/CD pipelines.
+
+## Autonomy
+
+Gates: one batched requirements call when something is open; the write of the pipeline files. Everything else runs without asking.
+
+Git writes and `gh pr create` are not pre-approved and show Claude Code's normal permission prompt ([lore/autonomy.md](../../lore/autonomy.md)).
 
 ## Detect Existing Pipeline
 
@@ -28,19 +32,11 @@ ls .circleci/config.yml 2>/dev/null
 
 ### Creating a New Pipeline
 
-Gather requirements via a **single AskUserQuestion call** (three questions in one `questions` array — not plain prose) so the user picks structured options instead of free-typing:
-- **CI provider** — GitHub Actions · GitLab CI · CircleCI · Other
-- **Stages** (multi-select) — lint · test · build · deploy · security scan
-- **Environments** — staging · production · both
-
-**End your turn at the AskUserQuestion call.** Wait for the answers before generating any pipeline template. If provider is "Other", follow up for the specific tool.
-
-Once answered, present the **one-shot plan** — provider, stages, environments, and the exact file(s) to be written (e.g. `.github/workflows/ci.yml`) — and gate it with **AskUserQuestion** (not a bare sentence). Frame it "Pipeline plan ready — write it?" with options:
-- **Approve** — write the workflow file(s) as planned
-- **Revise** — adjust stages / environments (they describe the change)
-- **Change scope** — different provider or file layout
-
-**End your turn at the AskUserQuestion call.** Act on the selection; treat any free-form "looks good / approved / yes" as Approve. Write the workflow file only on Approve — this is the write gate; do not weaken it.
+1. **Work out what the repository and the request already say.** Do not ask about these.
+   - **Provider:** from `$ARGUMENTS`, else an existing pipeline file, else the host of the `origin` remote (GitHub: GitHub Actions; GitLab: GitLab CI). Say which and why in one clause.
+   - **Stages:** one stage per script the project has (lint, test, build), plus the security scan. Say which you found.
+2. **Requirements: one call, only for what is still open.** Whether the pipeline deploys, and where, is the user's decision. If the request leaves it open, call **AskUserQuestion** with header: "Deploy" and options: **CI only (Recommended)** (lint, test, build and scan; no deploy job, the safe start), **Staging** (adds a deploy job for staging), **Staging and prod** (adds a production job that waits for a human approval). Put a provider question in the same call only when step 1 found none. End your turn at the call.
+3. **Write gate.** Show the plan: provider, stages, environments, and the exact file or files (for example `.github/workflows/ci.yml`). Then call **AskUserQuestion** with header: "Pipeline" and options: **Write it** (write the files as planned), **Print only** (show the full YAML in chat and write no file). End your turn at the call. A free-form "yes" or "looks good" is **Write it**. A change request arrives as free text: apply it and show the plan again. Write a workflow file only after **Write it**.
 
 ### GitHub Actions Template
 
@@ -130,14 +126,8 @@ For an unattended "until green" wait, pair with **`/goal`**, or schedule with **
 
 1. Read the failure: `gh run view <id> --log-failed`
 2. Fix the underlying issue
-3. Push the fix
+3. Commit and push the fix. A change to a pipeline file goes through the write gate above. The push is not pre-approved: Claude Code prompts for it.
 4. Watch the new run: `gh run watch <id> --exit-status` with the Bash tool's background option — on failure, repeat from step 1 until the run is green.
-
-## Autonomy — approve the plan, then run
-
-After the requirements answers (the three questions — provider, stages, environments — plus the one-shot create plan), execute the remaining phases **autonomously**: detecting existing pipelines, generating the template, and monitoring (`gh run list`/`view`/`watch`, `--log-failed`), plus `kg query` and read-only git need no confirmation question.
-Re-gate **only** on this skill's real side effects: edits to the workflow file, `git add`/`commit`/`push`, and PR create. Do not weaken the write gate above. Commands outside the pre-approved list above (git writes, `gh pr create`) still show Claude Code's normal permission prompt.
-Doctrine: [lore/autonomy.md](../../lore/autonomy.md).
 
 ### Tiered autonomy by environment
 
@@ -159,4 +149,4 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 ## Completion Signal
 
-"Deploy pipeline configured. Monitor at: <CI URL>."
+"Deploy: <pipeline written to <files> | run <id> green | run <id> failed at <job>>. <CI URL>."

@@ -40,7 +40,7 @@ source · `[C:LOW]` single black-box/inferred. Source — `[S:live] [S:code] [S:
   <edge_cases/>                             <!-- observed input → observed output -->
   <parity_baseline behavioral=".../<f>-golden/behavioral/"
                    environmental=".../<f>-golden/environmental/" masked_fields="…"/>
-  <unknowns/>                               <!-- → AskUserQuestion candidates; every [C:LOW] lands here -->
+  <unknowns/>                               <!-- every [C:LOW] lands here; the ones that drive code go into the one clarify call -->
   <change_plan_seed>
     <!-- PORT: what to recreate + upgrade opportunity + target seams -->
     <!-- INTEGRATE: the seam to change + the contract to preserve + kg blast radius -->
@@ -56,7 +56,9 @@ invent values — an empty, honestly-tagged field beats a confident guess.
 
 ## Parity contract — `.workspace/shared/research/<feature>-parity.md`
 
-Authored in Phase B, approved by the user before any code (SKILL.md HARD-GATE #2).
+Authored in Phase B, approved by the user before any code (SKILL.md HARD-GATE 3). The approval also
+covers the upgrade decision and the cost, so state both as recommendations with their trade-off, and
+list the `[C:LOW]` findings taken as assumptions.
 
 ```xml
 <parity_contract mode="port|integrate" feature="…">

@@ -8,7 +8,7 @@ argument-hint: "[behavior to implement | task <N>]"
 
 # /ward — TDD Engine
 
-Enforce strict red → green → refactor discipline for all implementation work. (This skill absorbed the former `/forge` — general TDD and per-task blueprint execution are one engine.)
+Enforce strict red → green → refactor discipline for all implementation work. General TDD and per-task plan execution are one engine.
 
 ## Match the project's conventions (read before you write)
 
@@ -20,14 +20,16 @@ Scale `/effort` to task size: low for a one-line fix, medium for normal work, hi
 
 The failing test *is* the verification. Don't add a self-review step after green — re-reading your own diff to confirm it is redundant on current models. Let RED → GREEN → REFACTOR and [/certify](../certify/SKILL.md) carry the proof. See [lore/model-behavior.md](../../lore/model-behavior.md).
 
-## Autonomy — approve the plan, then run
+## Autonomy
 
-Once the spec is settled — the failing test you can write, or the plan task in `.workspace/shared/plans/` — run the remaining phases (RED → GREEN → REFACTOR and the per-task steps) autonomously: don't stop to ask the owner between phases before reading `CLAUDE.md`/standards, searching, `kg query`/`blast`, running the tests, or read-only git (`git status`, diff). This skill pre-approves only reads and read-only searches (Read, Grep, Glob and the embedded `ugrep`/`bfs`/`rg`/`grep`/`find` commands), because TDD edits arbitrary source and no honest path limit exists: `kg` lookups, test runs, and edits go through Claude Code's normal permission prompt unless the user runs in auto mode or approves them. Re-gate only on real side effects — the per-task `git add`/`commit`/`push`. Beyond that, pause only for genuine spec ambiguity (the "cannot write the test first" case below). See [lore/autonomy.md](../../lore/autonomy.md).
+Gates: none. Everything else runs without asking.
+
+Stop only when the spec does not define the behavior (see "If you cannot write the test first"). This skill pre-approves reads and searches only, because TDD edits arbitrary source: test runs, edits and the per-task commit go through Claude Code's normal permission prompt outside auto mode ([lore/autonomy.md](../../lore/autonomy.md)).
 
 ## Two modes
 
 - **Freeform** (`/ward <behavior>`): drive TDD for whatever you're implementing now.
-- **Task mode** (`/ward task <N>`): execute task N from the current blueprint plan in `.workspace/shared/plans/`. Read the task text from the plan first; if the plan isn't clear from context, ask which plan file or folder. **End your turn and wait** if you must ask. (dispatched with no human present: return NEEDS_CONTEXT instead of waiting).
+- **Task mode** (`/ward task <N>`): execute task N from the current blueprint plan in `.workspace/shared/plans/`. Take the plan from the request, else the plan this session approved, else the newest one in `.workspace/shared/plans/`, and say which. Do not ask. Read the task text from the plan first.
   - **Plan folder** (`plan.json` next to `plan.md`): read `plan.json` with Read; task N is `steps[N-1]` — its `red` (test, code, run), `green` (sketch, run), `verify`, `files` and the top-level `constraints` are the task text. A step whose `review.status` is `deferred` is not executed this run: say so and stop. If the last line of `plan.md` (`<!-- magician.plan/1 v<n> … -->`) names a version other than `plan.json.version`, say the plan is stale and ask the user to re-run `plan-render all <dir>/plan.json` before continuing.
   - **Single `plan.md`** (legacy): read the `### Task N` block as before.
 
@@ -71,5 +73,7 @@ If this skill runs as a dispatched unit and hits something that blocks or degrad
 
 ## Completion Signal
 
-- Freeform: "All behaviors covered. Run /certify."
-- Task mode: "Task N complete. Next: /ward task N+1, or /certify if all tasks done."
+- Freeform: "Ward complete: <n> behaviors, <n> tests green." Standalone, run the full suite once after the last behavior and add its result.
+- Task mode: "Task N complete (<commit>). <done> of <total> tasks done."
+
+The signal is the task state. Under a parent skill (`/orchestrate`, `/manifest`, `/scrutinize`) the parent picks the next task or step. Print no next command.

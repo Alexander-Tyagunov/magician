@@ -2,6 +2,8 @@
 
 `tools/kg-mcp` serves the index that `kg init` builds to an MCP client: Claude Code, Codex (CLI, IDE extension and desktop app) or another host that starts local stdio servers. It reads the index only. In Claude Code the `kg` command already gives the same answers through Bash, so most users do not need the server.
 
+Contents: why magician does not register it · the tools · which repository it reads · register it in Claude Code · register it in Codex · protocol eras · read-only guarantee.
+
 ## Why magician does not register it
 
 magician ships no `.mcp.json` and no `mcpServers` key. A plugin server connects in every session of every project, and its tools join the tool list:

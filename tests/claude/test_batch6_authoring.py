@@ -4,6 +4,10 @@ sentinel ledger, /chronicle lessons and trust per task type, third-party text fe
 
 These tests pin structure: the rule, reference or link exists, a template runs, a CLI subcommand
 reads and writes what it should. They do not pin wording.
+
+5.1.0 adds SweepFlowTests: the flow and question standards for the twelve skills of the last sweep
+(seal grants and staging, certify and ward signals, the transmute spine, the Jira and Confluence
+write gate, the inscribe template).
 """
 from __future__ import annotations
 
@@ -527,6 +531,155 @@ class AlmanacExtrasTests(unittest.TestCase):
             self.assertIn("not a security boundary", body)
             self.assertIn("server-side", body)
             self.assertIn("protected environments", body)
+
+
+class SweepFlowTests(unittest.TestCase):
+    """Magician 5.1.0 (W1-A3): the last twelve skills on the flow and question standards. The rules
+    shared by all 25 skills are in test_skill_quality.FlowStandardTests; these pin what is specific
+    to one skill."""
+
+    SWEEP = ("accelerate", "certify", "chronicle", "confluence", "deploy", "inscribe", "jira",
+             "knowledge-graph", "seal", "statusline", "transmute", "ward")
+
+    def body(self, name: str) -> str:
+        return read_frontmatter(SKILLS / name / "SKILL.md")[1]
+
+    def test_seal_does_not_pre_approve_push_merge_or_add_all(self) -> None:
+        # D11: the push and the merge are the human gate, so they prompt.
+        g = grants("seal")
+        for entry in g:
+            with self.subTest(grant=entry):
+                self.assertNotRegex(entry, r"git push|gh pr merge|git add")
+        for kept in ("Bash(git commit -m *)", "Bash(gh pr create *)", "Bash(gh pr checks *)", "Bash(gh pr view *)",
+                     "Bash(gh run view *)", "Bash(gh run list *)", "Agent", "AskUserQuestion"):
+            self.assertIn(kept, g)
+        self.assertIn("not pre-approved", section(self.body("seal"), "Autonomy"))
+
+    def test_seal_stages_by_path_and_names_the_documents(self) -> None:
+        # HANDOFF-A1 item 1: /conjure and /blueprint no longer commit the M spec and the plan folder.
+        step = section(self.body("seal"), "4. Stage by path")
+        self.assertIn("Never stage everything", step)
+        self.assertNotRegex("\n".join(fenced(step, "bash")), r"git add")
+        for path in (".workspace/shared/specs/<date>-<feature>.md", ".workspace/shared/plans/<date>-<feature>/",
+                     ".workspace/shared/designs/<date>-<feature>/"):
+            with self.subTest(path=path):
+                self.assertIn(path, step)
+        self.assertIn("Never `.workspace/local/`", step)
+
+    def test_seal_has_one_outward_gate_and_a_closing_line(self) -> None:
+        body = self.body("seal")
+        self.assertEqual(body.count("AskUserQuestion"), 1)
+        gate = section(body, "Ship-summary gate")
+        for needle in ("AskUserQuestion", "**Ship it**", "**PR only**", "**Cancel**", "Intent", "Risk tier",
+                       "How to revert", "Human approvals needed"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, gate)
+        forward = section(body, "10. Fix forward")
+        self.assertIn("Do not ask", forward)
+        self.assertIn("one line", forward)
+        self.assertNotIn("AskUserQuestion", read("skills/seal/references/ci-loop.md"))
+
+    def test_seal_runs_the_final_certify_only_after_a_change(self) -> None:
+        # F14 is deferred: a plain rule, no evidence file.
+        step = section(self.body("seal"), "2. Final certify")
+        self.assertRegex(step, r"only when HEAD or the working tree changed")
+        self.assertIn("do not run the suite again", step)
+        self.assertNotRegex(self.body("seal") + self.body("certify"), r"evidence file|certify-evidence")
+
+    def test_certify_and_ward_end_with_the_state_and_no_next_step(self) -> None:
+        for name, needle in (("certify", "Evidence:"), ("ward", "tasks done")):
+            signal = section(self.body(name), "Completion Signal")
+            with self.subTest(skill=name):
+                self.assertIn(needle, signal)
+                self.assertNotIn("Next:", signal)
+                self.assertNotIn("Ready for", signal)
+                self.assertNotIn("AskUserQuestion", self.body(name))
+                self.assertIn("Gates: none.", section(self.body(name), "Autonomy"))
+        self.assertIn("Print no next command", section(self.body("ward"), "Completion Signal"))
+
+    def test_transmute_follows_the_new_spine(self) -> None:
+        body = self.body("transmute")
+        files = [body] + [p.read_text(encoding="utf-8") for p in sorted((SKILLS / "transmute" / "references").glob("*.md"))]
+        for text in files:
+            self.assertNotIn("GATE 0", text)
+            self.assertNotIn("`Task`", text)
+        phases = section(body, "Phases")
+        self.assertIn("Take the mode from `$ARGUMENTS` or the request", phases)
+        self.assertIn("plan approval carries the branch line", phases)
+        self.assertIn("mockup gate and nothing else", phases)
+        self.assertIn("without a second go", phases)
+        self.assertIn("Its ship summary is the only outward gate", phases)
+        self.assertEqual(body.count("AskUserQuestion"), 2, "the mode (only on a tie) and the parity contract")
+        for ref in ("parity-contract.md", "audit-mode.md", "process.md", "comprehension.md", "delivery.md",
+                    "port-mode.md", "integrate-mode.md", "principles.md"):
+            with self.subTest(ref=ref):
+                self.assertIn(f"references/{ref}", body)
+        self.assertIn("A parity contract gates the code", body)
+        audit = read("skills/transmute/references/audit-mode.md")
+        self.assertNotIn("AskUserQuestion", audit)
+        self.assertIn("Do not ask which one to act on", audit)
+        self.assertIn("confirmed by a human", read("skills/transmute/references/comprehension.md"))
+
+    def test_jira_and_confluence_confirm_each_write_and_nothing_else(self) -> None:
+        for name in ("jira", "confluence"):
+            body = self.body(name)
+            gate = re.search(r"(?s)<HARD-GATE>(.*?)</HARD-GATE>", section(body, "Writes"))
+            with self.subTest(skill=name):
+                self.assertIsNotNone(gate)
+                self.assertIn("AskUserQuestion", gate.group(1))
+                self.assertIn("**Send it**", gate.group(1))
+                self.assertIn("One gate per action", gate.group(1))
+                self.assertEqual(body.count("AskUserQuestion"), 1)
+                self.assertNotIn("AskUserQuestion", read(f"skills/{name}/setup.md"))
+                self.assertIn("Do not ask whether to set up", read(f"skills/{name}/setup.md"))
+
+    def test_statusline_names_the_hud_plugin_not_the_switch(self) -> None:
+        text = read("skills/statusline/SKILL.md")
+        self.assertIn("`magician-hud`", text)
+        self.assertNotIn("MAGICIAN_MODS", text)
+        self.assertNotIn("multi-select", text)
+        self.assertTrue((ROOT / "extras" / "magician-hud").is_dir(), "the optional HUD plugin")
+
+    def test_inscribe_teaches_the_standards(self) -> None:
+        text = read("skills/inscribe/SKILL.md")
+        template = max(re.findall(r"(?ms)^```\n(.*?)^```", text), key=len)
+        for needle in ("## Autonomy", 'Gates: <each stop that needs the user, or "none">. Everything else runs without asking.',
+                       "header of 12 characters or fewer", "2 to 4", "recommended option first",
+                       "never tells the user to run a command", "Agent tool", "## Completion Signal"):
+            with self.subTest(template=needle):
+                self.assertIn(needle, template)
+        checklist = section(text, "Skill Quality Checklist")
+        for needle in ("lore/questions.md", "Everything else runs without asking", "`Agent` and not `Task`",
+                       "never tells the user to run a command", "HARD-GATE names one irreversible action"):
+            with self.subTest(checklist=needle):
+                self.assertIn(needle, checklist)
+        self.assertNotIn("AskUserQuestion", grants("inscribe"))
+        self.assertNotIn("engines", text)
+
+    def test_repo_answerable_questions_are_gone(self) -> None:
+        accelerate = section(self.body("accelerate"), "Phase 1")
+        self.assertIn("Do not ask for what they already say", accelerate)
+        self.assertNotIn("Wait for both answers", accelerate)
+        deploy = section(self.body("deploy"), "Creating a New Pipeline")
+        self.assertIn("Do not ask about these", deploy)
+        self.assertEqual(deploy.count("AskUserQuestion"), 2, "requirements (only when open) and the write gate")
+        self.assertNotIn("Bash(kg query *)", grants("deploy"))
+        kg = self.body("knowledge-graph")
+        self.assertIn("A request that names the action is the answer", kg)
+        self.assertEqual(kg.count("AskUserQuestion"), 1)
+        chronicle = section(self.body("chronicle"), "Process")
+        self.assertIn("that is the approval", chronicle)
+        self.assertIn("(Delete / Cancel)", chronicle)
+
+    def test_swept_skills_did_not_grow_past_their_caps(self) -> None:
+        # Sizes at main d3d5294 for the files that had no cap; the router caps are tested above.
+        ceilings = {"certify": 6595, "ward": 7796, "knowledge-graph": 6448, "statusline": 9610, "accelerate": 5999,
+                    "deploy": 7714, "seal": 8006, "transmute": 8098, "chronicle": 8059, "jira": 8173,
+                    "confluence": 6743, "inscribe": ROUTER_CAP}
+        self.assertEqual(sorted(ceilings), sorted(self.SWEEP))
+        for name, cap in ceilings.items():
+            with self.subTest(skill=name):
+                self.assertLessEqual((SKILLS / name / "SKILL.md").stat().st_size, cap)
 
 
 if __name__ == "__main__":

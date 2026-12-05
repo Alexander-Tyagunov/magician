@@ -3,55 +3,76 @@
 `plan-render html` turns `plan.json` into one self-contained page: inline CSS and JS, the plan
 inlined as JSON, a Content-Security-Policy that forbids every remote load, no fonts or libraries
 fetched. It opens from `file://`, from a GitHub or Confluence attachment, or from any static host,
-and sends nothing anywhere. Light theme by default, dark as the same design; the header's **Plan
-theme** control switches, and the first open follows the system preference.
+and sends nothing anywhere. The theme follows the system (`prefers-color-scheme`); `--theme light`
+or `--theme dark` fixes it, and the **Keys and theme** panel has an override. Light and dark are one
+design: the same tokens with two value maps, shared with the `/conjure` companion frame
+(`tools/companion/frame-template.html`; `tests/claude/test_view_style.py` keeps the two copies
+identical and lints both pages).
 
 ## Layout
 
 ```
-Header    title · v<n> · N steps · W waves · status chip · review tally   [Plan theme] [Show plan document] [Reject plan] [Approve plan]
-Controls  [Play] [Previous] [Next] [Restart] Speed [1×] (cycles 0.5×/1×/2×) · help [?]Step i / n · T<id> <layer>
-Timeline  | Context | W1 Foundations (2) | W2 Core (2) | W3 Wire and verify (3) |
-Map       layers as horizontal bands (ui · api · logic · data · infra · tests), components as
-          nodes, edges as arrows; the current step's `touches` nodes glow; "new" badge on every
-          component with exists: false; legend
-Detail    kind and layer chips · title · intent · Files (create / modify / test) · RED test and
-          its run command · GREEN sketch · Verify commands · Risk · Effort · Depends on · Review
+Header    title; one sentence: "Plan version 1, 7 steps in 3 waves, 3 can run in parallel, about
+          2.3 hours. Review state: in review; 7 pending."
+          [Ask Claude] [Show plan document] [Reject plan] [Approve plan]
+Controls  [Previous] [Next]  Step i / n, T<id> <layer>      [Play] [Restart] [Speed 1x]
+          [Expand all steps] [Keys and theme]
+Timeline  | Context | W1 Foundations | W2 Core | W3 Wire and verify |
+Map       one row per layer, separated by a hairline, with the layer name as a text label; components
+          as outlined boxes, edges as arrows; the current step's `touches` boxes get a 2 px accent
+          outline; a component with exists: false has a dashed outline and "+" before its name; legend
+Detail    one line of plain text (id, kind, layer, parallel or sequential), title, intent, files
+          (create / modify / test), RED test and its run command, GREEN sketch (monospace), verify
+          commands, risk, effort, depends on, review buttons
 Side      the contextual panel (below)
-Footer    Sources S1…Sn · version history (v1, v2, …)
+All steps every step in order, read-only; hidden until "Expand all steps", always shown in print
+Footer    sources S1…Sn; transport note; version history (v1, v2, …)
 ```
 
-The page stacks to one column below 1024 px. Every control is reachable by keyboard, has a visible
-focus ring and a 44 px hit area; the step title and the player status are live regions; the map has
-a text description for screen readers. With `prefers-reduced-motion`, transitions, the edge
-"packet" and the dwell progress line are off; Play still waits the dwell before advancing.
+The page stacks to one column below 1008 px. Every control is reachable by keyboard and has a
+visible focus ring. Buttons are 32 px high with 8 px gaps, and 44 px under a coarse pointer; the
+wave tabs are 44 px. The step title and the player status are live regions; the map has a text
+description for screen readers. Nothing moves on load. With `prefers-reduced-motion` the dwell
+progress line and the revising spinner are off; Play still waits the dwell before advancing.
+
+Only two things are drawn as marks (a word in the state colour inside a thin outline): the review
+state (`pending`, `approved`, `changed, review again`, `deferred`, `edited by you`, `revising`) and
+the risk level. Ids, kinds, layers and waves are plain text. No text is smaller than 12 px.
+
+## Print
+
+Printing (or "Save as PDF") needs no preparation: the controls, the Ask Claude panel and the
+single-step card are hidden, and every step is printed in order with its review state, on a white
+background, with no step split across pages where it fits.
 
 ## Player
 
 **Step 0 — Context** shows `context.summary`, the stack, the Global Constraints, the architecture
-map with every existing component in neutral, and the blast-radius bars from `kg blast`. **Play**
-then walks the steps in `plan.md` order: nodes animate from planned to active, the timeline cursor
+map with every existing component in neutral, and the blast radius from `kg blast`. **Next** and
+**Previous** are the way to read the plan. **Play** is for presenting it: it walks the steps in
+`plan.md` order, the touched boxes take the accent outline, the timeline cursor
 moves across waves, the detail panel shows the step. Dwell is adaptive: 4 s plus 0.5 s per 40 words
 of the detail panel, clamped to 4–10 s at 1×, halved at 2×, doubled at 0.5×; a thin progress line
-under the timeline shows the remaining dwell. Deferred steps appear greyed with a "deferred" chip
+on the current wave tab shows the remaining dwell. Deferred steps carry the "deferred" mark
 and are skipped by Play (Next and Previous still reach them).
 
 ## Side panel
 
 | Step | Side panel shows |
 |---|---|
-| Context (Step 0) | Blast radius bars by directory, then the plan-level charts below |
+| Context (Step 0) | Blast radius by directory, then the plan-level figures below |
 | any step with `diff_sketch` | The sketch, with `-`/`+` lines coloured |
-| `verify` kind, or `tests` layer | A RED → GREEN → REFACTOR cycle inset |
-| any step with `infographic` | The step's own chart (bar / line / pie) |
+| `verify` kind, or `tests` layer | One sentence on the test cycle (failing test, pass, simplify) |
+| any step with `infographic` | The step's own figures (a table under four values, else bar / line / pie) |
 | any step with a `history[]` entry carrying `diff` | A "what changed" block |
-| every step | The critical-path Gantt with the current step highlighted (titled "Rollout order" on a `rollout` step) |
+| every step | The critical-path Gantt with the current step highlighted |
 
-Empty state: "No infographic for this step — nothing to chart."
+Empty state: "This step has no figures to show."
 
 ### Plan-level charts (Step 0)
 
-Rendered only when the data exists; an absent chart is correct, not a bug.
+Rendered only when the data exists; an absent chart is correct, not a bug. A series of fewer than
+four values is never drawn: it is a short table with a caption (two numbers do not need a chart).
 
 | Chart | Source | Shown when |
 |---|---|---|
@@ -63,8 +84,9 @@ Rendered only when the data exists; an absent chart is correct, not a bug.
 | Risk matrix (3×3 grid of dots) | `risk.level` × `effort` | at least one medium or high risk |
 | Per-step custom (bar / line / pie) | `step.infographic` | declared by the planner |
 
-All charts are inline SVG with a title, a description and a hidden data table for screen readers;
-series are told apart by pattern as well as colour, at most 6 per chart.
+A drawn chart is inline SVG at its natural size (text stays 12 px or larger) with a title, a
+description and a hidden data table for screen readers; series are told apart by pattern as well as
+colour, at most 6 per chart.
 
 ## Transports — how the toolbar reaches the session
 
@@ -88,43 +110,43 @@ document dialog keeps the pre-rendered Markdown.
 
 ## Review toolbar
 
-Each step card has **Approve · Request change · Edit · Defer**, and the header has **Approve plan**
-and **Reject plan**. Every action is an event of the §6.2 schema (below). The helper transcript
-(✦) records every event the page sent, in order, and every reply from the session.
+Each step card has **Approve**, **Request change**, **Edit** and **Defer**, and the header has
+**Approve plan** and **Reject plan**. Every action is an event of the §6.2 schema (below). The Ask
+Claude transcript records every event the page sent, in order, and every reply from the session.
 
 ### Static mode
 
-In a static page the actions keep local marks, summed in the header's tally chip
-("3 approved · 1 deferred · 8 pending", updated on every mark) so a reviewer can work through the plan, and every "send" action explains that the
+In a static page the actions keep local marks, summed in the header sentence
+("3 approved, 1 deferred, 8 pending", updated on every mark) so a reviewer can work through the plan, and every "send" action explains that the
 page is static and copies a chat line to the clipboard instead: `T7: use a managed Redis instead of
 self-hosted`, `T7: defer (with T9)`, `T7: edit intent — …`, or for the header actions `plan:
 approved v1 — defer T4` and `plan: rejected — <reason>`. Nothing leaves the page; the chat gate
 (`AskUserQuestion` in `/blueprint`) is where the decision is made. The reviewer pastes those lines
 into chat and `/blueprint` revises `plan.json`, bumps `version` and re-renders. **Edit** changes the
 step's `intent` only (the text goes verbatim into `plan.md` under **Reviewer edit:**). The footer
-reads "Static page — review marks stay in this tab; reply in chat to change the plan"; the helper
-panel's status line reads "Static — this page cannot reach the session; reply in chat (e.g. “T7: use
-managed Redis”)".
+reads "Static page: review marks stay in this tab. Reply in chat to change the plan"; the Ask Claude
+panel's status line reads "Static: this page cannot reach the session. Reply in chat, for example
+“T7: use managed Redis”".
 
 ### Live modes (local and artifact)
 
-- **Approve ✓** (`A`) toggles `step.review {step, status: approved|pending}`; **Defer ⏸** (`D`) opens the
+- **Approve** (`A`) toggles `step.review {step, status: approved|pending}`; **Defer** (`D`) opens the
   confirm sheet (dependents listed) and sends `step.review {status: deferred}` for the step and each
   dependent; un-defer sends `pending`.
-- **Request change ✎** (`C`) sends `step.change_request {step, text, v}` and the card switches to the
-  **revising** state: a 40 px ring, "Claude is revising T7 · 00:42" (elapsed from the request, or from
+- **Request change** (`C`) sends `step.change_request {step, text, v}` and the card switches to the
+  **revising** state: a small ring, "Claude is revising T7", the elapsed time "00:42" (counted from the request, or from
   `state.revising.started_at` once the session confirms), `role="status"`, the whole card
-  `aria-busy="true"`, ✎ ✏ ✓ ⏸ disabled, Play paused. The page polls every 2 s. Other steps stay
+  `aria-busy="true"`, the four review buttons disabled, Play paused. The page polls every 2 s. Other steps stay
   reviewable. After **10 minutes** without a revision the ring becomes a static notice "Waiting for
   Claude — check the session" (no spinner forever).
-- **Edit ✏** (`E`) sends `step.edit {step, fields: {intent}, v}` and shows the same revising state until
+- **Edit** (`E`) sends `step.edit {step, fields: {intent}, v}` and shows the same revising state until
   the session integrates the edit.
 - **Hot-swap.** When `state.version` is greater than the page's version the page fetches `plan.json`
   (local) or takes the `plan/current` document (artifact), diffs every step against the version it
   holds — one level of nesting, sorted field names, exactly the order `plan-render diff` prints, minus
   `review.*` — and replaces the step objects in place: a changed step gets a **v<n>** badge
-  (`data-badge="version"`), `review.status = changed` ("changed — re-review" chip, yellow banner) and a
-  **What changed (v1 → v2)** block in the side panel: a field / before / after table plus the
+  (`data-badge="version"`), `review.status = changed` (the "changed, review again" mark and a note with a left rule) and a
+  **What changed from v1 to v2** block in the side panel: a field / before / after table plus the
   `history[].summary` and `diff` the skill wrote. Steps the state lists in `changed` are marked the same
   way. The page jumps to the step it was waiting on. Local marks on unchanged steps survive. The page
   never reloads; the plan document dialog notes that it still shows the originally rendered version.
@@ -135,8 +157,7 @@ managed Redis”)".
 - **Approve plan** (header): always enabled while `status` is `draft`/`in_review` and no revision is
   in flight (a confirm sheet lists unreviewed steps); sends `plan.approved {v, steps: {T1: approved, …,
   T4: deferred}}` with every step's final status. **Reject plan** sends `plan.rejected {v, reason}`.
-- **Helper panel** (`H`): status line "Live · same session · events.jsonl" or "Artifact · database ·
-  events collection"; scope **This step** sends `step.change_request`, **Whole plan** sends
+- **Ask Claude panel** (`H`): the status line starts with "Live:" or "Artifact:"; scope **This step** sends `step.change_request`, **Whole plan** sends
   `plan.change_request {text, v}`. `state.hint` (Claude's suggestion, shown once per distinct text),
   `state.notice` (system line) and every `state.messages[]` entry (Claude's replies, shown once per
   `ts+text`) land in the transcript; `#livenote`, a visually-hidden `role="status"` region, announces
@@ -199,31 +220,31 @@ from a shell — they are plain strings the page HTML-escapes.
 lists, code, the wave and dependency graph as pre-rendered SVG), with **Copy plan** (raw Markdown)
 and **Close**. It is the same text `/orchestrate` executes.
 
-## Helper panel (✦)
+## Ask Claude panel
 
-The floating ✦ button opens a side panel with the connection line (static: "Static — this page
-cannot reach the session; reply in chat …"; local: "Live · same session · events.jsonl"; artifact:
-"Artifact · database · events collection") and the transcript: every event the page sent, every
-Claude reply (`state.messages`, `state.hint`), every system notice. The message box has a scope
-switch (**This step** / **Whole plan**); in static mode it composes a line in the `T7: …` or
+The **Ask Claude** button in the header opens a column docked on the right (above the page on a
+narrow screen). It is not a floating button and it covers nothing. The panel shows the connection
+line (it starts with "Static:", "Live:" or "Artifact:") and the transcript: every event the page
+sent, every Claude reply (`state.messages`, `state.hint`), every system notice. The message box has
+a scope switch (**This step** / **Whole plan**); in static mode it composes a line in the `T7: …` or
 `plan: …` shape and copies it for pasting into chat. Keyboard: `H` toggles; Enter sends, Shift+Enter
-newline, Esc closes and returns focus to the ✦ button.
+starts a new line, Esc closes and returns focus to the button.
 
 ## Keyboard map
 
 | Key | Action |
 |---|---|
 | Space | Play / Pause |
-| ← / → | Previous / Next step |
+| Left / Right | Previous / Next step |
 | R | Restart from Step 0 |
-| S | Cycle speed 0.5× → 1× → 2× |
+| S | Cycle speed: 1x, 2x, 0.5x |
 | A | Approve the current step |
 | C | Request a change (opens the sheet) |
 | E | Edit the current step's intent (opens the sheet) |
 | D | Defer / un-defer the current step |
-| H | Toggle the helper panel |
-| ? | Keyboard help |
-| Esc | Close the open sheet, dialog or helper |
+| H | Toggle the Ask Claude panel |
+| ? | Keys and theme panel |
+| Esc | Close the open sheet, dialog or panel |
 | Enter / Shift+Enter | Send / newline inside a sheet |
 
 Shortcuts are ignored while a text field, button or link has focus (so Space and Enter act on the

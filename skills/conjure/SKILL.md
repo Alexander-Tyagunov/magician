@@ -2,74 +2,62 @@
 name: conjure
 description: Design dialogue with a visual companion, ending in an approved spec. Use at the start of a feature, before writing code.
 allowed-tools: Read, Grep, Glob, AskUserQuestion, Edit(./.workspace/shared/**), Edit(./.workspace/local/designs/**), Edit(./.workspace/local/mockups/**), Bash(${CLAUDE_SKILL_DIR}/scripts/vc-start.sh *), Bash(${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh *), Bash(git commit -m *), Bash(kg query *), mcp__playwright__browser_take_screenshot, mcp__playwright__browser_snapshot, mcp__playwright__browser_wait_for, mcp__playwright__browser_close
-argument-hint: "[feature or what you want to design]"
+argument-hint: "[feature to design] [--design-only] [--text]"
 ---
 
 # /conjure — Design Dialogue
 
 > **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`; if that is missing too, skip the `kg` steps and search the code directly.
 
-Run a structured design dialogue before writing any code, and produce an approved spec and design artifacts. In every mode, the approaches, architecture and directions are written as Mermaid + HTML under `<design-dir>` (`.workspace/shared/designs/`, or `.workspace/shared/mockups/` in Design-Only mode), so they outlive the surface that showed them.
+Design a medium or large feature before any code is written. The result is one approved spec, plus an approved mockup when the feature has UI.
 
 <HARD-GATE>
-Do NOT write any code, scaffold any project, or take any implementation action until the user has approved the spec. This applies regardless of perceived simplicity.
+Write no implementation code until the user has approved the spec. Work that triage classes XS or S ([lore/gates.md](../../lore/gates.md)) does not come here. If this skill is invoked directly on something that small, say so in one sentence and offer to make the change now instead.
 </HARD-GATE>
 
-## Process — Gated Dialogue
+**Autonomy.** Gates: one batched clarify call when something is open, the design brief (M) or spec (L), the mockup (UI). Everything else runs without asking. See [lore/autonomy.md](../../lore/autonomy.md).
 
-**Core rule: each gate is one turn. End your turn after each gate. Do NOT advance until the user replies. Never collapse two gates into one message.** Order: Explore → Clarify → GATE 0 → 1 → 2 → 3 (UI only) → 3.5 or 4 → commit. Read a gate's reference when you reach it.
+## Arguments
 
-**Autonomy:** the GATEs (0–4) and the final commit are the only pauses. Around them, exploration runs autonomously: Read/Grep/Glob, `kg query` and read-only git need no confirmation; a read is never a gate. Re-gate only on real side effects: writing specs/tokens/mockups and `git add`/`commit`. Commands this skill does not pre-approve (`openssl rand`, `command -v mmdc`, `node`, the browser opener, WebFetch) prompt as usual. See [lore/autonomy.md](../../lore/autonomy.md).
+- `--design-only`: produce an approved mockup and no spec. Also taken from a request such as "just mock it up". Steps 1, 2, 3 and 5, then the design-only close.
+- `--text`: show nothing in a browser or an artifact. Everything is in the chat.
 
-## Completion Signal
+## Process
 
-Before the Completion Signal, grade the spec against [references/rubric.md](references/rubric.md); list unmet items.
+Read a step's reference when you reach the step. Each reference stands alone.
 
-"Conjure complete. Spec for <feature> approved and committed to .workspace/shared/specs/ (or, in Design-Only mode, mockups saved to .workspace/shared/mockups/). Screens: <design-dir>/screens/v<n>/; screenshots: <PNG paths per capture.md, or 'none'>. Run /magician:blueprint to create the implementation plan."
+1. **Explore, silently.** Read the code the request names (`kg query`), the recent git log, prior specs and research under `.workspace/shared/`, and `.workspace/shared/north-star.md` when it exists. Ask nothing yet. [references/gates.md](references/gates.md#explore)
+2. **Clarify, in one call, only what is still open.** List what you need to know. Strike every item that the request, the repository, the preferences or the tool list answers. State a default for every item that is cheap to reverse. If anything is left, put it in ONE `AskUserQuestion` call of at most 4 questions, each citing one fact you found. If nothing is left, skip the call. [references/gates.md](references/gates.md#clarify)
+3. **Choose how to show the design, by rule, and say it in one clause.** UI in scope and a visual surface available: show screens. Otherwise text. Surface: the local companion when `node` is on PATH (`${CLAUDE_SKILL_DIR}/scripts/vc-start.sh <design-dir> <project>`), else an artifact page when the session has the Artifact tool, else text. The chat panel is off unless the user asks for it. Do not ask about any of this. [references/design-mode.md](references/design-mode.md)
+4. **Decision gate: one approval.** Write the spec file first ([references/spec-format.md](references/spec-format.md)). For M it is the short **Design brief**: 2–3 approaches as a comparison table with the recommended one first and its reason, the recommended approach's architecture sketch, and the acceptance criteria. For L it is the full **Spec**, which opens with the same table and sketch. Grade it ([references/rubric.md](references/rubric.md)). Show it (page or chat), then call `AskUserQuestion` once with the recommended approach first and each other approach as a real alternative. This approval is the spec approval; nothing asks about the spec again. For L, record the decision in `.workspace/shared/decisions/`. [references/gates.md](references/gates.md#decision-gate)
+5. **Mockup gate (UI only).** Ground in the app's current design and its platform guidelines. State the direction in three lines, take the viewports from the app's breakpoints (default phone and desktop, stated), build ONE mockup in light and dark, run the review checklist, then call `AskUserQuestion` once. The approved mockup is the implementation target; a later deviation is reported in one line of the spec. [references/ui-design.md](references/ui-design.md)
+6. **Close.** Add the Design Artifacts lines to the spec, stop the companion (`${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>`), and commit only for L (`git commit -m "docs: add spec for <feature>"`). An M spec ships with the feature in `/seal`. [references/after-approval.md](references/after-approval.md)
 
-## References (read on demand)
+A free-form "yes" or "looks good" at a gate is approval. A change request is free text: apply it, show the result, and ask the same gate again. "Skip the screens" switches to text and stops the companion.
 
-- GATE 0 menu, mode → surface map, paths, live loop: [references/design-mode.md](references/design-mode.md)
-- Explore, Clarify, GATE 1–2 procedures: [references/gates.md](references/gates.md)
-- Architecture as code (`.mmd` + HTML): [references/architecture.md](references/architecture.md)
-- GATE 3 steps 0–5 (UI design, `/design-sync`): [references/ui-design.md](references/ui-design.md)
-- Design tokens, variation, light/dark, responsive: [references/design-tokens.md](references/design-tokens.md)
-- Design principles and platform guidelines: [references/design-principles.md](references/design-principles.md)
-- Brand book template: [references/brand-book.md](references/brand-book.md)
-- Companion server, screen templates (surface B): [references/visual-companion.md](references/visual-companion.md)
-- Screenshots as evidence (capture, diff v<n> vs v<n+1>): [references/capture.md](references/capture.md)
-- GATE 3.5, GATE 4, commit, sharing: [references/after-approval.md](references/after-approval.md); spec file format: [references/spec-format.md](references/spec-format.md)
+## References
 
-## Steps 1–2 — Explore, Clarify
+All are linked from here; none requires another.
 
-Read the code, git log, prior specs and research silently, plus `.workspace/shared/north-star.md` when it exists; then ask one clarifying question per turn until purpose, constraints, success criteria and edge cases are clear (details in gates.md).
-
-## GATE 0 — Design Mode
-
-Call `AskUserQuestion` with exactly the four options in [references/design-mode.md](references/design-mode.md): **Visual + Strict**, **Visual + Reference**, **Text only**, **Design Only (Visual)**. End your turn. Visual options use one of two surfaces: **(A) `/design` artboards** — Claude Code's bundled `/design` skill, a research preview (v2.1.234+, Pro/Max/Team/Enterprise), used when the session has the Artifact tool (detect by tool presence); **(B) the local companion** — `${CLAUDE_SKILL_DIR}/scripts/vc-start.sh`, works offline and in CI, the documented fallback. When both are available ask once "artboards or local companion?"; when one is, use it and say so; when neither is, continue as **(C) text**. Design Only is a flag on A or B (no spec). **Do not propose approaches until the user picks a mode.** "Skip" switches to text and stops the companion.
-
-## GATE 1 — Approach Selection
-
-Present 2–3 approaches: write `<design-dir>/screens/v1/approaches.html` in every mode, then show it on the chosen surface or describe it and ask with `AskUserQuestion`. End your turn. **Do not present architecture until the user confirms an approach** ([references/gates.md](references/gates.md)). On the choice, record it in `.workspace/shared/decisions/` (format in gates.md).
-
-## GATE 2 — Architecture Review
-
-For the chosen approach only: write `architecture.mmd` (C4-style component diagram + a sequence diagram of the main flow), render `architecture.svg` only when `mmdc` is already on PATH (never install it), embed it in `architecture.html` (else a pre-rendered box diagram, no CDN), then show or describe it and ask **Approve / Request changes**. End your turn; advance only on explicit approval ([references/architecture.md](references/architecture.md)).
-
-## GATE 3 — UI Design (skip if no UI involved)
-
-A design system, not a one-off mockup: read [references/design-tokens.md](references/design-tokens.md), then follow [references/ui-design.md](references/ui-design.md) step by step. **Step 0 is mandatory:** ground in the current design (`brand.md`, `design-tokens.css`, the app's styles and components; it is the constraint unless the user asked for a rework or the app is greenfield) and in the platform guidelines ([lore/deep/design-principles.md](../../lore/deep/design-principles.md)). Step 1: three directions inside those constraints. Steps 2–4: viewports; emit `design-tokens.css` + `brand.md`; ONE mockup (light+dark, responsive) after the [review checklist](../../lore/deep/design-principles.md#review-checklist), captured when approved ([references/capture.md](references/capture.md)). Step 5: offer `/design-sync` once; never auto-run it.
-
-## GATE 3.5 — Design-Only Close (`DESIGN_ONLY` only)
-
-Write `<design-dir>/design-notes.md`, stop the companion (`${CLAUDE_SKILL_DIR}/scripts/vc-stop.sh <design-dir>`), say how to reopen the mockup. No spec, no plan (after-approval.md).
-
-## GATE 4 — Spec Approval, then commit
-
-Write `.workspace/shared/specs/YYYY-MM-DD-<feature>.md` (format: spec-format.md), ask *"Spec ready — lock it in?"* (**Approve / Request changes**), end your turn. On approval: `git add` the spec (asks), `git commit -m "docs: add spec for <feature>"`, stop the companion, point to `/magician:blueprint` ([references/after-approval.md](references/after-approval.md)).
+- Explore, clarify, the decision gate, decision records: [references/gates.md](references/gates.md)
+- How the design is shown, paths, the companion loop: [references/design-mode.md](references/design-mode.md)
+- The mockup gate: [references/ui-design.md](references/ui-design.md)
+- Close, design-only close, the L commit, sharing: [references/after-approval.md](references/after-approval.md)
+- Spec and design-brief format: [references/spec-format.md](references/spec-format.md) · rubric: [references/rubric.md](references/rubric.md)
+- Companion server and screen templates: [references/visual-companion.md](references/visual-companion.md)
+- Architecture as code: [references/architecture.md](references/architecture.md)
+- Tokens, light and dark, responsive: [references/design-tokens.md](references/design-tokens.md) · brand book: [references/brand-book.md](references/brand-book.md)
+- Design principles and platform guidelines: [references/design-principles.md](references/design-principles.md) · review checklist: [lore/deep/design-principles.md](../../lore/deep/design-principles.md#review-checklist)
+- Screenshots as evidence: [references/capture.md](references/capture.md)
 
 **Design principles:** one responsibility per unit, clear interfaces, small files, YAGNI, testable components.
 
 ## Obstacles
 
-A human-in-the-loop dialogue — every gate needs the user — so it reports to the human directly, not upward to an orchestrator, and emits no upward Obstacles block: say any blocker (the companion, `/design` or Playwright not starting, unreadable brand assets, a missing input) in prose and stop. See [lore/obstacles.md](../../lore/obstacles.md).
+This is a dialogue with the user, so it reports to the user and emits no upward Obstacles block. Say a blocker in prose (the companion or Playwright not starting, unreadable brand assets, a missing input) and stop. A dispatched run has no user: return `NEEDS_CONTEXT: <the question>` and do not wait. See [lore/obstacles.md](../../lore/obstacles.md).
+
+## Completion Signal
+
+Before the Completion Signal, grade the spec against [references/rubric.md](references/rubric.md); list unmet items.
+
+"Conjure complete. Spec for <feature> approved: .workspace/shared/specs/<file> (L: committed; M: ships with the feature). Screens: <design-dir>/screens/v<n>/, or none. Screenshots: <PNG paths, or none>." With `--design-only`: "Mockup approved and saved to <design-dir>." When no parent skill invoked this one, add one line: "Next: /blueprint turns the spec into a plan."

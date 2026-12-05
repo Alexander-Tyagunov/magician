@@ -5,11 +5,16 @@
 # contract test covers this.
 #
 # On a catastrophic command it writes ONE reason line to stderr and exits 2, which stops the tool
-# call BEFORE Claude Code evaluates permission rules — the block overrides allow-rules and fires in
-# every permission mode. It never echoes the command back. A second, softer stage runs only after
-# every hard check passes clean: on a risky-but-not-catastrophic shape it prints a
-# {"decision":"block"} verdict on stdout and exits 0, matching the deprecated-but-still-honored
-# top-level PreToolUse decision/reason shape.
+# call BEFORE Claude Code evaluates permission rules: the block overrides every permission rule and
+# fires in every permission mode. It never echoes the command back. A second, softer stage runs
+# only after every hard check passes clean. On a risky-but-not-catastrophic shape it prints ONE
+# line on stdout and exits 0, always in this shape and with nothing else on stdout:
+#   {"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"<D>","permissionDecisionReason":"<R>"}}
+# <D> is one of two words. "ask" is for a blast-radius shape (a forced push, a hard reset, a wide
+# delete): the person sees the reason and decides. "deny" is for a credential read, download-and-run,
+# dynamic code or an over-long command. A deny always wins: an ask is only printed once every soft
+# check has run and none refused. The script never prints any other decision and never rewrites
+# the tool input; tests/claude/test_destructive_guard.py holds it to that.
 #
 # Honest scope (CWE-78): a denylist cannot catch every obfuscation — arbitrary encoding or variable
 # indirection can still hide something from a fixed set of rules. This is a deterministic net for
@@ -17,7 +22,7 @@
 # own classifier, and model judgment. It only inspects the command text; it never executes anything.
 # On empty/unparseable input, a missing command field, or its own internal error, it fails OPEN
 # (exit 0) so a bug here can never brick the user's shell. A command too long to check in full
-# gets the soft verdict up front instead of a partial check (see the size limit below).
+# gets a deny verdict up front instead of a partial check (see the size limit below).
 export LC_ALL=C
 
 block() {  # the hard gate: one plain-words reason on stderr, exit 2 (never echoes the command)
@@ -25,40 +30,31 @@ block() {  # the hard gate: one plain-words reason on stderr, exit 2 (never echo
   exit 2
 }
 
-soft_block() {  # permission-style verdict on stdout, exit 0
-  if [ "$ALL_SOFT" = 1 ] && [ "$1" != "$TOO_LONG" ]; then
-    add_soft "$1"
-    return 0
-  fi
-  if [ "$ALL_SOFT" = 1 ]; then
-    add_soft "$1"
-    emit_all_soft
-  fi
-  printf '{"decision": "block", "reason": "%s"}\n' "$1"
+# verdict DECISION REASON -> the one line this script ever writes to stdout, then exit 0. Every
+# reason is a fixed string from this file (no command text), so the line needs no JSON escaping.
+verdict() {
+  case "$1" in
+    ask|deny) ;;
+    *) exit 0 ;;
+  esac
+  printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"%s","permissionDecisionReason":"magician destructive-guard: %s"}}\n' "$1" "$2"
   exit 0
 }
 
-# All-soft mode, opt-in through MAGICIAN_GUARD_ALL_SOFT=1, which only the magician mod
-# (mods/register.js) sets, in the env of its own $.process.run of this script. The hard checks
-# run first and exit 2 exactly as always; the soft stage then evaluates EVERY soft check instead of
-# stopping at the first, and prints one verdict naming all of them:
-#   {"decision": "block", "reasons": ["<r1>", "<r2>"], "reason": "<r1>"}   (exit 0)
-# so the mod can tell a pure blast-radius command from one that also reads credentials. It only
-# ever reports more; it never turns a block into a pass. With the variable unset the output is
-# byte-identical to the single-reason verdict above.
-ALL_SOFT=0
-[ "${MAGICIAN_GUARD_ALL_SOFT:-}" = 1 ] && ALL_SOFT=1
-SOFT_REASONS=()
-add_soft() {  # append a reason once
-  local _r
-  for _r in "${SOFT_REASONS[@]}"; do [ "$_r" = "$1" ] && return 0; done
-  SOFT_REASONS+=("$1")
+soft_deny() {  # refuse: a credential read, download-and-run, dynamic code, an over-long command
+  verdict deny "$1"
 }
-emit_all_soft() {  # print the all-soft verdict and exit 0 (only called with >= 1 reason)
-  local _r _list=""
-  for _r in "${SOFT_REASONS[@]}"; do _list="$_list, \"$_r\""; done
-  printf '{"decision": "block", "reasons": [%s], "reason": "%s"}\n' "${_list#, }" "${SOFT_REASONS[0]}"
-  exit 0
+
+# soft_ask REASON -> remembers the first blast-radius reason and returns. It is printed at the very
+# end, by soft_finish, so a deny found by a later check still wins over it.
+ASK_REASON=""
+soft_ask() {
+  [ -n "$ASK_REASON" ] || ASK_REASON=$1
+  return 0
+}
+soft_finish() {
+  [ -n "$ASK_REASON" ] && verdict ask "$ASK_REASON; run it only if you meant it"
+  return 0
 }
 
 IFS= read -r -d '' INPUT   # slurps all of stdin; a non-empty payload with no trailing NUL makes
@@ -84,13 +80,13 @@ case "$TOOL" in
   Bash|PowerShell) ;;
   *) exit 0 ;;
 esac
-[ "$_big" = 1 ] && soft_block "$TOO_LONG"
+[ "$_big" = 1 ] && soft_deny "$TOO_LONG"
 
 re_cmd='"command"[[:space:]]*:[[:space:]]*"(([^"\\]|\\.)*)'
 [[ $INPUT =~ $re_cmd ]] || exit 0
 RAW=${BASH_REMATCH[1]}
 [ -n "$RAW" ] || exit 0
-[ "${#RAW}" -gt "$MAX_CMD" ] && soft_block "$TOO_LONG"
+[ "${#RAW}" -gt "$MAX_CMD" ] && soft_deny "$TOO_LONG"
 
 # The event's working directory, when it is a plain absolute path: a delete of `.` or `*` is read
 # against it, and a `cd DIR &&` earlier in the command replaces it (see CD_HINT below).
@@ -190,6 +186,13 @@ DOWNLOADERS="aria2c fetch curl wget lwpdownload http https iwr irm invokewebrequ
 RUNNERS="sh bash zsh dash ksh fish python python2 python3 perl ruby node php pwsh powershell iex invokeexpression source ."
 WRAPPERS="timeout sudo doas env nohup nice ionice command builtin exec time setsid stdbuf xargs chrt taskset"
 
+# Commands that print or copy a file's content: the heads the soft credential-read rules look at.
+# Most are not fast-path heads (head, sed and cp run all day); the rules can only fire on a
+# protected path, and every fragment of those paths is in FAST_PARTS, so such a command still
+# reaches the full checks. VAR_PRINTERS are the builtins that print a variable named to them.
+READERS="cat head tail less more sed awk cp base64 xxd strings"
+VAR_PRINTERS="printenv declare typeset export"
+
 # The shell builtin that runs a string as code, spelled in two pieces so the bare word this rule
 # looks for never sits on one line of this file.
 EV="ev"
@@ -231,7 +234,8 @@ flag_takes_value() {
 # wrapper's own flag per flag_takes_value), bare numeric args (a wrapper's duration/priority) and
 # WRAPPERS words; strips a leading path component and any hyphens so multi-word names line up
 # with the token lists above.
-BQ=$'\x60'   # a backquote, written as its code so no backquoted span sits in this file
+SQ="'"   # a single quote
+BQ='`'   # a backquote
 resolve_head() {
   local seg="$1" w lastwrap="" skip=0 i=0 echoed=0
   RH_HEAD=""
@@ -293,13 +297,17 @@ collect_flags() {  # sets SHORTS (concatenated short-flag letters) and LONGS (sp
   done
 }
 
+# The home variable as a command spells it, unexpanded: built from two pieces so every pattern
+# below that names it is a quoted variable, never a bare path with a wildcard.
+HOME_V='$'"HOME"
+HOME_B='$'"{HOME}"
 has_target() {  # true if $1 names a catastrophic root itself, or a subpath of a system-critical one.
   # Callers pass the strip_quotes()'d form of an argument list so a quoted "$HOME" still matches.
   local padded=" $1 " tok
   case "$padded" in
-    *' / '*|*' /* '*|*' /. '*|*' ~ '*|*' ~/ '*|*' ~/* '*|\
-*' $HOME '*|*' $HOME/ '*|*' $HOME/* '*|\
-*' ${HOME} '*|*' ${HOME}/ '*|*' ${HOME}/* '*) return 0 ;;
+    *" / "*|*" /* "*|*" /. "*|*" ~ "*|*" ~/ "*|*" ~/* "*) return 0 ;;
+    *" $HOME_V "*|*" $HOME_V/ "*|*" $HOME_V/* "*) return 0 ;;
+    *" $HOME_B "*|*" $HOME_B/ "*|*" $HOME_B/* "*) return 0 ;;
   esac
   for tok in $ROOTS_ALL; do
     case "$padded" in
@@ -381,6 +389,73 @@ blank_quoted() {  # QUOTE-CHAR TEXT
 }
 blank_single() { blank_quoted "'" "$1"; }
 blank_double() { blank_quoted '"' "$1"; }
+
+# quote_read TEXT MODE -> sets QUOTE_OUT to TEXT as the shell reads its quoting, in one pass.
+# blank_single and blank_double above pair each kind of quote on its own, so a quote character
+# that sits inside the other kind of quotes, or after a backslash, is paired wrongly. That is fine
+# for the rules that only widen what they see. The secret rules below must not lose a real
+# statement that way, so they read the text with this instead. It follows the three states a
+# shell has (outside quotes, inside single quotes, inside double quotes) plus the dollar-quote
+# form, where a backslash escapes inside single quotes, and it honours a backslash before a quote.
+# MODE nq: every quoted span becomes " Q ". MODE dq: single-quoted spans become " Q " and the
+# content of double-quoted spans is kept (the shell expands variables there), with spaces where
+# the quote characters were. A quote that never closes leaves the rest as written.
+# TEXT is split once on the three characters that matter; the character that ended each field is
+# read back by position.
+quote_read() {
+  case "$1" in
+    *"$SQ"*|*'"'*) ;;
+    *) QUOTE_OUT=$1; return 0 ;;
+  esac
+  local text=$1 mode=$2 IFS="'\"\\" parts out held n i=0 pos=0 state=0 esc=0 f d
+  parts=($1$SENT)
+  n=${#parts[@]}
+  out=()
+  held=()
+  IFS=
+  while [ "$i" -lt "$n" ]; do
+    f=${parts[i]}
+    [ $((i + 1)) -eq "$n" ] && f=${f%"$SENT"}
+    case "$state" in
+      0) out[${#out[@]}]=$f ;;
+      2) if [ "$mode" = dq ]; then out[${#out[@]}]=$f; else held[${#held[@]}]=$f; fi ;;
+      *) held[${#held[@]}]=$f ;;
+    esac
+    i=$((i + 1))
+    [ "$i" -lt "$n" ] || break
+    pos=$((pos + ${#f}))
+    d=${text:pos:1}
+    pos=$((pos + 1))
+    if [ "$esc" = 1 ]; then
+      esc=0
+      if [ -z "$f" ]; then            # the delimiter itself is the escaped character: plain text
+        case "$state" in
+          0) out[${#out[@]}]=_ ;;
+          2) if [ "$mode" = dq ]; then out[${#out[@]}]=_; else held[${#held[@]}]=$d; fi ;;
+          *) held[${#held[@]}]=$d ;;
+        esac
+        continue
+      fi
+    fi
+    case "$state:$d" in
+      0:\\|2:\\|3:\\) esc=1; [ "$state" = 0 ] || held[${#held[@]}]=$d ;;
+      1:\\) held[${#held[@]}]=$d ;;
+      0:"$SQ")
+        case "$f" in *'$') state=3 ;; *) state=1 ;; esac
+        held=("$d") ;;
+      1:"$SQ"|3:"$SQ") state=0; held=(); out[${#out[@]}]=" Q " ;;
+      2:"$SQ") if [ "$mode" = dq ]; then out[${#out[@]}]=" "; else held[${#held[@]}]=$d; fi ;;
+      0:'"') state=2; held=("$d"); [ "$mode" = dq ] && out[${#out[@]}]=" " ;;
+      2:'"') state=0; held=(); if [ "$mode" = dq ]; then out[${#out[@]}]=" "; else out[${#out[@]}]=" Q "; fi ;;
+      *) held[${#held[@]}]=$d ;;
+    esac
+  done
+  # A quote that never closed: what it held is put back as written, so nothing is hidden by it.
+  if [ "$state" != 0 ] && [ "${#held[@]}" -gt 0 ]; then
+    if [ "$state" = 2 ] && [ "$mode" = dq ]; then :; else out[${#out[@]}]="${held[*]}"; fi
+  fi
+  QUOTE_OUT="${out[*]}"
+}
 
 # split_on CHAR TEXT -> sets SPLIT_OUT to the fields of TEXT between each CHAR, the same fields
 # read -r -a returns with IFS set to CHAR. Word splitting keeps it in memory; giving the text to
@@ -516,7 +591,7 @@ line_texts() {
 # allowed at once; holding one, it goes through every check unchanged. test_guard_latency.py and
 # the parity corpus in test_destructive_guard.py hold this to the full checks' verdicts.
 FAST_HEADS="rm find dd mkfs wipefs blkdiscard shred sgdisk sfdisk diskutil chmod chown chgrp tee clean push reset truncate cat set env printenv export declare typeset compgen nc ncat ssh scp rsync base64"
-FAST_PARTS='removeitem formatvolume cleardisk removepartition resetphysicaldisk initializedisk claude_ /proc/ /sessionenv/ /etc/ /dev/sd /dev/nvme /dev/hd /dev/vd /dev/xvd /dev/mmcblk /dev/disk /dev/rdisk /dev/mapper/ /dev/loop ${!'
+FAST_PARTS='removeitem formatvolume cleardisk removepartition resetphysicaldisk initializedisk claude_ /proc/ /sessionenv/ /etc/ /dev/sd /dev/nvme /dev/hd /dev/vd /dev/xvd /dev/mmcblk /dev/disk /dev/rdisk /dev/mapper/ /dev/loop ${! ssh/ aws/credentials .config/gcloud/ application_default_credentials.json .azure/ .env .token'
 fast_path() {  # true when the command holds no candidate token
   local t re tok
   lower "$1"
@@ -813,8 +888,7 @@ XARGS_RM=0         # rm -rf with no path, fed by xargs
 CWD_WIDE_FIND=0    # find -delete over the working tree with no name filter
 TRUNC_OUTSIDE=0    # truncate of a file outside the working directory
 GIT_SOFT=""        # git push --force / git reset --hard, with its reason (the last one found)
-GIT_SOFT_ALL=""    # every one found, a line each (read only in all-soft mode)
-git_soft() { GIT_SOFT=$1; GIT_SOFT_ALL="$GIT_SOFT_ALL$1"$'\n'; }
+git_soft() { GIT_SOFT=$1; }
 
 for seg in "${FSEGS[@]}"; do
   resolve_head "$seg"
@@ -829,7 +903,7 @@ for seg in "${FSEGS[@]}"; do
     _d=$STRIP_OUT
     case "$_d" in
       '') CD_HINT='~' ;;
-      -|..|../*|'$'*) case "$_d" in '$HOME'*|'${HOME}'*) CD_HINT=$_d ;; *) CD_HINT="" ;; esac ;;
+      -|..|../*|'$'*) case "$_d" in "$HOME_V"*|"$HOME_B"*) CD_HINT=$_d ;; *) CD_HINT="" ;; esac ;;
       /*|'~'|'~/'*) CD_HINT=$_d ;;
       *)
         _d=${_d#./}
@@ -914,7 +988,7 @@ for seg in "${FSEGS[@]}"; do
         esac
         strip_quotes "$_w"
         has_target "$STRIP_OUT" && block "truncate of a file under a system or home root"
-        case "$STRIP_OUT" in /*|'~'|'~/'*|'$HOME'*|'${HOME}'*|../*) TRUNC_OUTSIDE=1 ;; esac
+        case "$STRIP_OUT" in /*|'~'|'~/'*|"$HOME_V"*|"$HOME_B"*|../*) TRUNC_OUTSIDE=1 ;; esac
       done
       ;;
     dd)
@@ -1086,8 +1160,8 @@ esac
 _c=':'
 _FB_CLASSIC="$_c(){$_c|$_c&};$_c"
 # Every ASCII character but letters, digits and _, so a split on it leaves a text's words (the
-# single quote and the backtick are written as \x27 and \x60).
-_FB_WORD_IFS=$' \t\n\r\f\v!"#$%&\x27()*+,-./:;<=>?@[\\]^\x60{|}~'
+# single quote and the backquote come from the SQ and BQ constants).
+_FB_WORD_IFS=$' \t\n\r\f\v'"!\"#\$%&${SQ}()*+,-./:;<=>?@[\\]^${BQ}{|}~"
 # fb_words TEXT -> sets FB_WORDS to the words of TEXT. IFS holds * only for this one split: while
 # it does, bash 3.2 stops matching * in case patterns.
 fb_words() {
@@ -1174,23 +1248,69 @@ for _fb_text in "$whole_nq" "${UNWRAPPED_NQ[@]}"; do
 done
 
 # ---- userConfig secrets: block a Bash command that reads or dumps them ----
-# Matched against proc_cmd (the raw, unescaped command, quotes included) rather than a
-# quote-blanked variant: whole_dq/whole_nq blank single- or double-quoted spans, which would hide
-# a quoted userConfig option name given to printenv, or a quoted CLAUDE_ENV_FILE reference. A
-# quoted MENTION (e.g. a commit message) is accepted as an over-block here, since this rule
-# protects real secrets.
+# The option-variable rule is matched against proc_cmd (the raw, unescaped command, quotes
+# included) rather than a quote-blanked variant: whole_dq/whole_nq blank single- or double-quoted
+# spans, which would hide a quoted userConfig option name given to printenv. A quoted MENTION
+# (e.g. a commit message) is accepted as an over-block there, since that rule protects real secrets.
 case "$proc_cmd" in
   *CLAUDE_PLUGIN_OPTION_*)
     block "a command references a magician userConfig secret variable" ;;
 esac
-# Spelled in two pieces (never contiguous in this file's own source) so this script itself still
-# passes the "only the env writers name the session env file" contract that every OTHER hook is
-# held to, while still matching the real environment variable name at runtime.
+
+# NQ_SEGS: the statements of the command with every quoted span blanked, so a word inside a quoted
+# argument (a search pattern, a commit message) is never read as a command of its own. Built from
+# the whole command, each shell -c payload unwrapped above, and each line of a multi-line command,
+# each read with quote_read so a real statement between two quoted arguments is never lost.
+# DQ_TEXTS: the same texts with double-quoted content kept, for the rules about an expansion.
+DQ_TEXTS=()
+quote_read "$proc_cmd" nq
+_all_nq=$QUOTE_OUT
+quote_read "$proc_cmd" dq
+DQ_TEXTS[0]=$QUOTE_OUT
+for _lvl in "${UNWRAPPED[@]}"; do
+  squash "$_lvl"
+  _lvl=$SQUASH_OUT
+  quote_read "$_lvl" nq
+  _all_nq="$_all_nq;$QUOTE_OUT"
+  quote_read "$_lvl" dq
+  DQ_TEXTS[${#DQ_TEXTS[@]}]=$QUOTE_OUT
+done
+for _ln in "${ML_LINES[@]}"; do
+  quote_read "$_ln" nq
+  _all_nq="$_all_nq;$QUOTE_OUT"
+done
+flat_split "$_all_nq"
+split_on ';' "$REPL_OUT"
+NQ_SEGS=("${SPLIT_OUT[@]}")
+
+# The session env file. Its name is spelled in two pieces (never contiguous in this file's own
+# source) so this script itself still passes the "only the env writers name the session env file"
+# contract that every OTHER hook is held to, while still matching the real name at runtime.
+# A command is refused when it can read the file: the variable is expanded (a dollar sign before
+# the name, bare or inside double quotes, where the shell expands it), or it is named to a
+# builtin that prints a variable, or the command also runs an interpreter that could look it up.
+# A quoted mention in a search pattern or a message expands nothing and passes.
 _CEFNAME="CLAUDE_ENV"
 _CEFNAME="${_CEFNAME}_FILE"
+_CEF_REASON="a command reads the session env file variable"
 case "$proc_cmd" in
   *"$_CEFNAME"*)
-    block "a command references the session env file that holds magician's userConfig secrets" ;;
+    for _t in "${DQ_TEXTS[@]}"; do
+      case "$_t" in
+        *'$'"$_CEFNAME"*|*'${'"$_CEFNAME"*) block "$_CEF_REASON" ;;
+      esac
+    done
+    for seg in "${NQ_SEGS[@]}"; do
+      resolve_head "$seg"
+      [ -n "$RH_HEAD" ] || continue
+      if [ "$RH_HEAD" = "$EVALWORD" ] || in_list "$RH_HEAD" "$VAR_PRINTERS"; then
+        block "$_CEF_REASON"
+      fi
+      if [ "$RH_HEAD" != source ] && [ "$RH_HEAD" != . ] && in_list "$RH_HEAD" "$RUNNERS"; then
+        block "$_CEF_REASON"
+      fi
+    done
+    ;;
 esac
 in_order "$proc_cmd" /proc/ /environ && block "reading another process's environment via /proc"
 case "$proc_cmd" in
@@ -1207,7 +1327,9 @@ case "$whole_dq" in
     block "indirect variable-name expansion, which can read a secret without naming it" ;;
 esac
 
-for seg in "${FSEGS[@]}"; do
+# The environment-dump rule reads NQ_SEGS: the command word is the head of a real statement, never
+# text inside a quoted argument (grep -E 'a (b|set)|c' holds no set command).
+for seg in "${NQ_SEGS[@]}"; do
   _fw=""
   _fr=""
   _lastwrap=""
@@ -1303,7 +1425,7 @@ done
 
 # ---- soft-block stage (folded in from the former sentinel-guard) ----
 # Reached only once every hard check above has passed clean. Same intent as the reference
-# implementation's second, softer pass: a {"decision":"block"} permission verdict, not the
+# implementation's second, softer pass: one permission verdict (see verdict above), not the
 # unconditional exit-2 gate above.
 lower "$proc_cmd"
 CMD_LC="$LOWER_OUT"
@@ -1329,7 +1451,7 @@ for _stg in "${_dlstages[@]}"; do
     if in_list "$RH_HEAD" "$RUNNERS"; then
       case "$_stg" in
         *' -m json.tool'*) ;;
-        *) soft_block "pipe-to-shell via $_dlsrc" ;;
+        *) soft_deny "pipe-to-shell via $_dlsrc" ;;
       esac
     fi
   fi
@@ -1340,7 +1462,7 @@ for seg in "${FSEGS[@]}"; do
   resolve_head "$seg"
   if [ "$RH_HEAD" = "$EVALWORD" ]; then
     case "$RH_REST" in
-      \"*|\$*|\`*|\'*) soft_block "the ${EVALWORD} builtin used with dynamic content" ;;
+      \"*|\$*|\`*|\'*) soft_deny "the ${EVALWORD} builtin used with dynamic content" ;;
     esac
   fi
   if [ "$RH_HEAD" = rm ]; then
@@ -1350,50 +1472,72 @@ for seg in "${FSEGS[@]}"; do
     if [ "$_rf" = 1 ]; then
       for _w in $RH_REST; do
         strip_quotes "$_w"
-        case "$STRIP_OUT" in /*) soft_block "rm -rf on an absolute path" ;; esac
+        case "$STRIP_OUT" in /*) soft_ask "rm -rf on an absolute path" ;; esac
       done
     fi
   fi
-  if [ "$RH_HEAD" = cat ]; then
-    case " $RH_REST " in
-      *'ssh/'*) soft_block "reading the SSH directory" ;;
+  # Credential reads: any command that prints or copies a file, not only cat. For cp the last
+  # operand is where the copy goes, so only the ones before it count as read.
+  if [ -n "$RH_HEAD" ] && in_list "$RH_HEAD" "$READERS"; then
+    _cred_rest=$RH_REST
+    if [ "$RH_HEAD" = cp ]; then
+      _cred_rest=""
+      _prev=""
+      for _w in $RH_REST; do
+        case "$_w" in -*) continue ;; esac
+        [ -n "$_prev" ] && _cred_rest="$_cred_rest $_prev"
+        _prev=$_w
+      done
+    fi
+    # cat keeps its wider match (any path through a folder whose name ends in ssh); the other
+    # readers are common in ordinary work, so they match the two real key folders only.
+    if [ "$RH_HEAD" = cat ]; then
+      case " $_cred_rest " in
+        *'ssh/'*) soft_deny "reading the SSH directory" ;;
+      esac
+    else
+      case " $_cred_rest " in
+        *'.ssh/'*|*'/etc/ssh/'*) soft_deny "reading the SSH directory" ;;
+      esac
+    fi
+    case "$_cred_rest" in
+      *aws/credentials*) soft_deny "reading AWS credentials" ;;
     esac
-    case "$RH_REST" in
-      *aws/credentials*) soft_block "reading AWS credentials" ;;
-    esac
-    case "$RH_REST" in
+    case "$_cred_rest" in
       *'.config/gcloud/'*|*application_default_credentials.json*)
-        soft_block "reading gcloud credentials" ;;
+        soft_deny "reading gcloud credentials" ;;
     esac
-    case "$RH_REST" in
-      *'.azure/'*) soft_block "reading Azure credentials" ;;
+    case "$_cred_rest" in
+      *'.azure/'*) soft_deny "reading Azure credentials" ;;
     esac
+    # The Jira and Confluence tokens magician keeps as files in its plugin data folder.
+    for _w in $_cred_rest; do
+      strip_quotes "$_w"
+      case "$STRIP_OUT" in
+        *conn/*.token) soft_deny "reading a magician connection token file" ;;
+      esac
+    done
     # .env as a path component, quotes stripped first so a quoted argument (space-padded exact-
     # token matching would miss it) is still recognized: bare .env, a leading path (./.env,
     # config/.env) and a .env.* suffix (.env.local) all count; .envrc / .envrc.example do not, and
     # neither does a committed template that holds names, not values (.env.example, .env.local.sample).
-    for _w in $RH_REST; do
+    for _w in $_cred_rest; do
       strip_quotes "$_w"
       last_part "$STRIP_OUT" /
       case "$PART_OUT" in
         .env.*.example|.env.*.sample|.env.*.template|.env.*.dist|\
 .env.example|.env.sample|.env.template|.env.dist) ;;
-        .env|.env.*) soft_block "reading .env file" ;;
+        .env|.env.*) soft_deny "reading .env file" ;;
       esac
     done
   fi
 done
 
-[ "$CWD_WIDE_RM" = 1 ] && soft_block "rm -rf on the whole working directory, dot or star; needs manual review"
-[ "$XARGS_RM" = 1 ] && soft_block "rm -rf with no path, deleting whatever xargs feeds it; needs manual review"
-[ "$CWD_WIDE_FIND" = 1 ] && soft_block "find -delete over the whole working tree with no name or path filter; needs manual review"
-[ "$TRUNC_OUTSIDE" = 1 ] && soft_block "truncate of a file outside the working directory; needs manual review"
-if [ "$ALL_SOFT" = 1 ]; then
-  while IFS= read -r _gs; do [ -n "$_gs" ] && soft_block "$_gs"; done <<EOF_GS
-$GIT_SOFT_ALL
-EOF_GS
-fi
-[ -n "$GIT_SOFT" ] && soft_block "$GIT_SOFT"
+[ "$CWD_WIDE_RM" = 1 ] && soft_ask "rm -rf on the whole working directory, dot or star"
+[ "$XARGS_RM" = 1 ] && soft_ask "rm -rf with no path, deleting whatever xargs feeds it"
+[ "$CWD_WIDE_FIND" = 1 ] && soft_ask "find -delete over the whole working tree with no name or path filter"
+[ "$TRUNC_OUTSIDE" = 1 ] && soft_ask "truncate of a file outside the working directory"
+[ -n "$GIT_SOFT" ] && soft_ask "$GIT_SOFT"
 
 _priv=0
 case "$CMD_LC" in
@@ -1408,8 +1552,8 @@ for _r in sh python ruby node; do
   in_order "$CMD_LC" '|' "$_r" && _exec=1
 done
 if [ "$_priv" = 1 ] && [ "$_net" = 1 ] && [ "$_exec" = 1 ]; then
-  soft_block "private data, network access and execution together (a lethal trifecta); needs manual review"
+  soft_deny "private data, network access and execution together (a lethal trifecta)"
 fi
 
-[ "$ALL_SOFT" = 1 ] && [ "${#SOFT_REASONS[@]}" -gt 0 ] && emit_all_soft
+soft_finish
 exit 0

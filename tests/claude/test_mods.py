@@ -1,10 +1,15 @@
-"""Static contract for the experimental Claude Code mod (mods/register.js).
+"""Static contract for the optional HUD plugin (extras/magician-hud) and for the core loading no mod.
 
-The mod is opt-in (MAGICIAN_MODS=1). It may add a person-decided `ask`, or a deny where the guard's
-soft stage names a credential read or code execution that nothing denied; it never answers allow,
-and it softens a deny only when the deny is the guard's own (`decided.hook`) and every reason the
-guard reports in its all-soft mode (MAGICIAN_GUARD_ALL_SOFT=1, set only by the mod) is blast radius. These tests read files only (and run `node --check` when node is on
-PATH); the behavior tests are mods/register.test.ts, run by `claude plugin test`.
+5.1 moved the experimental Claude Code mod out of the core plugin (C4, D14, D15). The core's
+hooks/hooks.json has no `modules` key, so installing magician loads no in-process code. The mod is
+its own plugin, listed in the same marketplace, and opt-in is by install: no environment switch.
+The HUD only observes and draws. It registers no hook on a tool call or a permission check, runs
+one fixed read-only command, and its agent.spawn hook has a catch handler that hands the event on.
+The blast-radius confirm it carried in 5.0 is now the guard's own permissionDecision "ask"
+(tests/claude/test_destructive_guard.py).
+
+These tests read files only (and run node when it is on PATH); the behaviour tests are
+extras/magician-hud/hooks/register.test.ts, run by `claude plugin test extras/magician-hud`.
 """
 from __future__ import annotations
 
@@ -16,12 +21,18 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-HOOKS = ROOT / "hooks" / "hooks.json"
-MOD = ROOT / "mods" / "register.js"
-MOD_TEST = ROOT / "mods" / "register.test.ts"
+CORE_HOOKS = ROOT / "hooks" / "hooks.json"
+CORE_MANIFEST = ROOT / ".claude-plugin" / "plugin.json"
+MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
+HUD = ROOT / "extras" / "magician-hud"
+HUD_MANIFEST = HUD / ".claude-plugin" / "plugin.json"
+HUD_HOOKS = HUD / "hooks" / "hooks.json"
+MOD = HUD / "hooks" / "register.js"
+MOD_TEST = HUD / "hooks" / "register.test.ts"
+HUD_README = HUD / "README.md"
 GUARD = ROOT / "scripts" / "destructive-guard.sh"
 STATUSLINE = ROOT / "tools" / "magician-statusline"
-README = ROOT / "README.md"
+OLD_SWITCH = "MAGICIAN" + "_MODS"
 
 
 def _code(src: str) -> str:
@@ -30,193 +41,189 @@ def _code(src: str) -> str:
     return "\n".join(re.sub(r"(^|\s)//.*$", "", line) for line in src.splitlines())
 
 
-def _js_list(src: str, name: str) -> list[str]:
-    m = re.search(r"export const " + name + r" = \[(.*?)\n\]", src, flags=re.S)
-    assert m, f"{name} not found in register.js"
-    return re.findall(r"^\s*'((?:[^'\\]|\\.)*)',?\s*$", m.group(1), flags=re.M)
+class CoreLoadsNoModTests(unittest.TestCase):
+    def test_core_hooks_json_has_no_modules_key(self) -> None:
+        config = json.loads(CORE_HOOKS.read_text(encoding="utf-8"))
+        self.assertEqual(set(config), {"hooks"})
+
+    def test_core_has_no_mods_folder_and_no_module_file(self) -> None:
+        self.assertFalse((ROOT / "mods").exists(), "mods/ is back in the core plugin")
+        for path in (ROOT / "hooks").iterdir():
+            self.assertEqual(path.name, "hooks.json", f"unexpected file in hooks/: {path.name}")
+
+    def test_no_core_file_runs_or_names_the_hud_module(self) -> None:
+        """Nothing the core ships at run time reaches into extras/ or reads the old switch."""
+        for folder in ("hooks", "scripts", "tools", "monitors", "skills", "agents"):
+            for path in (ROOT / folder).rglob("*"):
+                if not path.is_file():
+                    continue
+                try:
+                    text = path.read_text(encoding="utf-8")
+                except (UnicodeDecodeError, OSError):
+                    continue
+                rel = str(path.relative_to(ROOT))
+                self.assertNotIn(OLD_SWITCH, text, rel)
+                self.assertNotIn("register.js", text, rel)
+                self.assertNotIn("extras/magician-hud", text, rel)
+
+    def test_the_guard_no_longer_has_a_mode_for_the_mod(self) -> None:
+        self.assertNotIn("ALL_SOFT", GUARD.read_text(encoding="utf-8"))
 
 
-def _guard_soft_reasons() -> set[str]:
-    text = GUARD.read_text(encoding="utf-8")
-    reasons = set(re.findall(r'soft_block "([^"]*)"', text))
-    reasons.discard("$GIT_SOFT")  # indirection: its values are the git_soft calls below
-    reasons.discard("$_gs")  # all-soft mode replays the same git_soft values
-    reasons |= set(re.findall(r'git_soft "([^"]+)"', text))
-    return reasons
+class HudPluginTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.manifest = json.loads(HUD_MANIFEST.read_text(encoding="utf-8"))
 
+    def test_manifest_fields(self) -> None:
+        m = self.manifest
+        self.assertEqual(m["name"], "magician-hud")
+        self.assertEqual(m["license"], "MIT")
+        self.assertTrue(m["description"].strip())
+        self.assertTrue(m["author"]["name"].strip())
+        self.assertEqual(m["engines"], json.loads(CORE_MANIFEST.read_text(encoding="utf-8"))["engines"])
+        self.assertEqual(m["network"], {"hosts": []}, "the HUD reaches no host")
+        for key in ("userConfig", "hooks", "mcpServers", "dependencies"):
+            self.assertNotIn(key, m)
 
-class ModWiringTests(unittest.TestCase):
-    def test_hooks_json_names_the_module(self) -> None:
-        config = json.loads(HOOKS.read_text(encoding="utf-8"))
-        self.assertEqual(config.get("modules"), ["../mods/register.js"])
-        target = (HOOKS.parent / config["modules"][0]).resolve()
-        self.assertEqual(target, MOD.resolve())
-        self.assertTrue(target.is_file())
+    def test_version_matches_the_core(self) -> None:
+        core = json.loads(CORE_MANIFEST.read_text(encoding="utf-8"))
+        self.assertEqual(self.manifest["version"], core["version"])
+
+    def test_hooks_json_names_the_module_beside_it(self) -> None:
+        config = json.loads(HUD_HOOKS.read_text(encoding="utf-8"))
+        self.assertEqual(config, {"modules": ["./register.js"]})
+        self.assertNotIn("..", config["modules"][0])
+        self.assertEqual((HUD_HOOKS.parent / config["modules"][0]).resolve(), MOD.resolve())
+        self.assertTrue(MOD.is_file())
         self.assertTrue(MOD_TEST.is_file(), "the claude plugin test file is missing")
 
-    def test_module_is_an_es_module_exporting_register(self) -> None:
-        src = MOD.read_text(encoding="utf-8")
-        self.assertRegex(src, r"(?m)^export function register\(on\)", "register must be exported")
-        self.assertNotRegex(_code(src), r"\brequire\(|\bimport\(", "ES module imports only")
+    def test_hud_folder_holds_only_its_own_files(self) -> None:
+        files = sorted(str(p.relative_to(HUD)) for p in HUD.rglob("*") if p.is_file())
+        self.assertEqual(files, [".claude-plugin/plugin.json", "README.md", "hooks/hooks.json",
+                                 "hooks/register.js", "hooks/register.test.ts"])
+
+    def test_marketplace_lists_both_plugins(self) -> None:
+        plugins = json.loads(MARKETPLACE.read_text(encoding="utf-8"))["plugins"]
+        self.assertEqual([(p["name"], p["source"]) for p in plugins],
+                         [("magician", "./"), ("magician-hud", "./extras/magician-hud")])
+
+    def test_core_does_not_depend_on_the_hud(self) -> None:
+        core = json.loads(CORE_MANIFEST.read_text(encoding="utf-8"))
+        self.assertNotIn("magician-hud", json.dumps(core.get("dependencies", [])))
+
+    def test_readme_says_what_it_is_and_what_it_runs(self) -> None:
+        text = HUD_README.read_text(encoding="utf-8")
+        prose = re.sub(r"```.*?```", "", text, flags=re.S)
+        self.assertGreaterEqual(len(prose.split()), 40)
+        for needle in ("optional", "experimental", "git branch --show-current",
+                       ".workspace/local/session-state.md", "no network request",
+                       "/plugin install magician-hud@magician", "research preview"):
+            self.assertIn(needle, text, needle)
+        self.assertIn(OLD_SWITCH, text, "the README says the old switch is no longer read")
 
 
-class OptInTests(unittest.TestCase):
+class ObserveOnlyTests(unittest.TestCase):
+    """The HUD never decides anything: no gating event without a catch, no verdict of its own."""
+
     def setUp(self) -> None:
         self.src = MOD.read_text(encoding="utf-8")
+        self.code = _code(self.src)
 
-    def test_flag_is_read_with_the_env_api(self) -> None:
-        self.assertIn("$.env.get('MAGICIAN_MODS')) === '1'", self.src)
+    def test_module_is_an_es_module_exporting_register(self) -> None:
+        self.assertRegex(self.src, r"(?m)^export function register\(on\)", "register must be exported")
+        self.assertNotRegex(self.code, r"\brequire\(|\bimport\(", "ES module imports only")
+        self.assertNotRegex(self.code, r"(?m)^import ", "the module imports nothing")
 
-    def test_every_hook_checks_the_flag(self) -> None:
-        body = self.src.split("export function register(on) {", 1)[1]
-        blocks = re.split(r"\n  on\('", body)[1:]
-        self.assertGreaterEqual(len(blocks), 8)
-        for block in blocks:
-            with self.subTest(hook=block.split("'", 1)[0]):
-                self.assertIn("isEnabled($)", block)
+    def test_registered_events_are_exactly_the_observing_set(self) -> None:
+        events = re.findall(r"\bon\('([a-z.]+)'", self.code)
+        self.assertEqual(sorted(events), ["agent.spawn", "session.start", "turn.complete", "turn.start",
+                                          "turn.step", "ui.render", "ui.render"])
+        for gone in ("tool.check", "tool.call", "prompt.submit", "http.fetch", "config.set"):
+            self.assertNotIn(gone, self.code)
 
+    def test_no_verdict_and_no_changed_event(self) -> None:
+        for word in ("decision", "decider", "deny", "allow", "permissionDecision"):
+            self.assertNotRegex(self.code, r"\b" + word + r"\b", word)
+        # every next(...) call hands on the event it received, unchanged
+        calls = re.findall(r"\bnext\(([^)]*)\)", self.code)
+        self.assertTrue(calls)
+        self.assertEqual(set(calls), {"e"})
 
-class NeverApprovesTests(unittest.TestCase):
-    def test_no_allow_literal_in_code(self) -> None:
-        code = _code(MOD.read_text(encoding="utf-8"))
-        self.assertNotRegex(code, r"""['"`]allow['"`]""", "the mod must never answer allow")
+    def test_agent_spawn_has_a_catch_that_hands_the_event_on(self) -> None:
+        block = self.code.split("on('agent.spawn'", 1)[1].split("\n\n", 1)[0]
+        self.assertIn("}).catch(async ($, e, next) => next(e))", block)
+        self.assertEqual(self.code.count(".catch("), 1)
 
-    def test_every_own_decision_is_ask_with_person_decider_or_deny(self) -> None:
-        code = _code(MOD.read_text(encoding="utf-8"))
-        decisions = re.findall(r"decision: '([a-z]+)'", code)
-        self.assertTrue(decisions)
-        self.assertEqual(set(decisions), {"ask", "deny"})
-        for m in re.finditer(r"decision: 'ask'", code):
-            self.assertIn("decider: 'person'", code[m.end():m.end() + 40])
+    def test_api_calls_are_the_declared_small_set(self) -> None:
+        calls = set(re.findall(r"\$\.([a-z]+\.[a-zA-Z]+)\(", self.code))
+        self.assertEqual(calls, {"session.usage", "session.model", "process.run", "ui.invalidate", "fs.exists",
+                                 "fs.read", "agent.list", "ui.open", "ui.resolve"})
+        for banned in ("http.", "fs.write", "store.", "model.complete", "prompt.", "env."):
+            self.assertNotIn("$." + banned, self.code, banned)
 
-    def test_catch_keeps_a_prior_deny(self) -> None:
-        code = _code(MOD.read_text(encoding="utf-8"))
-        catch = code.split(".catch(", 1)[1].split("\n  })", 1)[0]
-        self.assertIn("next.called", catch)
-        self.assertIn("prior.decision === 'deny'", catch)
+    def test_the_only_process_is_the_fixed_branch_read(self) -> None:
+        runs = re.findall(r"\$\.process\.run\((\[[^\]]*\])", self.code)
+        self.assertEqual(runs, ["['git', 'branch', '--show-current']"])
+        self.assertNotIn("plugin.root", self.code)
+        self.assertNotIn("destructive-guard", self.src)
 
-
-class AttributionTests(unittest.TestCase):
-    """A deny is attributed to the guard by its origin field, never by matching reason text."""
-
-    def setUp(self) -> None:
-        self.code = _code(MOD.read_text(encoding="utf-8"))
-
-    def test_origin_field_is_required(self) -> None:
-        self.assertIn("decided.hook === 'PreToolUse'", self.code)
-
-    def test_includes_is_list_membership_only(self) -> None:
-        # Every `.includes(` call is on one of the two reason lists (exact membership) or on an
-        # array literal; never on a string such as decided.reason.
-        receivers = re.findall(r"([\w\]\)]+)\.includes\(", self.code)
-        self.assertTrue(receivers)
-        for r in receivers:
-            with self.subTest(receiver=r):
-                self.assertIn(r, {"CONFIRM_REASONS", "KEEP_DENY_REASONS", "]"})
-        self.assertNotRegex(self.code, r"reason[\w.]*\)?\s*\.(includes|indexOf|startsWith|endsWith|search|match)\(decided")
-        self.assertNotRegex(self.code, r"decided\.reason[^\n]*\.(includes|indexOf|search|match)\(")
-
-
-class AllSoftModeTests(unittest.TestCase):
-    """MAGICIAN_GUARD_ALL_SOFT=1 is set by the mod only, in the env of its own run of the guard."""
-
-    SET = re.compile(r"""MAGICIAN_GUARD_ALL_SOFT['"]?\s*[:=]\s*['"]?1""")
-
-    @staticmethod
-    def _strip_comments(path: Path, text: str) -> str:
-        if path.suffix in {".js", ".ts", ".mjs", ".tsx"}:
-            return _code(text)
-        return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
-
-    def test_only_the_mod_sets_it(self) -> None:
-        setters = []
-        for path in ROOT.rglob("*"):
-            rel = path.relative_to(ROOT)
-            if not path.is_file() or rel.parts[0] in {".git", "tests", "dist", "evals"} or path.suffix == ".md":
-                continue
-            if path == MOD_TEST:
-                continue
-            try:
-                text = path.read_text(encoding="utf-8")
-            except (UnicodeDecodeError, OSError):
-                continue
-            if "MAGICIAN_GUARD_ALL_SOFT" in text and self.SET.search(self._strip_comments(path, text)):
-                setters.append(str(rel))
-        self.assertEqual(setters, ["mods/register.js"])
-
-    def test_mod_sets_it_in_the_guard_run_env(self) -> None:
-        code = _code(MOD.read_text(encoding="utf-8"))
-        run = re.search(r"\$\.process\.run\(\['bash', \$\.plugin\.root \+ '/scripts/destructive-guard\.sh'\], \{(.*?)\}\)", code, flags=re.S)
-        self.assertIsNotNone(run, "the guard run was not found")
-        self.assertIn("env: { MAGICIAN_GUARD_ALL_SOFT: '1' }", run.group(1))
-        self.assertEqual(code.count("MAGICIAN_GUARD_ALL_SOFT"), 1)
-
-    def test_hooks_json_does_not_set_it(self) -> None:
-        self.assertNotIn("MAGICIAN_GUARD_ALL_SOFT", HOOKS.read_text(encoding="utf-8"))
-
-    def test_guard_only_reads_it(self) -> None:
-        text = GUARD.read_text(encoding="utf-8")
-        code = self._strip_comments(GUARD, text)
-        self.assertIn('[ "${MAGICIAN_GUARD_ALL_SOFT:-}" = 1 ] && ALL_SOFT=1', code)
-        self.assertNotRegex(code, r"(export\s+)?MAGICIAN_GUARD_ALL_SOFT=")
-
-
-class GuardParityTests(unittest.TestCase):
-    def test_reason_lists_cover_the_guard_soft_set_exactly(self) -> None:
-        src = MOD.read_text(encoding="utf-8")
-        confirm, keep = set(_js_list(src, "CONFIRM_REASONS")), set(_js_list(src, "KEEP_DENY_REASONS"))
-        self.assertFalse(confirm & keep, "a reason is in both lists")
-        self.assertEqual(confirm | keep, _guard_soft_reasons())
-
-    def test_confirm_set_is_the_blast_radius_class(self) -> None:
-        confirm = _js_list(MOD.read_text(encoding="utf-8"), "CONFIRM_REASONS")
-        for r in confirm:
-            with self.subTest(reason=r):
-                self.assertRegex(r, r"^(git push --force|git reset --hard|rm -rf|find -delete|truncate)")
+    def test_no_environment_switch(self) -> None:
+        self.assertNotIn(OLD_SWITCH, self.code)
+        self.assertNotIn("isEnabled", self.code)
+        self.assertNotIn(OLD_SWITCH, MOD_TEST.read_text(encoding="utf-8"))
 
     def test_rot_thresholds_match_the_statusline(self) -> None:
         sl = STATUSLINE.read_text(encoding="utf-8")
         rot = re.search(r"def _rot\(pct\):(.*?)\n\n", sl, flags=re.S).group(1)
         severe, warn = (int(x) for x in re.findall(r"pct >= (\d+)", rot))
-        src = MOD.read_text(encoding="utf-8")
-        self.assertIn(f"export const ROT_WARN = {warn}", src)
-        self.assertIn(f"export const ROT_SEVERE = {severe}", src)
-
-
-class DocsTests(unittest.TestCase):
-    def test_readme_documents_the_opt_in(self) -> None:
-        text = README.read_text(encoding="utf-8")
-        self.assertIn("Mods (experimental)", text)
-        self.assertIn("MAGICIAN_MODS=1", text)
-        self.assertIn("2.1.304", text)
+        self.assertIn(f"export const ROT_WARN = {warn}", self.src)
+        self.assertIn(f"export const ROT_SEVERE = {severe}", self.src)
 
 
 @unittest.skipUnless(shutil.which("node"), "node not installed")
 class NodeTests(unittest.TestCase):
+    def _run(self, script: str) -> dict:
+        r = subprocess.run(["node", "--input-type=module", "-e", script, MOD.as_uri()],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
     def test_node_check(self) -> None:
         r = subprocess.run(["node", "--check", str(MOD)], capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_pure_helpers(self) -> None:
-        script = (
+        out = self._run(
             "const m = await import(process.argv[1]);"
             "const out = {"
-            " tf: !!m.extraConfirm('terraform -chdir=x apply'),"
-            " kd: !!m.extraConfirm('kubectl -n prod delete pod x'),"
-            " plan: !!m.extraConfirm('terraform plan'),"
-            " get: !!m.extraConfirm('kubectl get pods'),"
             " st: m.parseSessionState('Phase 2: Planning\\nPhase 4: Implementation\\nWave 1/3'),"
-            " rot: [m.rotWarning(79), m.rotWarning(80), m.rotWarning(92)] };"
+            " rot: [m.rotWarning(79), m.rotWarning(80), m.rotWarning(92)],"
+            " label: m.spawnLabel({ subagentType: 'magician:reviewer', description: 'a\\u202eb\\nc' + 'x'.repeat(200) }),"
+            " bare: m.spawnLabel({}) };"
             "console.log(JSON.stringify(out));"
         )
-        r = subprocess.run(["node", "--input-type=module", "-e", script, MOD.as_uri()],
-                           capture_output=True, text=True, timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
-        out = json.loads(r.stdout)
-        self.assertTrue(out["tf"] and out["kd"])
-        self.assertFalse(out["plan"] or out["get"])
         self.assertEqual(out["st"], {"phase": "4 Implementation", "wave": "1/3"})
         self.assertEqual(out["rot"], ["", "⚠ context rot", "🔴 context rot"])
+        self.assertTrue(out["label"].startswith("magician:reviewer: a b c"))
+        self.assertEqual(len(out["label"]), 80)
+        self.assertEqual(out["bare"], "agent")
+
+    def test_agent_spawn_and_its_catch_hand_the_event_on_when_every_call_fails(self) -> None:
+        out = self._run(
+            "const m = await import(process.argv[1]);"
+            "const hooks = {}, catches = {};"
+            "m.register((name, a, b) => { hooks[name] = b ?? a; return { catch(c) { catches[name] = c } } });"
+            "const broken = new Proxy({}, { get() { throw new Error('no api') } });"
+            "const e = { subagentType: 'x', description: 'y' };"
+            "const seen = [];"
+            "const next = async (ev) => { seen.push(ev === e); return { started: true } };"
+            "const a = await hooks['agent.spawn'](broken, e, next);"
+            "const b = await catches['agent.spawn'](broken, e, next);"
+            "console.log(JSON.stringify({ a, b, seen, catches: Object.keys(catches) }));"
+        )
+        self.assertEqual(out, {"a": {"started": True}, "b": {"started": True}, "seen": [True, True],
+                               "catches": ["agent.spawn"]})
 
 
 if __name__ == "__main__":

@@ -10,17 +10,16 @@ Read this at step 7 and after the merge in step 9.
    ```
 2. Read its output.
 3. On a failing check, run `gh run view <id> --log-failed`.
-4. Fix the cause, commit, and run `git push -u origin HEAD`.
+4. Fix the cause, stage the changed files by path, commit, and run `git push -u origin HEAD`. The push is not pre-approved: outside auto mode Claude Code prompts for it.
 5. Start the watcher again. Repeat until every check is green.
 
 For a long or unattended wait, pair the loop with `/goal` ("PR checks green, then merged"). On a schedule, `/loop check CI on my PR` sets its own pace when you omit the interval. An unattended loop follows [lore/unattended.md](../../../lore/unattended.md). It keeps a bookmark of the last run ID and reports each failed read. It re-checks live state before each push or merge.
 
 ## Post-merge fix-forward (after step 9)
 
-Pre-merge CI does not catch everything. After the merge, offer one loop on the default branch with `AskUserQuestion`:
+Pre-merge CI does not catch everything. Do not ask about it. The closing message carries one line that offers a watch on post-merge CI. Start the loop only when the user says so (`watch CI`):
 
-- **Watch post-merge CI:** run `/loop` on the merge commit's runs (`gh run list --branch <default> --limit 5`, then `gh run view <id>`). On a failure, open a small fix-forward PR through this skill. Do not block on it.
-- **Skip:** stop after the merge.
+- Run `/loop` on the merge commit's runs (`gh run list --branch <default> --limit 5`, then `gh run view <id>`). On a failure, prepare a small fix-forward PR through this skill. Do not block on it.
 
 Rules for the fix-forward loop:
 

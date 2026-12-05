@@ -407,5 +407,94 @@ class PackageLimitTests(unittest.TestCase):
         self.assertLessEqual(len(files), MAX_FILES, f"{len(files)} tracked files > {MAX_FILES}")
 
 
+
+class PlatformCurrencyTests(unittest.TestCase):
+    """5.1 currency pass (C2, C3, C7, C8, C11, C13): the facts a skill reads from lore match the
+    platform as of Claude Code 2.1.337. Model versions live in one dated table and nowhere else
+    in the files this pass owns."""
+
+    def read(self, rel: str) -> str:
+        return (LORE / rel).read_text(encoding="utf-8")
+
+    def test_models_table_is_dated_and_names_the_current_line_up(self) -> None:
+        text = self.read("models.md")
+        self.assertIn("## Current tiers (as of 2026-12;", text)
+        self.assertIn("Verified on 2026-12-05", text)
+        table = text.split("## Current tiers", 1)[1].split("\n\n- ", 1)[0]
+        for row in ("| **fable** | Fable 5.2 (`claude-fable-5-2`) | 1M | 8 / 40 |",
+                    "| **opus** | Opus 5.5 (`claude-opus-5-5`) | 1M | 4 / 20 |",
+                    "| **sonnet** | Sonnet 5.5 (`claude-sonnet-5-5`) | 1M | 2 / 10 |",
+                    "| **haiku** | Haiku 5.5 (`claude-haiku-5-5`) |"):
+            self.assertIn(row, table)
+        self.assertNotIn("claude-fable-5-1", text)
+        self.assertIn("`best` → the same model as `opus`", text)
+        self.assertNotRegex(text, r"Opus 4\.6 on Foundry")
+
+    def test_no_stale_fable_version_outside_the_dated_table(self) -> None:
+        for rel in ("model-behavior.md", "security.md", "research.md", "unattended.md", "code-mode.md",
+                    "deep/llm-sdks.md", "deep/review.md"):
+            with self.subTest(file=rel):
+                self.assertNotRegex(self.read(rel), r"Fable 5\.[0-9]")
+        # the always-on security core names no model version at all, and did not grow
+        core = self.read("security.md")
+        self.assertNotRegex(core, r"\b(Fable|Opus|Sonnet|Haiku) \d")
+        self.assertLessEqual(len(core.encode("utf-8")), 997)
+
+    def test_fallback_text_never_promises_a_hold(self) -> None:
+        text = self.read("models.md")
+        self.assertIn("**No hook can hold this switch.**", text)
+        self.assertIn('`source: "auto"`', text)
+        self.assertIn(".workspace/local/model-switches.log", text)
+        self.assertIn("no hook can hold that switch", self.read("security.md"))
+        for rel in ("models.md", "security.md"):
+            self.assertNotIn("security-scan.active", self.read(rel))
+        self.assertFalse((ROOT / "scripts" / "pre-model-switch.sh").exists())
+
+    def test_mcp_lines_name_the_current_default(self) -> None:
+        deep, research = self.read("deep/llm-sdks.md"), self.read("research.md")
+        for text in (deep, research):
+            self.assertNotIn("legacy era by default", text)
+            self.assertNotIn("negotiates legacy by default", text)
+            self.assertIn("io.modelcontextprotocol/skills", text)
+            self.assertIn("beta", text)
+            self.assertIn("`allowed-tools`", text)
+            self.assertRegex(text, r"(?i)\btasks?\b")
+            self.assertRegex(text, r"(?i)elicitation")
+        self.assertIn("runs the 2026-07-28 client by default", deep)
+        self.assertIn("compatibility mode", deep)
+
+    def test_review_lore_matches_the_platform_reviewers(self) -> None:
+        text = self.read("deep/review.md")
+        surfaces = text.split('<a id="platform-surfaces"></a>', 1)[1]
+        for needle in ("reports only bugs and `CLAUDE.md` violations", "`Important`, `Pre-existing` or `Nit`",
+                       "suggested fix", "**`/simplify`**", "--max-findings"):
+            self.assertIn(needle, surfaces)
+        contract = text.split('<a id="review-md"></a>', 1)[1].split("\n## ", 1)[0]
+        for needle in ("never from the pull request's own changes", "git show origin/HEAD:REVIEW.md",
+                       "Folder-level files", "150,000 bytes", "`CLAUDE.md` is the shared file"):
+            self.assertIn(needle, contract)
+
+    def test_unattended_lore_names_the_skill_rule_and_the_loop_limit(self) -> None:
+        text = self.read("unattended.md")
+        for needle in ("Skill(magician:<name>)", "`permissions.allow`", "30 days", "magician does not write it",
+                       "do not catch up"):
+            self.assertIn(needle, text)
+
+    def test_code_mode_core_says_what_matters(self) -> None:
+        text = self.read("code-mode.md")
+        self.assertFalse((DEEP / "code-mode.md").exists(), "a short core, no deep file")
+        self.assertLess(len(text.encode("utf-8")), 6000)
+        for needle in ("experimental and off by default", "CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1",
+                       "Nothing in magician needs Code Mode", "cd 'app' && git push", '"onFailure": "block"',
+                       "`Grep` and `Glob`", "`REPL`", "Do not remove that key"):
+            self.assertIn(needle, text)
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        guard = hooks["PreToolUse"][0]["hooks"][0]
+        self.assertEqual((guard.get("onFailure"), guard.get("timeout")), ("block", 5), "the lore describes the wiring")
+        for agent in sorted((ROOT / "agents").glob("*.md")):
+            head = agent.read_text(encoding="utf-8").split("---", 2)[1]
+            self.assertNotRegex(head, r"\bREPL\b", f"{agent.name}: the lore says no agent lists REPL")
+
+
 if __name__ == "__main__":
     unittest.main()
