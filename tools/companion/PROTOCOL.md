@@ -1,7 +1,7 @@
 # Companion server — plan mode protocol
 
 The contract between `tools/companion/server.cjs` (plan mode) and the walkthrough page
-`tools/plan-render` renders (`plan.html`). `/blueprint` starts the server with
+`tools/plan-render` renders (`plan.html`). `/breakdown` starts the server with
 `tools/companion/vc-start.sh <plan-dir> <project> --plan`; the page learns it is live from one
 global the server injects.
 
@@ -20,7 +20,7 @@ prints one JSON object (also kept as `<state>/server.json`):
 | `url_base` | `http://127.0.0.1:<port>/magician/<project>/<token>` |
 | `plan_url` | `<url_base>/plan/` — open this in the browser |
 | `plan_dir` | the plan folder (`plan.json`, `plan.md`, `plan.html`) |
-| `state_dir` | `.workspace/local/plans/<date>-<feature>/state` (derived from the plan dir, like `/conjure`) |
+| `state_dir` | `.workspace/local/plans/<date>-<feature>/state` (derived from the plan dir, like `/spec`) |
 | `events_file` | `<state_dir>/events.jsonl` — reviewer → Claude, append-only |
 | `state_file` | `<state_dir>/state.json` — Claude → page |
 
@@ -119,12 +119,12 @@ Written by Claude, read by `GET state` and mirrored on the stream. Shape the pag
 ```
 
 A `version` different from the page's own makes the page fetch `<base>/plan.json` and hot-swap the changed step cards in place (no reload; the plan-document dialog shows a note until reopened).
-Step statuses: `pending`, `approved`, `deferred`, `edited`, `changed`, `revising`. Plan `status` adds `paused` (review deadline reached; reopen with `/blueprint review`). Further fields the page reads — `revising {step, started_at}`, `changed [ids]`, `hint`, `notice`, `messages [{ts, text}]` — are documented in `skills/blueprint/references/walkthrough.md` ("state.json"), the authoritative schema.
+Step statuses: `pending`, `approved`, `deferred`, `edited`, `changed`, `revising`. Plan `status` adds `paused` (review deadline reached; reopen with `/breakdown review`). Further fields the page reads — `revising {step, started_at}`, `changed [ids]`, `hint`, `notice`, `messages [{ts, text}]` — are documented in `skills/breakdown/references/walkthrough.md` ("state.json"), the authoritative schema.
 A `status` of `approved` or `rejected` ends the review: `scripts/plan-watch.sh` stops on it.
 
 ## Wake-up (no chat turn)
 
-`scripts/plan-watch.sh` (plugin monitor `plan-watch`, `on-skill-invoke:blueprint`) prints each new
+`scripts/plan-watch.sh` (plugin monitor `plan-watch`, `on-skill-invoke:breakdown`) prints each new
 `events.jsonl` line of the newest plan under `.workspace/local/plans/` as `plan-event: <line>`
 (control characters removed, at most 2,048 bytes of payload), checks every 2 s, remembers its byte
 offset in `<state_dir>/plan-watch.offset`, and exits after 3 h or when `state.json` says the plan is
@@ -133,7 +133,7 @@ shortens the cap (tests).
 
 ## Design mode (unchanged)
 
-`vc-start.sh <design-dir> <project>` without `--plan` is the `/conjure` studio exactly as before:
+`vc-start.sh <design-dir> <project>` without `--plan` is the `/spec` studio exactly as before:
 `http://localhost:<port>/magician/<project>/v<n>/…`, `events.json?since=`, `chat`, `event`, the
 WebSocket reload and the opt-in chat bubble. Those routes carry no token; a screen name that resolves
 outside its version folder is now `404`.

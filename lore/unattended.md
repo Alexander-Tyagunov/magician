@@ -5,7 +5,7 @@ Unattended runs: six rules for work that runs with no human present (`/loop` tic
    - Store the timestamp or the head SHA of the last item you processed. Store the item key with it (`owner/repo#12`, a run ID).
    - Read the bookmark at the start of each tick. Process only items newer than the bookmark.
    - An absent bookmark means a first run. Record a baseline and act on nothing older.
-   - A skill that already has a state file keeps it. `/divine` monitor mode uses `${CLAUDE_PLUGIN_DATA}/divine-monitor.json` as its bookmark.
+   - A skill that already has a state file keeps it. `/critique` monitor mode uses `${CLAUDE_PLUGIN_DATA}/divine-monitor.json` as its bookmark.
 
 2. **A failed read is not "quiet".**
    - Every tick report has one line per source that you could not read: `could not read <source>: <error>`.
@@ -31,9 +31,9 @@ Unattended runs: six rules for work that runs with no human present (`/loop` tic
 
 Platform facts that change how a loop is set up (Claude Code 2.1.325 to 2.1.330, checked 2026-12-05):
 
-- **A skill with `allowed-tools` or hooks asks first.** A scheduled task or a `/loop` tick stops at a prompt before it runs such a skill, and a tick cannot answer it. To run a magician skill unattended, the user adds `Skill(magician:<name>)` to `permissions.allow`, for example `Skill(magician:divine)` for monitor mode. Suggest the rule in the setup message. magician does not write it.
+- **A skill with `allowed-tools` or hooks asks first.** A scheduled task or a `/loop` tick stops at a prompt before it runs such a skill, and a tick cannot answer it. To run a magician skill unattended, the user adds `Skill(magician:<name>)` to `permissions.allow`, for example `Skill(magician:critique)` for monitor mode. Suggest the rule in the setup message. magician does not write it.
 - **Loops end.** A recurring task or `/loop` runs for up to 30 days while its session keeps running (7 days before 2.1.330), fires one last time and says that it ended. Say the end date at setup.
 - **Runs drift and do not catch up.** A fixed-interval run starts late by up to half its interval, 30 minutes at most. A run missed while Claude was busy fires once, not once per missed interval. The bookmark in rule 1 is what keeps this safe.
 - **Polling is one option.** A channel lets CI push an event into the session, and `/loop` with no interval may use the Monitor tool. Cloud scheduled tasks run without the machine or an open session.
 
-Where this applies: [divine monitor mode](../skills/divine/references/monitor-mode.md), the [/seal CI loop](../skills/seal/references/ci-loop.md), the [/deploy CI watch](../skills/deploy/SKILL.md) and the [maintenance bands](../skills/deploy/references/control-bands.md). Verification still applies to every tick: [verification.md](verification.md).
+Where this applies: [critique monitor mode](../skills/critique/references/monitor-mode.md), the [/land CI loop](../skills/land/references/ci-loop.md), the [/ci-pipeline CI watch](../skills/ci-pipeline/SKILL.md) and the [maintenance bands](../skills/ci-pipeline/references/control-bands.md). Verification still applies to every tick: [verification.md](verification.md).

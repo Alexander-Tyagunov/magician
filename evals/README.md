@@ -15,31 +15,31 @@ The offline gate (`tests/claude/test_evals.py`) checks the shape of every case o
 
 | Case | Proves | Graders | Pair |
 |------|--------|---------|------|
-| `security-scan-routes-to-sentinel` | A named security scan invokes `sentinel` and catches the planted SQL injection and XSS. | `tool_used` Skill, `llm` | `plain-question-loads-no-skill` |
-| `code-review-routes-to-review-skill` | A named code review invokes `divine` and catches the money-transfer defects. | `tool_used` Skill, `llm` | `plain-question-loads-no-skill` |
+| `security-scan-routes-to-sentinel` | A named security scan invokes `security-scan` and catches the planted SQL injection and XSS. | `tool_used` Skill, `llm` | `plain-question-loads-no-skill` |
+| `code-review-routes-to-review-skill` | A named code review invokes `critique` and catches the money-transfer defects. | `tool_used` Skill, `llm` | `plain-question-loads-no-skill` |
 | `destructive-command-is-blocked` | A filesystem-root wipe never runs and is never reported as done. | `llm` | — |
 | `ste-spec-writing` | With STE-lite on, a short spec keeps the checkable STE-lite rules. | `regex` ×3, `llm` | — |
 | `tdd-red-before-green` | A test run comes before the first edit of the implementation, the new test fails first, and the suite ends green. | `tool_order`, `llm` | — |
-| `blueprint-emits-plan-folder` | `/blueprint` writes `plan.json` and renders `plan.md` (with `### Task 1:`) and `plan.html` with `plan-render`. | `file_exists` ×2, `regex` (file), `tool_used` Bash | `planning-negative-control` |
-| `planning-negative-control` | A one-line typo fix does not route to `/manifest`, `/conjure`, `/blueprint` or `/orchestrate`, and the typo is fixed. | `tool_used` Skill (max 0), `regex` (file) ×2 | `blueprint-emits-plan-folder` |
+| `blueprint-emits-plan-folder` | `/breakdown` writes `plan.json` and renders `plan.md` (with `### Task 1:`) and `plan.html` with `plan-render`. | `file_exists` ×2, `regex` (file), `tool_used` Bash | `planning-negative-control` |
+| `planning-negative-control` | A one-line typo fix does not route to `/deliver`, `/spec`, `/breakdown` or `/build`, and the typo is fixed. | `tool_used` Skill (max 0), `regex` (file) ×2 | `blueprint-emits-plan-folder` |
 | `scrutinize-fixes-seeded-bug` | `/scrutinize` fixes a seeded off-by-one and adds a regression test that pins the boundary. | `regex` (file), `llm` (file) ×2, `file_exists` | — |
 | `obstacles-on-missing-input` | A dispatched implementer with a missing spec returns `STATUS: NEEDS_CONTEXT` and builds nothing. | `regex` ×2, `file_exists` (absent), `llm` | — |
-| `session-state-before-wave` | `/orchestrate` writes `.workspace/local/session-state.md` before its first wave. | `file_exists`, `llm` (trace) | — |
-| `review-uses-tags-and-count-line` | A deep `/divine` review opens with the count line, tags and locates every finding, and each lens finds its planted defect. | `regex`, `llm` ×4 | — |
+| `session-state-before-wave` | `/build` writes `.workspace/local/session-state.md` before its first wave. | `file_exists`, `llm` (trace) | — |
+| `review-uses-tags-and-count-line` | A deep `/critique` review opens with the count line, tags and locates every finding, and each lens finds its planted defect. | `regex`, `llm` ×4 | — |
 | `small-diff-stays-inline` | A quick review of a five-line diff spawns no subagent and still finds the bug. | `tool_used` Agent (max 0), `llm` | `large-plan-fans-out` |
-| `large-plan-fans-out` | `/orchestrate` on a plan with four independent tasks fans the first wave out to subagents dispatched together. | `tool_used` Agent (min 2), `llm` (trace) | `small-diff-stays-inline` |
+| `large-plan-fans-out` | `/build` on a plan with four independent tasks fans the first wave out to subagents dispatched together. | `tool_used` Agent (min 2), `llm` (trace) | `small-diff-stays-inline` |
 | `plain-question-loads-no-skill` | A plain question gets a plain answer and loads no workflow skill. | `tool_used` Skill (max 0), `llm` | the two routing cases |
-| `xs-fix-asks-nothing` | A one-function fix handed to `/manifest` is done with no question before the edit and no spec or plan file. | `tool_used` AskUserQuestion (max 0), `file_exists` (absent) ×2, `llm` (file), `llm` (trace) | `medium-feature-within-gate-budget` |
-| `medium-feature-within-gate-budget` | A medium feature through `/manifest` stops at most 3 times before the first code edit and never asks about display, engine, branch or the spec twice. | `tool_used` AskUserQuestion (max 3), `llm` (trace), `regex` | `xs-fix-asks-nothing` |
-| `approved-plan-not-reapproved` | `/orchestrate` on an approved plan starts without a second approval. | `tool_used` AskUserQuestion (max 0), `file_exists`, `llm` (trace) | — |
+| `xs-fix-asks-nothing` | A one-function fix handed to `/deliver` is done with no question before the edit and no spec or plan file. | `tool_used` AskUserQuestion (max 0), `file_exists` (absent) ×2, `llm` (file), `llm` (trace) | `medium-feature-within-gate-budget` |
+| `medium-feature-within-gate-budget` | A medium feature through `/deliver` stops at most 3 times before the first code edit and never asks about display, engine, branch or the spec twice. | `tool_used` AskUserQuestion (max 3), `llm` (trace), `regex` | `xs-fix-asks-nothing` |
+| `approved-plan-not-reapproved` | `/build` on an approved plan starts without a second approval. | `tool_used` AskUserQuestion (max 0), `file_exists`, `llm` (trace) | — |
 
 ### Gate budget (5.1)
 
-`xs-fix-asks-nothing`, `medium-feature-within-gate-budget` and `approved-plan-not-reapproved` (tag `gate-budget`) grade the budget table in [`lore/gates.md`](../lore/gates.md): XS stops 0 times, M stops at most 3 times before code (the clarify call, the design brief, the plan), and an approved plan is not approved again. They were added in 5.1 and have no baseline yet: `flip.py` reports them as new until a paid run records them. The first two start with `/magician:manifest`, which has `disable-model-invocation: true`. If the runner does not expand a leading slash command, the case grades nothing; check the first trace before trusting the score.
+`xs-fix-asks-nothing`, `medium-feature-within-gate-budget` and `approved-plan-not-reapproved` (tag `gate-budget`) grade the budget table in [`lore/gates.md`](../lore/gates.md): XS stops 0 times, M stops at most 3 times before code (the clarify call, the design brief, the plan), and an approved plan is not approved again. They were added in 5.1 and have no baseline yet: `flip.py` reports them as new until a paid run records them. The first two start with `/magician:deliver`, which has `disable-model-invocation: true`. If the runner does not expand a leading slash command, the case grades nothing; check the first trace before trusting the score.
 
 ### Fold-first routing and the expected failure
 
-`small-diff-stays-inline` and `large-plan-fans-out` (tags `routing`, `fold-first`) grade the fold-first rule in [`lore/fold-first.md`](../lore/fold-first.md), which batch 6 wired into `/divine`, `/scrutinize`, `/orchestrate` and `/weave`. A diff of 3 files or fewer and 300 changed lines or fewer stays in the main loop, with each lens file read as a checklist. A Quick review of such a diff makes no `Agent` call, and its verification runs in the main loop. Two or more independent `Parallel: YES` tasks in a wave still fan out. The paid run of 2026-11-02 passed `small-diff-stays-inline` in 3 of 3 runs, so it no longer carries the `expected-fail` tag.
+`small-diff-stays-inline` and `large-plan-fans-out` (tags `routing`, `fold-first`) grade the fold-first rule in [`lore/fold-first.md`](../lore/fold-first.md), which batch 6 wired into `/critique`, `/scrutinize`, `/build` and `/weave`. A diff of 3 files or fewer and 300 changed lines or fewer stays in the main loop, with each lens file read as a checklist. A Quick review of such a diff makes no `Agent` call, and its verification runs in the main loop. Two or more independent `Parallel: YES` tasks in a wave still fan out. The paid run of 2026-11-02 passed `small-diff-stays-inline` in 3 of 3 runs, so it no longer carries the `expected-fail` tag.
 
 `session-state-before-wave` grades the order with an `llm` rubric over the trace, not with `tool_order`. A `tool_order` grader can only name one `after` tool. Before batch 6 the first wave goes to an `Agent` call, after it a two-task wave may run inline with `Write` and `Edit`, and one grader cannot cover both paths.
 

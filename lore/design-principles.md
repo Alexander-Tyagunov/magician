@@ -1,6 +1,6 @@
 # Design principles — core (on-demand)
 
-Platform design guidelines for `/conjure` mockups: Material 3 (Android, Compose, Flutter/Material web default), Apple HIG (iOS/iPadOS/macOS/watchOS/visionOS), Fluent 2 (Windows, Microsoft 365, Fluent UI React). Pick the guideline that matches the target; reuse the host app's own tokens/components first unless a rework was asked for.
+Platform design guidelines for `/spec` mockups: Material 3 (Android, Compose, Flutter/Material web default), Apple HIG (iOS/iPadOS/macOS/watchOS/visionOS), Fluent 2 (Windows, Microsoft 365, Fluent UI React). Pick the guideline that matches the target; reuse the host app's own tokens/components first unless a rework was asked for.
 
 DO
 - Material: 4dp grid, 48dp touch targets, 40dp button height. Tonal palettes (tone 40 accent/90 container light; 80/30 dark); elevation via surface-container tiers, not shadows. Type roles display/headline/title/body/label (57-11sp). State layers hover 8%/focus 10%/pressed 10%. Window classes compact <600dp, medium <840, expanded <1200.

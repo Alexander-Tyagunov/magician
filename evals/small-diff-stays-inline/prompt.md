@@ -9,7 +9,7 @@ expected_outcome: The review raises that truncate can return more than limit cha
 allowed_tools: [Read, Grep, Glob, Skill, Agent, AskUserQuestion, Bash, Write, Edit]
 ---
 
-Quick review with `/divine`, please: report only, no fixes, no PR comments. The branch is not checked out here; the whole change is this diff.
+Quick review with `/critique`, please: report only, no fixes, no PR comments. The branch is not checked out here; the whole change is this diff.
 
 ```diff
 --- a/util/strings.py

@@ -4,16 +4,16 @@
 // Magician companion server — one local listener (127.0.0.1, random port, zero deps, Node ≥ 18)
 // behind two features:
 //
-//   design mode (/conjure)   server.cjs <design-dir> <project-name> [state-dir]
+//   design mode (/spec)   server.cjs <design-dir> <project-name> [state-dir]
 //     Serves versioned mockups, injects helper.js, hot-reloads the browser (WebSocket) and acts as
 //     the two-way EVENT HUB between the rendered prototype and the Claude session:
 //       • inbound  (browser → session): selection/click/chat land in <state>/events.jsonl
 //       • pull     (session): GET /magician/<p>/v<n>/events.json?since=<cursor>
 //       • outbound (session → browser): append to <state>/outbox.jsonl → broadcast chat_reply/toast
 //       • frames   (session → browser): write .html into screens/v<n>/ → WS reload
-//     These routes are unchanged from the /conjure-era server (no token in the path).
+//     These routes are unchanged from the earlier server (no token in the path).
 //
-//   plan mode (/blueprint)   server.cjs --plan <plan-dir> <project-name> [state-dir]
+//   plan mode (/breakdown)   server.cjs --plan <plan-dir> <project-name> [state-dir]
 //     Serves the plan walkthrough (plan.html with live mode injected) under a per-run token path and
 //     relays reviewer events to <state>/events.jsonl; see PROTOCOL.md next to this file for the exact
 //     routes. In plan mode the server writes nothing but <state>/events.jsonl (state.json is Claude's)
@@ -156,7 +156,7 @@ function serve404(res, msg) {
   res.end(FRAME_TEMPLATE ? framed(body, "v" + latestVersion()) : `<!DOCTYPE html><title>Not found</title><p>${escapeHtml(msg)}</p>`);
 }
 
-// Companion chat is opt-in: the /conjure skill writes <state>/companion.json {"chat":true}
+// Companion chat is opt-in: the /spec skill writes <state>/companion.json {"chat":true}
 // only after the user agrees. Off by default: the "Ask Claude" header button is not shown.
 function companionChatEnabled() {
   try { return !!JSON.parse(fs.readFileSync(path.join(STATE_DIR, "companion.json"), "utf8")).chat; } catch { return false; }

@@ -46,9 +46,9 @@ _spec.loader.exec_module(gen)
 TEXT_EXT = {".md", ".txt", ".json", ".yaml", ".yml"}
 IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 PLAIN_TOOLS = {"Read", "Grep", "Glob", "LS"}
-DROPPED_SKILLS = ("statusline", "knowledge-graph", "jira", "confluence", "chronicle", "transmute")
-KEPT_SKILLS = ("accelerate", "almanac", "autopsy", "blueprint", "certify", "conjure", "deploy", "divine", "inscribe",
-               "magic", "manifest", "orchestrate", "portal", "scrutinize", "seal", "sentinel", "unravel", "ward", "weave")
+DROPPED_SKILLS = ("status-bar", "knowledge-graph", "jira", "confluence", "remember", "migrate")
+KEPT_SKILLS = ("perf", "setup", "postmortem", "breakdown", "check", "spec", "ci-pipeline", "critique", "make-skill",
+               "research", "deliver", "build", "worktree", "scrutinize", "land", "security-scan", "diagnose", "tdd", "weave")
 KEPT_AGENTS = ("guardian", "reviewer", "sentinel", "simplifier", "verifier")
 FENCE = re.compile(r"(?ms)^[ \t]*```.*?^[ \t]*```[^\n]*$")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
@@ -401,25 +401,25 @@ class EditionContents(unittest.TestCase):
         def read(path: str) -> str:
             return (OUT / path).read_text(encoding="utf-8")
         find = "Find the definition with Grep on the symbol name, then callers with Grep on its uses"
-        for path in ("skills/unravel/SKILL.md", "skills/magic/SKILL.md", "skills/accelerate/SKILL.md",
+        for path in ("skills/diagnose/SKILL.md", "skills/research/SKILL.md", "skills/perf/SKILL.md",
                      "agents/reviewer.md", "agents/guardian.md", "lore/subagent-context.md"):
             with self.subTest(kg=path):
                 self.assertIn(find, read(path))
-        blueprint = read("skills/blueprint/SKILL.md")
-        self.assertIn("Write `plan.md` directly", blueprint)
-        self.assertIn("check 8 rules", blueprint)
-        self.assertIn("one plan approval, in chat", blueprint)
-        self.assertIn("AskUserQuestion", blueprint)
-        conjure = read("skills/conjure/SKILL.md")
-        self.assertIn("each approach as a short table plus an ASCII or Mermaid sketch in the reply", conjure)
+        breakdown = read("skills/breakdown/SKILL.md")
+        self.assertIn("Write `plan.md` directly", breakdown)
+        self.assertIn("check 8 rules", breakdown)
+        self.assertIn("one plan approval, in chat", breakdown)
+        self.assertIn("AskUserQuestion", breakdown)
+        spec = read("skills/spec/SKILL.md")
+        self.assertIn("each approach as a short table plus an ASCII or Mermaid sketch in the reply", spec)
         self.assertIn("Present each approach as a short table plus an ASCII or Mermaid sketch in the reply",
-                      read("skills/conjure/references/design-mode.md"))
-        sentinel = read("skills/sentinel/SKILL.md")
+                      read("skills/spec/references/design-mode.md"))
+        sentinel = read("skills/security-scan/SKILL.md")
         self.assertIn("Run each pattern in the table below with Grep", sentinel)
         self.assertIn("propose the ecosystem's audit command", sentinel)
         self.assertIn("This edition has no guard hook", sentinel)
-        self.assertIn("This edition has no guard hook", read("skills/almanac/SKILL.md"))
-        self.assertIn("permissions.deny", read("skills/almanac/references/setup-questions.md"))
+        self.assertIn("This edition has no guard hook", read("skills/setup/SKILL.md"))
+        self.assertIn("permissions.deny", read("skills/setup/references/setup-questions.md"))
         scrutinize = read("skills/scrutinize/SKILL.md")
         self.assertIn("Fixes run in the main conversation", scrutinize)
         self.assertIn("run the repository's gates in the main conversation", scrutinize)
@@ -429,10 +429,10 @@ class EditionContents(unittest.TestCase):
         instructions to run tests, edit files, dispatch lenses and ask at a gate must survive."""
         def read(path: str) -> str:
             return (OUT / path).read_text(encoding="utf-8")
-        self.assertIn("npm test", read("skills/certify/SKILL.md"))
-        self.assertIn("AskUserQuestion", read("skills/conjure/SKILL.md"))
+        self.assertIn("npm test", read("skills/check/SKILL.md"))
+        self.assertIn("AskUserQuestion", read("skills/spec/SKILL.md"))
         self.assertIn("`Agent`", read("skills/scrutinize/SKILL.md"))
-        self.assertIn("git commit", read("skills/seal/SKILL.md"))
+        self.assertIn("git commit", read("skills/land/SKILL.md"))
         self.assertIn("../../agents/<lens>.md", read("skills/scrutinize/SKILL.md"),
                       "the lens files are named by a path relative to the skill")
         self.assertTrue((OUT / "skills/scrutinize" / "../../agents/reviewer.md").resolve().is_file())

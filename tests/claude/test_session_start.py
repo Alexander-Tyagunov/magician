@@ -32,7 +32,7 @@ HOOK = ROOT / "scripts" / "session-start.sh"
 BASH = "/bin/bash"
 BUDGET = 9500
 
-FIRST_RUN = "Magician: run /almanac to set up this project (optional)."
+FIRST_RUN = "Magician: run /setup to set up this project (optional)."
 MIGRATION = ("magician 4.15 no longer manages Claude Code permissions. An earlier version recorded adding "
              "allow rules or defaultMode=auto to ~/.claude/settings.json; run magician-ui cleanup to remove "
              "the entries it recorded adding.")
@@ -548,7 +548,7 @@ class NoticeTests(unittest.TestCase):
             proj = sb.project("app", PY_FILES)
             first = sb.out(proj, {"session_id": "f1", "source": "startup"})
             self.assertEqual(first.get("systemMessage"), FIRST_RUN)
-            self.assertNotIn("/almanac", _ctx(first))
+            self.assertNotIn("/setup", _ctx(first))
             again = sb.out(proj, {"session_id": "f2", "source": "startup"})
             self.assertNotIn("systemMessage", again)
 

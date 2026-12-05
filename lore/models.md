@@ -101,10 +101,10 @@ Make it visible or stop it: `switchModelsOnFlag: false` asks before switching; `
 
 Anthropic's research on Claude's values across models & languages found the values a model expresses — how cautious vs. accommodating, how rigorous vs. warm, how candid about uncertainty — shift by **model version** in ways not deliberately chosen: frontier tiers push back more, flag risks unprompted and go deeper; lighter tiers lean warmer, more deferential, briefer. So model choice affects *tone and judgment*:
 
-- **Critique / review / security / debugging** ([divine](../skills/divine/SKILL.md), [scrutinize](../skills/scrutinize/SKILL.md), [sentinel](../skills/sentinel/SKILL.md), [unravel](../skills/unravel/SKILL.md)) want the **cautious + candid + thorough** profile — the top tier (`opus`) at `high` for the correctness and security lenses; Haiku 5.5 at `high` is fine for the narrower simplification and test-coverage lenses, with an eval guarding against softened findings.
-- **Ideation / design dialogue** ([conjure](../skills/conjure/SKILL.md)) tolerates the warmer, briefer profiles.
+- **Critique / review / security / debugging** ([critique](../skills/critique/SKILL.md), [scrutinize](../skills/scrutinize/SKILL.md), [security-scan](../skills/security-scan/SKILL.md), [diagnose](../skills/diagnose/SKILL.md)) want the **cautious + candid + thorough** profile — the top tier (`opus`) at `high` for the correctness and security lenses; Haiku 5.5 at `high` is fine for the narrower simplification and test-coverage lenses, with an eval guarding against softened findings.
+- **Ideation / design dialogue** ([spec](../skills/spec/SKILL.md)) tolerates the warmer, briefer profiles.
 - **Re-verify posture after a model bump.** Don't assume a newer model is a drop-in on *behavior*; do not hardcode the research's per-version numbers. (anthropic.com/research/claude-values-models-languages.)
-- **Trust is per task type.** A model that runs reviews clean has not earned trust for deploys. After a model switch, retest the last task type that ran clean before an unattended run relies on it (the PostModelSwitch hook says so). `/chronicle consolidate` prints clean and blocked runs per agent.
+- **Trust is per task type.** A model that runs reviews clean has not earned trust for deploys. After a model switch, retest the last task type that ran clean before an unattended run relies on it (the PostModelSwitch hook says so). `/remember consolidate` prints clean and blocked runs per agent.
 
 ## Currency rule (history/planning/orchestration skills)
 

@@ -6,9 +6,9 @@ The test parses two Markdown tables in lore/gates.md.
 
 "Gates by skill" (`Skill | Gate | Object | Classes`) lists every gate a skill may have. Classes is a
 comma list of XS, S, M, L, or `any` (every class); a trailing `(UI)` marks a gate that exists only for
-UI work. For each size class the longest /manifest path is the sum of the rows of manifest, conjure,
-blueprint and seal whose Classes hold that class. Rows of manifest, conjure and blueprint are "before
-code"; seal comes after. `(UI)` rows are counted apart, against "UI adds". Each sum must fit the budget.
+UI work. For each size class the longest /deliver path is the sum of the rows of deliver, spec,
+breakdown and land whose Classes hold that class. Rows of deliver, spec and breakdown are "before
+code"; land comes after. `(UI)` rows are counted apart, against "UI adds". Each sum must fit the budget.
 
 Gate sites in a SKILL.md, the counting heuristic: a gate site is a line of the body (frontmatter and
 fenced code skipped) that names AskUserQuestion. Two kinds of line are not sites:
@@ -35,8 +35,8 @@ SKILLS = ROOT / "skills"
 
 CLASSES = ("XS", "S", "M", "L")
 BUDGET = {"XS": (0, 0, 0), "S": (0, 1, 0), "M": (2, 3, 1), "L": (3, 4, 1)}  # before code, total, UI adds
-BEFORE_CODE = ("manifest", "conjure", "blueprint")
-AFTER_CODE = ("seal",)
+BEFORE_CODE = ("deliver", "spec", "breakdown")
+AFTER_CODE = ("land",)
 
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
 BACK_REFERENCE = re.compile(r"(?i)\b(?:the|that|this)\s+[*`]*AskUserQuestion[*`]*\s+call\b")
@@ -89,7 +89,7 @@ def gate_rows() -> list[tuple[str, str, str, frozenset[str], bool]]:
 
 
 def path_gates(rows, size: str) -> tuple[int, int, int]:
-    """(before code, total, UI) gates on the longest /manifest path for one size class."""
+    """(before code, total, UI) gates on the longest /deliver path for one size class."""
     on_path = [r for r in rows if r[0] in BEFORE_CODE + AFTER_CODE and size in r[3]]
     before = sum(1 for r in on_path if r[0] in BEFORE_CODE and not r[4])
     total = sum(1 for r in on_path if not r[4])
@@ -158,11 +158,11 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(gate_sites(text), [4, 11])
 
     def test_path_sum(self) -> None:
-        rows = [("manifest", "Scope", "s", frozenset({"L"}), False),
-                ("conjure", "Mockup", "m", frozenset({"M", "L"}), True),
-                ("blueprint", "Plan", "p", frozenset({"M", "L"}), False),
-                ("seal", "Ship", "x", frozenset({"S", "M", "L"}), False),
-                ("divine", "Post", "c", frozenset(CLASSES), False)]
+        rows = [("deliver", "Scope", "s", frozenset({"L"}), False),
+                ("spec", "Mockup", "m", frozenset({"M", "L"}), True),
+                ("breakdown", "Plan", "p", frozenset({"M", "L"}), False),
+                ("land", "Ship", "x", frozenset({"S", "M", "L"}), False),
+                ("critique", "Post", "c", frozenset(CLASSES), False)]
         self.assertEqual([path_gates(rows, c) for c in CLASSES], [(0, 0, 0), (0, 1, 0), (1, 2, 1), (2, 3, 1)])
 
 
@@ -209,8 +209,8 @@ class GateBudgetTests(unittest.TestCase):
         # row has none.
         allowed = Counter(r[0] for r in gate_rows())
         sites = {p.parent.name: len(gate_sites(p.read_text(encoding="utf-8"))) for p in sorted(SKILLS.glob("*/SKILL.md"))}
-        self.assertEqual(sites["seal"], 1, "the ship summary is the only gate site of /seal")
-        for name in ("blueprint", "jira", "confluence", "deploy"):
+        self.assertEqual(sites["land"], 1, "the ship summary is the only gate site of /land")
+        for name in ("breakdown", "jira", "confluence", "ci-pipeline"):
             with self.subTest(skill=name):
                 self.assertGreaterEqual(sites[name], 1, "a skill with a write or approval gate names it")
         for name, n in sites.items():

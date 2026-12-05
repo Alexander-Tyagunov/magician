@@ -2,14 +2,15 @@
 # UserPromptSubmit — keyword-based skill hint, lazy lore cores, plus two optional Magician status
 # line markers.
 #   * Hint: at most one per prompt. When the prompt matches a skill's keywords, one factual line
-#     ("Magician: the magician:divine skill covers code review ...") is added to Claude's context.
+#     ("Magician: the magician:critique skill covers code review ...") is added to Claude's context.
 #     No hint when the prompt already contains a slash command. Jira / Confluence are mentioned only
-#     when the prompt itself names /jira or /confluence.
+#     when the prompt itself names /jira or /confluence. A prompt that starts with a skill name
+#     magician 6.0 removed (/conjure, /magician:conjure) gets one line naming the new one.
 #   * Lazy lore: session-start.sh lists the detected stack cores it did not inject in one file per
 #     session (sessions/<id>.lore in the plugin data dir). A core is added to the context on the
 #     first prompt that names its stack (the core's name, the words of its title line and the
-#     programs on its "Commands:" line), or when the prompt starts /ward, /unravel, /certify or
-#     /accelerate (every pending core, as far as the cap allows). An injected core leaves the file,
+#     programs on its "Commands:" line), or when the prompt starts /tdd, /diagnose, /check or
+#     /perf (every pending core, as far as the cap allows). An injected core leaves the file,
 #     so each one is added at most once per session. No stack detection runs here.
 #   * Status line markers (only while the Magician status line is enabled in cli-ui.json):
 #     one per-session file under status/ records the hinted skill name, and a second per-session
@@ -134,7 +135,7 @@ if [ -n "$PENDING_FILE" ]; then
   LEAD0=${PL#"${PL%%[![:space:]]*}"}; LEAD0=${LEAD0%%[[:space:]]*}
   SKILL_HIT=0
   case $LEAD0 in
-    /ward|/unravel|/certify|/accelerate|/magician:ward|/magician:unravel|/magician:certify|/magician:accelerate) SKILL_HIT=1 ;;
+    /tdd|/diagnose|/check|/perf|/magician:tdd|/magician:diagnose|/magician:check|/magician:perf) SKILL_HIT=1 ;;
   esac
   HDR="Magician lore (baseline guidance; this repository's own conventions take precedence):"
   DEEP="
@@ -178,7 +179,31 @@ emit() {  # emit <hint>: print the hint and the lore block, when there is anythi
   exit 0
 }
 
-[ "${#P}" -ge 10 ] || emit ""
+# ---- 6.0 rename: a prompt that starts with an old slash name gets one line naming the new one ----
+renamed() {  # renamed <old>: the 6.0 name of a 5.x skill, or nothing
+  case $1 in
+    manifest) echo deliver ;;      almanac) echo setup ;;          magic) echo research ;;
+    conjure) echo spec ;;          blueprint) echo breakdown ;;    portal) echo worktree ;;
+    ward) echo tdd ;;              certify) echo check ;;          seal) echo land ;;
+    unravel) echo diagnose ;;      accelerate) echo perf ;;        autopsy) echo postmortem ;;
+    deploy) echo ci-pipeline ;;    inscribe) echo make-skill ;;    chronicle) echo remember ;;
+    transmute) echo migrate ;;     sentinel) echo security-scan ;; divine) echo critique ;;
+    orchestrate) echo build ;;
+  esac
+}
+RENAME_MSG=""
+OLD=${PL#"${PL%%[![:space:]]*}"}; OLD=${OLD%%[[:space:]]*}
+case $OLD in
+  /magician:statusline) RENAME_MSG="magician 6.0 renamed /magician:statusline to /magician:status-bar" ;;
+  /magician:*|/[a-z]*)
+    OLD=${OLD#/}; OLD=${OLD#magician:}
+    case $OLD in *[!a-z]*|"") ;; *)
+      NEW=$(renamed "$OLD")
+      [ -n "$NEW" ] && RENAME_MSG="magician 6.0 renamed /$OLD to /$NEW" ;;
+    esac ;;
+esac
+
+[ "${#P}" -ge 10 ] || emit "$RENAME_MSG"
 
 # ---- keyword triggers ----
 t_review() { any \
@@ -252,7 +277,7 @@ transmute_hit() { [ -n "$TM" ] || { if t_transmute; then TM=1; else TM=0; fi; };
 
 SKILL=""; MSG=""
 LEAD=${PL#"${PL%%[![:space:]]*}"}
-case $LEAD in /*) ;;                                           # the prompt is a slash command
+case $LEAD in /*) MSG=$RENAME_MSG ;;                           # the prompt is a slash command
 *)
   if any "(^|[[:space:](])/(magician:)?jira([^[:alnum:]_-]|$)"; then
     SKILL=jira
@@ -263,30 +288,30 @@ case $LEAD in /*) ;;                                           # the prompt is a
   elif any "(^|[[:space:]])/[a-z][a-z0-9_:-]*([[:space:]]|$|[.,;!?)])" "magician:"; then
     :                                                          # the user already named a command
   elif t_review; then
-    SKILL=divine;     MSG="Magician: the magician:divine skill covers code review (change context first, then a multi-lens review)."
+    SKILL=critique;     MSG="Magician: the magician:critique skill covers code review (change context first, then a multi-lens review)."
   elif t_autopsy; then
-    SKILL=autopsy;    MSG="Magician: the /magician:autopsy command covers post-mortems and root-cause write-ups (timeline, 5 Whys, blameless action items). It runs when the user types it."
+    SKILL=postmortem;    MSG="Magician: the /magician:postmortem command covers post-mortems and root-cause write-ups (timeline, 5 Whys, blameless action items). It runs when the user types it."
   elif [ "$SHORT" = 0 ] && t_audit; then
-    SKILL=transmute;  MSG="Magician: the /magician:transmute command has an AUDIT mode that walks a flow as a user, read-only, and ranks recommendations. It runs when the user types it."
+    SKILL=migrate;  MSG="Magician: the /magician:migrate command has an AUDIT mode that walks a flow as a user, read-only, and ranks recommendations. It runs when the user types it."
   elif t_debug && ! transmute_hit; then
-    SKILL=unravel;    MSG="Magician: the magician:unravel skill covers systematic debugging (evidence first, then a stated hypothesis, no change before evidence)."
+    SKILL=diagnose;    MSG="Magician: the magician:diagnose skill covers systematic debugging (evidence first, then a stated hypothesis, no change before evidence)."
   elif t_weave; then
     SKILL=weave;      MSG="Magician: the magician:weave skill covers delivering many similar items (tickets, files, features) as one guarded workflow."
   elif t_security && ! transmute_hit; then
-    SKILL=sentinel;   MSG="Magician: the magician:sentinel skill covers read-only security review (OWASP Top 10, secrets, injection surfaces, dependencies)."
+    SKILL=security-scan;   MSG="Magician: the magician:security-scan skill covers read-only security review (OWASP Top 10, secrets, injection surfaces, dependencies)."
   elif t_perf && ! transmute_hit; then
-    SKILL=accelerate; MSG="Magician: the magician:accelerate skill covers performance work (measure a baseline, change, then re-measure)."
+    SKILL=perf; MSG="Magician: the magician:perf skill covers performance work (measure a baseline, change, then re-measure)."
   elif t_deploy && ! transmute_hit; then
-    SKILL=deploy;     MSG="Magician: the /magician:deploy command covers CI/CD pipelines (GitHub Actions, GitLab CI, CircleCI). It runs when the user types it."
+    SKILL=ci-pipeline;     MSG="Magician: the /magician:ci-pipeline command covers CI/CD pipelines (GitHub Actions, GitLab CI, CircleCI). It runs when the user types it."
   elif [ "$SHORT" = 0 ] && transmute_hit; then
-    SKILL=transmute;  MSG="Magician: the /magician:transmute command covers understanding an existing feature, then porting it to another app or integrating a change behind a parity check. It runs when the user types it."
+    SKILL=migrate;  MSG="Magician: the /magician:migrate command covers understanding an existing feature, then porting it to another app or integrating a change behind a parity check. It runs when the user types it."
   elif t_statusline; then
-    SKILL=statusline; MSG="Magician: the magician:statusline skill covers the Magician status line (enable, configure, disable)."
+    SKILL=status-bar; MSG="Magician: the magician:status-bar skill covers the Magician status line (enable, configure, disable)."
   elif [ "$SHORT" = 0 ] && t_magic; then
-    SKILL=magic;      MSG="Magician: the magician:magic skill covers research and analysis requests."
+    SKILL=research;      MSG="Magician: the magician:research skill covers research and analysis requests."
   fi ;;
 esac
 
-[ -n "$MSG" ] && [ "$UI_ON" = 1 ] && put_marker "$SID.json" "{\"skill\":\"$SKILL\",\"ts\":$(date +%s)}"
+[ -n "$MSG" ] && [ -n "$SKILL" ] && [ "$UI_ON" = 1 ] && put_marker "$SID.json" "{\"skill\":\"$SKILL\",\"ts\":$(date +%s)}"
 emit "$MSG"
 exit 0

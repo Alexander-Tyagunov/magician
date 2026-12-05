@@ -1,11 +1,11 @@
 """tools/plan-render — plan.json in, plan.md + plan.html out, deterministically and offline.
 
-`/blueprint` writes plan.json once; `plan-render` validates it and renders the two documents every
+`/breakdown` writes plan.json once; `plan-render` validates it and renders the two documents every
 consumer reads. These tests pin the contract:
   * `check` accepts the valid fixtures (and the skill's worked example) and refuses each invalid
     case in fixtures/plans/invalid-cases.json with exit 2 and one line naming the rule it broke;
   * `md` and `html` are byte-identical to the snapshots in fixtures/plans/ (same JSON ⇒ same bytes,
-    no timestamps), the Task blocks keep the legacy shape /orchestrate parses, and the trailer
+    no timestamps), the Task blocks keep the legacy shape /build parses, and the trailer
     carries the version and the sha256 of the canonical JSON;
   * the page inlines the plan with `</` escaped, carries the CSP, references nothing remote, and
     pre-renders the plan document (Markdown subset + wave-graph SVG) without a runtime library;
@@ -41,7 +41,7 @@ TOOL = ROOT / "tools" / "plan-render"
 FIX = ROOT / "tests" / "claude" / "fixtures" / "plans"
 VALID = FIX / "valid.json"
 ONE_WAVE = FIX / "one-wave.json"
-EXAMPLE = ROOT / "skills" / "blueprint" / "references" / "plan-example.json"
+EXAMPLE = ROOT / "skills" / "breakdown" / "references" / "plan-example.json"
 
 # One file holds every invalid case: {"<name>": {"expect": "<substring every violation line for it must
 # contain>", and exactly one of "patch": [{"path": [key|index, …], "set": value} | {"path": …, "delete":

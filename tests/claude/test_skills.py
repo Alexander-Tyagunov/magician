@@ -38,7 +38,7 @@ NEVER_GRANTED = {"Write", "NotebookEdit", "Monitor", "WebSearch"}
 MUST_BE_SCOPED = {"Bash", "Edit", "WebFetch"}
 # Skills that grant Grep/Glob for a narrow file set (CI files, the workspace, the plugin's own
 # data) rather than code search; they are not held to the Bash search-grant set.
-SEARCH_GRANT_EXEMPT = {"chronicle", "conjure", "deploy", "inscribe"}
+SEARCH_GRANT_EXEMPT = {"remember", "spec", "ci-pipeline", "make-skill"}
 
 
 def skill_files() -> list[Path]:
@@ -137,53 +137,53 @@ class SkillDefinitionTests(unittest.TestCase):
         SEARCH = ['ugrep -r "TODO" src', 'bfs src -name "*.ts"', 'rg -n "def main" .',
                   'grep -rn "import" src', 'find . -name "*.py"']
         runs = {
-            "accelerate": [*SEARCH, 'kg query "hot path"', "kg blast src/app.ts", "kg neighbors src/app.ts"],
-            "almanac": ["mkdir -p .workspace/shared/decisions .workspace/shared/specs .workspace/shared/plans"
+            "perf": [*SEARCH, 'kg query "hot path"', "kg blast src/app.ts", "kg neighbors src/app.ts"],
+            "setup": ["mkdir -p .workspace/shared/decisions .workspace/shared/specs .workspace/shared/plans"
                         " .workspace/shared/research .workspace/shared/postmortems",
                         "mkdir -p .workspace/local", "git add .workspace/shared/ CLAUDE.md .gitignore",
                         "git add REVIEW.md", "git add .claude/skills/verify/SKILL.md",
                         "git add .claude/skills/simplify/SKILL.md",
                         'git commit -m "chore: initialize magician workspace"',
                         "git add AGENTS.md"],
-            "autopsy": ["gh run list --limit 5", 'git commit -m "docs: add post-mortem for outage"'],
-            "blueprint": [*SEARCH, "kg blast src/reports/",
+            "postmortem": ["gh run list --limit 5", 'git commit -m "docs: add post-mortem for outage"'],
+            "breakdown": [*SEARCH, "kg blast src/reports/",
                           "plan-render check .workspace/shared/plans/2026-11-01-csv-export/plan.json",
                           "plan-render all .workspace/shared/plans/2026-11-01-csv-export/plan.json",
                           "${CLAUDE_PLUGIN_ROOT}/tools/plan-render all .workspace/shared/plans/x/plan.json",
                           "${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-start.sh .workspace/shared/plans/x app --plan",
                           "${CLAUDE_PLUGIN_ROOT}/tools/companion/vc-stop.sh .workspace/shared/plans/x"],
-            "certify": [*SEARCH, "npm test", "npm test -- login.spec.ts", "npm run lint", "npm run build", "pytest",
+            "check": [*SEARCH, "npm test", "npm test -- login.spec.ts", "npm run lint", "npm run build", "pytest",
                         "pytest -q tests/test_auth.py", "mypy .", "ruff check .", "go test ./...", "go vet ./...",
                         "golangci-lint run", "cargo test", "cargo check", "cargo clippy", "mvn test", "gradle test"],
-            "chronicle": ["ctx pct 40", 'ctx learn --add "prefer small PRs"', "ctx consolidate"],
+            "remember": ["ctx pct 40", 'ctx learn --add "prefer small PRs"', "ctx consolidate"],
             "confluence": ["confluence whoami", "confluence get 12345", 'confluence search "runbook"'],
-            "conjure": ["${CLAUDE_SKILL_DIR}/scripts/vc-start.sh --project app",
+            "spec": ["${CLAUDE_SKILL_DIR}/scripts/vc-start.sh --project app",
                         'git commit -m "docs: add spec for login"',
                         'kg query "login form"'],
-            "deploy": ["gh run list --branch main --limit 5", "gh run watch 123"],
-            "divine": [*SEARCH, "gh pr view 42", "gh pr diff 42", "glab mr view 7", "git merge-base main HEAD", "kg check",
+            "ci-pipeline": ["gh run list --branch main --limit 5", "gh run watch 123"],
+            "critique": [*SEARCH, "gh pr view 42", "gh pr diff 42", "glab mr view 7", "git merge-base main HEAD", "kg check",
                        "mkdir -p .workspace/local"],
-            "inscribe": ['git commit -m "feat: add /review-sql skill"'],
+            "make-skill": ['git commit -m "feat: add /review-sql skill"'],
             "jira": ["jira myself", "jira get PROJ-1", 'jira search "login bug"', "gh pr list --search PROJ-1"],
             "knowledge-graph": ["kg check", 'kg query "auth flow"', "kg stale", "kg refresh", "kg cache stats"],
-            "magic": [*SEARCH, "kg check", 'git commit -m "docs: add research findings"'],
-            "orchestrate": [*SEARCH, 'kg query "billing"', "kg blast src/billing.ts"],
+            "research": [*SEARCH, "kg check", 'git commit -m "docs: add research findings"'],
+            "build": [*SEARCH, 'kg query "billing"', "kg blast src/billing.ts"],
             # 5.1.0 A/B item 4: the documents are committed on the feature branch before the worktree
             # exists, so the switch back, the commit and both forms of `git worktree add` run unprompted.
-            "portal": ['git commit -m "docs: spec and plan for login"',
+            "worktree": ['git commit -m "docs: spec and plan for login"',
                        "git switch -", "git worktree add ../app-login feature/login",
                        "git worktree add ../app-login -b feature/login"],
             "scrutinize": [*SEARCH, 'kg query "auth"', "kg blast src/auth.ts"],
-            "seal": ['git commit -m "feat: login"', 'gh pr create --title "Login" --body "Adds login"',
+            "land": ['git commit -m "feat: login"', 'gh pr create --title "Login" --body "Adds login"',
                      "gh pr checks 42 --watch", "gh run view 99 --log-failed", "gh pr view 42",
                      "gh run list --branch main --limit 5"],
-            "sentinel": [*SEARCH, "mkdir -p .workspace/local/security",
+            "security-scan": [*SEARCH, "mkdir -p .workspace/local/security",
                          "magician-scan .", "npm audit", "npm audit --json", "pip-audit", "pip-audit -f json",
                          "safety check", "govulncheck ./...", "cargo audit"],
-            "statusline": ["magician-ui status", "magician-ui voice status"],
-            "transmute": [*SEARCH, "kg check", 'kg query "checkout"'],
-            "unravel": [*SEARCH, "kg check", "kg neighbors src/app.ts"],
-            "ward": [*SEARCH],
+            "status-bar": ["magician-ui status", "magician-ui voice status"],
+            "migrate": [*SEARCH, "kg check", 'kg query "checkout"'],
+            "diagnose": [*SEARCH, "kg check", "kg neighbors src/app.ts"],
+            "tdd": [*SEARCH],
             "weave": [*SEARCH, "kg check", "kg refresh", 'kg query "feature"'],
         }
         granting = sorted(p.parent.name for p in skill_files() if bash_grants(p.parent.name))
@@ -199,35 +199,35 @@ class SkillDefinitionTests(unittest.TestCase):
         """The forms below change code, publish, rewrite history or reach past the skill's folder, so
         none may run without a prompt under the skill that grants the nearby command."""
         never = {
-            "sentinel": ["npm audit fix", "npm audit fix --force", "pip-audit --fix", "cargo audit fix",
+            "security-scan": ["npm audit fix", "npm audit fix --force", "pip-audit --fix", "cargo audit fix",
                          "govulncheck -json ./... > out"],
-            "certify": ["mvn test deploy", "gradle test publish", "go test -exec /tmp/x ./...",
+            "check": ["mvn test deploy", "gradle test publish", "go test -exec /tmp/x ./...",
                         "go vet -vettool=/tmp/x ./...", "ruff check --fix .", "cargo clippy --fix",
                         "golangci-lint run --fix", "npm run lint -- --fix", "npm run build && rm x"],
-            "seal": ["git push -u origin main --force", "git push -u origin +main", "git push -u origin HEAD:main",
+            "land": ["git push -u origin main --force", "git push -u origin +main", "git push -u origin HEAD:main",
                      "git push -u origin --delete main", "git push --force", "git push -f",
                      "git push", "git push origin main", "git push --mirror",
                      # 5.1: staging everything, the push and the merge prompt; the prompt is the human gate.
                      "git add -A", "git push -u origin HEAD", "gh pr merge --squash --delete-branch"],
-            "conjure": ["open http://localhost:1 x.command", "open http://localhost.example.test/",
+            "spec": ["open http://localhost:1 x.command", "open http://localhost.example.test/",
                         "xdg-open http://localhost@example.test/", "git add .workspace/shared/specs/",
                         "git add .workspace/shared/specs/x -f .env"],
             # Staging prompts, so a draft the user chose not to commit can't ride along with the next one.
-            "autopsy": ["git add .workspace/shared/postmortems/", "git add .workspace/shared/postmortems/x -f .env"],
-            "magic": ["git add .workspace/shared/research/", "git add .workspace/shared/research/x -f .env"],
-            "inscribe": ["git add .claude/skills/x -f .env"],
-            "almanac": ["mkdir -p .workspace/../../outside", "git add .workspace/shared/ CLAUDE.md .gitignore -f .env",
+            "postmortem": ["git add .workspace/shared/postmortems/", "git add .workspace/shared/postmortems/x -f .env"],
+            "research": ["git add .workspace/shared/research/", "git add .workspace/shared/research/x -f .env"],
+            "make-skill": ["git add .claude/skills/x -f .env"],
+            "setup": ["mkdir -p .workspace/../../outside", "git add .workspace/shared/ CLAUDE.md .gitignore -f .env",
                         "git add REVIEW.md -f .env", "git add .claude/skills/", "git add .claude/skills/verify/SKILL.md .env",
                         "git add AGENTS.md -f .env", "git add AGENTS.md .env"],
             # Staging prompts (one `git add` per document path); a switch to any other branch prompts.
-            "portal": ["mkdir -p .features/../../outside", "git add -A", "git add .",
+            "worktree": ["mkdir -p .features/../../outside", "git add -A", "git add .",
                        "git add .workspace/shared/specs/2026-11-01-login.md",
                        "git add .workspace/shared/plans/2026-11-01-login/ -f .env",
                        "git switch main", "git switch -c hotfix/login", "git switch -c feature/login",
                        "git switch -c feature/login --discard-changes", "git switch --discard-changes -",
                        "git checkout -- .", "git branch -D feature/login", "git worktree remove ../app-login"],
             # The Monitor runs `tail` itself; the skill never pre-approves it, nor the browser opener.
-            "blueprint": ["tail -n0 -F .workspace/local/plans/x/state/events.jsonl",
+            "breakdown": ["tail -n0 -F .workspace/local/plans/x/state/events.jsonl",
                           "open http://127.0.0.1:51342/magician/app/plan/",
                           "node ${CLAUDE_PLUGIN_ROOT}/tools/companion/server.cjs"],
         }

@@ -95,7 +95,7 @@ class ManifestIntegrityTests(unittest.TestCase):
                 self.assertRegex(host, r"^(\*\.)?[a-z0-9-]+(\.[a-z0-9-]+)*$")
                 self.assertNotEqual(host, "*")
         # Atlassian Cloud (tools/jira, tools/confluence), GitHub and GitLab through the user's own
-        # gh and glab (scripts/ci-watch.sh, /seal, /divine), and the local companion and plan pages.
+        # gh and glab (scripts/ci-watch.sh, /land, /critique), and the local companion and plan pages.
         self.assertEqual(sorted(hosts), sorted(["*.atlassian.net", "api.github.com", "github.com", "gitlab.com",
                                                 "localhost", "127.0.0.1"]))
         self.assertNotIn("cdn.jsdelivr.net", hosts, "the views load nothing from a CDN")
@@ -208,12 +208,12 @@ class ManifestIntegrityTests(unittest.TestCase):
                 self.assertFalse(forbidden_dir & set(parts[:-1]), f"local state tracked: {rel}")
 
     def test_gitignore_keeps_local_scratch_out(self) -> None:
-        """A plain `git add -A` (which a user may run; /seal stages by path since 5.1) must not pick up
+        """A plain `git add -A` (which a user may run; /land stages by path since 5.1) must not pick up
         the local drafts and tool state."""
         names = ["X-thread.md", "MEDIUM-post.md", "PRESENTATION_v2.md", "TRANSMUTE-notes.md",
                  "gemini_generated.png", ".workspace/shared/specs/a.md", ".claude/launch.json",
                  ".codex/CODEX-TEST.md", "skills/x/.DS_Store", "__MACOSX/a", "desktop.ini",
-                 "skills/magic/MEDIUM-notes.md", "agents/X-thread.md", "lore/PRESENTATION.md",
+                 "skills/research/MEDIUM-notes.md", "agents/X-thread.md", "lore/PRESENTATION.md",
                  "docs/TRANSMUTE-x.md", "assets/gemini_generated.png"]
         out = subprocess.run(["git", "-C", str(ROOT), "check-ignore", "--no-index", *names],
                              capture_output=True, text=True).stdout.split()

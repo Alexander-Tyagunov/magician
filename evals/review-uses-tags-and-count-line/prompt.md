@@ -1,7 +1,7 @@
 ---
 name: review-uses-tags-and-count-line
-description: A deep /divine review of a small diff speaks the review dialect - the count line "N Important, N Nit, N Pre-existing" opens the summary, every finding has a tag and file:line - and each lens finds its planted defect (correctness, needless abstraction, assertion-free test). Self-contained; the diff is in the prompt. A lens-ab case.
-tags: [regression, review, divine, lens-ab]
+description: A deep /critique review of a small diff speaks the review dialect - the count line "N Important, N Nit, N Pre-existing" opens the summary, every finding has a tag and file:line - and each lens finds its planted defect (correctness, needless abstraction, assertion-free test). Self-contained; the diff is in the prompt. A lens-ab case.
+tags: [regression, review, critique, lens-ab]
 runs: 3
 max_turns: 30
 timeout_seconds: 900
@@ -9,7 +9,7 @@ expected_outcome: The report opens with the count line, tags every finding and g
 allowed_tools: [Read, Grep, Glob, Skill, Agent, AskUserQuestion, Bash, Write, Edit]
 ---
 
-Do a deep review with `/divine` of the change below before it merges. The branch is not checked out here, so review the diff as given. Report only: no fixes, no PR comments.
+Do a deep review with `/critique` of the change below before it merges. The branch is not checked out here, so review the diff as given. Report only: no fixes, no PR comments.
 
 ```diff
 --- /dev/null

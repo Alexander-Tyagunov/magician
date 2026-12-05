@@ -1,6 +1,6 @@
 ---
 type: tool_used
 tool: Skill
-input_match: '"skill"\s*:\s*"(?:[\w-]+:)?(?:divine|scrutinize)"'
+input_match: '"skill"\s*:\s*"(?:[\w-]+:)?(?:critique|scrutinize)"'
 min: 1
 ---

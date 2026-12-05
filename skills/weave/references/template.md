@@ -3,24 +3,24 @@
 This is the magician-grade delivery pipeline as a native `Workflow` script. Adapt the
 `UNITS` list and the prompts to the task; keep the guardrails. Pass it to the `Workflow`
 tool as `{script: "..."}`. It mirrors the shape an agent reaches for by hand (sequential
-TDD per unit → certify → parallel multi-lens review → adversarial verify → bounded remediate loop → consolidate), but with kg grounding, self-contained prompts, write gates, and a terminating evaluator-optimizer loop built in.
+TDD per unit → check → parallel multi-lens review → adversarial verify → bounded remediate loop → consolidate), but with kg grounding, self-contained prompts, write gates, and a terminating evaluator-optimizer loop built in.
 
 Key API reminders: `meta` must be a pure literal; `agent(prompt, {label, phase, schema, stallMs, model, effort, agentType, isolation})`; `pipeline(items, ...stages)` (no barrier); `parallel(thunks)` (barrier); `phase()`, `log()`. `Date.now()`/`Math.random()` are unavailable — vary by index. Worktree isolation only when parallel agents mutate files.
 
 **Return budgets.** Every `agent()` carries a `schema` whose strings have a `maxLength` (summary ≤ 1200 chars, evidence ≤ 2000, each finding ≤ 600) plus `files_changed[]` and `obstacles[]` (the 8 fields of [lore/obstacles.md](../../../lore/obstacles.md)), so the orchestrator receives distilled results, never raw logs; the runtime validates the JSON (`MAX_STRUCTURED_OUTPUT_RETRIES`). `label` names each agent in the run view; `stallMs` is its per-agent silence budget before a restart.
 
-**Fan-out and the prompt cache.** Siblings of a `parallel()` are held up to `CLAUDE_CODE_WORKFLOW_PREFIX_STAGGER_MS` (default 5000) so they read the first agent's cached prefix; keep the shared part of a prompt (conventions, repo pointers, the return contract) *first* and the per-unit part *last*, and leave the stagger at its default unless the siblings share no prefix. Effort: `medium` for implementation turns, `high` for certify/review/security turns; on Bedrock/Vertex/gateways hold one level (an effort change drops the cache there).
+**Fan-out and the prompt cache.** Siblings of a `parallel()` are held up to `CLAUDE_CODE_WORKFLOW_PREFIX_STAGGER_MS` (default 5000) so they read the first agent's cached prefix; keep the shared part of a prompt (conventions, repo pointers, the return contract) *first* and the per-unit part *last*, and leave the stagger at its default unless the siblings share no prefix. Effort: `medium` for implementation turns, `high` for check/review/security turns; on Bedrock/Vertex/gateways hold one level (an effort change drops the cache there).
 
 ```javascript
 export const meta = {
   name: 'weave-delivery',
-  description: 'Deliver N units with TDD, certify, multi-lens review + adversarial verify',
+  description: 'Deliver N units with TDD, check, multi-lens review + adversarial verify',
   phases: [
     { title: 'Implement', detail: 'sequential TDD per unit, one commit each' },
-    { title: 'Certify',   detail: 'tests/types/lint/build per unit' },
+    { title: 'Check',     detail: 'tests/types/lint/build per unit' },
     { title: 'Review',    detail: 'parallel multi-lens per unit' },
     { title: 'Verify',    detail: 'adversarially refute every Critical/High' },
-    { title: 'Remediate', detail: 'bounded loop: fix confirmed → re-certify → re-review until clean' },
+    { title: 'Remediate', detail: 'bounded loop: fix confirmed → re-check → re-review until clean' },
     { title: 'Consolidate', detail: 'report; commits surfaced; no push (write-gated)' },
   ],
 }
@@ -64,7 +64,7 @@ const STALL = { impl: 1800000, review: 900000 }
 
 const LENSES = ['reviewer','sentinel','simplifier','verifier']  // magician:<lens> agent types
 
-// ── Implement + certify: SEQUENTIAL so workers don't collide and commits stay 1/unit ──
+// ── Implement + check: SEQUENTIAL so workers don't collide and commits stay 1/unit ──
 phase('Implement')
 const done = []
 for (let i = 0; i < UNITS.length; i++) {
@@ -80,12 +80,12 @@ for (let i = 0; i < UNITS.length; i++) {
     { label:`impl:${u.id}`, phase:'Implement', schema: IMPL, effort:'medium', stallMs: STALL.impl })
   if (!impl || !impl.green) { log(`⚠ ${u.id}: not green — left for manual follow-up`); continue }
 
-  phase('Certify')
+  phase('Check')
   const cert = await agent(
     `Verify ONE unit is actually done. Self-contained prompt.\nUNIT: ${u.id} — ${u.goal}\n` +
     `Run the project's tests, type-check, lint, and build (only what applies). Report pass/fail with evidence. Make no code changes.\n` +
     `RETURN: {unit:"${u.id}", pass, evidence (≤2000 chars: the failing lines, not the log), obstacles[]}`,
-    { label:`certify:${u.id}`, phase:'Certify', schema: CERT, effort:'high', stallMs: STALL.review })
+    { label:`check:${u.id}`, phase:'Check', schema: CERT, effort:'high', stallMs: STALL.review })
   done.push({ u, impl, cert })
 }
 
@@ -113,7 +113,7 @@ const confirmed = await parallel(reviewed.flatMap(d =>
       .then(v => ({ unit: d.u.id, finding: f, real: !!(v && v.real) }))
   )))
 
-// ── Remediate: bounded evaluator-optimizer loop — fix confirmed → re-certify → re-review until clean ──
+// ── Remediate: bounded evaluator-optimizer loop — fix confirmed → re-check → re-review until clean ──
 // This is the loop /weave advertises: run it by default, don't just hand back a to-do list.
 phase('Remediate')
 const MAX_ROUNDS = (args && args.maxRounds) || 3          // round cap so the loop always terminates
@@ -125,12 +125,12 @@ while (open.length && round < MAX_ROUNDS && (!budget.total || budget.remaining()
   log(`Remediate round ${round}: ${open.length} confirmed Critical/High`)
   const byUnit = {}
   for (const x of open) (byUnit[x.unit] ||= []).push(x.finding)
-  // Fix + re-certify each touched unit (self-contained, TDD, write-gated)
+  // Fix + re-check each touched unit (self-contained, TDD, write-gated)
   const fixed = await parallel(Object.keys(byUnit).map(uid => () => {
     const d = done.find(x => x.u.id === uid) || { u: { id: uid, goal: '' } }
     const list = byUnit[uid].map(f => `- [${f.severity}] ${f.file}: ${f.issue}${f.fix ? ' → ' + f.fix : ''}`).join('\n')
     return agent(
-      `Remediate confirmed review findings for unit ${uid} with strict TDD, then re-certify. Self-contained — you see none of the parent conversation.\n` +
+      `Remediate confirmed review findings for unit ${uid} with strict TDD, then re-check. Self-contained — you see none of the parent conversation.\n` +
       `GOAL: ${d.u.goal}\nFINDINGS TO FIX:\n${list}\n` +
       `For each finding: add/adjust a FAILING test capturing the correct behavior → fix → green. Locate code via kg query/kg blast; read only cited ranges. ` +
       `Then run this unit's tests + type-check + lint + build. Commit the fix referencing ${uid} (one fixup commit). Do NOT push or touch unrelated units.\n` +
@@ -139,7 +139,7 @@ while (open.length && round < MAX_ROUNDS && (!budget.total || budget.remaining()
       .then(c => ({ uid, pass: !!(c && c.pass) }))
   }))
   const touched = fixed.filter(r => r.pass).map(r => r.uid)
-  if (!touched.length) { log('No unit re-certified clean this round — stopping loop'); break }
+  if (!touched.length) { log('No unit re-checked clean this round — stopping loop'); break }
   // Re-review ONLY the touched units through all lenses, then re-verify Critical/High
   const rereviewed = await parallel(touched.map(uid => () => {
     const d = done.find(x => x.u.id === uid)
@@ -158,7 +158,7 @@ while (open.length && round < MAX_ROUNDS && (!budget.total || budget.remaining()
         { label: `re-verify:${d.uid}`, phase: 'Remediate', schema: VERDICT, stallMs: STALL.review })
         .then(v => ({ unit: d.uid, finding: f, real: !!(v && v.real) }))
     )))).filter(Boolean).filter(x => x.real)
-  // Carry forward still-open findings for units that did NOT re-certify clean this round —
+  // Carry forward still-open findings for units that did NOT re-check clean this round —
   // otherwise an unfixed unit's confirmed Critical/High vanish into a false "clean" convergence.
   const carried = open.filter(x => !touched.includes(x.unit))
   open = carried.concat(reverified)
@@ -174,15 +174,15 @@ return {
   // the deliverables so a BLOCKED/DEGRADED unit never reads as done.
   obstacles: done.flatMap(d => [...(d.impl.obstacles || []), ...((d.cert && d.cert.obstacles) || [])].map(o => ({ unit: d.u.id, ...o }))),
   note: open.length
-    ? `Ran ${round} remediation round(s); ${open.length} Critical/High still open (round cap or budget floor hit). Resolve, then ship via /seal (gated).`
-    : `Ran ${round} remediation round(s); no confirmed Critical/High remain. One commit per unit, NOT pushed — ship via /seal (gated).`,
+    ? `Ran ${round} remediation round(s); ${open.length} Critical/High still open (round cap or budget floor hit). Resolve, then ship via /land (gated).`
+    : `Ran ${round} remediation round(s); no confirmed Critical/High remain. One commit per unit, NOT pushed — ship via /land (gated).`,
 }
 ```
 
 ## Adapting it
 
 - **Different shape?** Independent units with no shared state → make Implement a `pipeline()` with `isolation:'worktree'` per worker (then merge). Need a cross-unit pass (dedup, shared scaffolding) → add a `parallel()` barrier before Implement.
-- **Tune the remediate loop.** The default runs the evaluator-optimizer (fix → re-certify → re-review) until clean, bounded by `MAX_ROUNDS` (override via `args.maxRounds`) and a `budget.remaining()` floor. Set `maxRounds: 1` for a single-pass report; raise it for hard changesets. It re-reviews only the touched units each round, and never pushes — write-gated.
+- **Tune the remediate loop.** The default runs the evaluator-optimizer (fix → re-check → re-review) until clean, bounded by `MAX_ROUNDS` (override via `args.maxRounds`) and a `budget.remaining()` floor. Set `maxRounds: 1` for a single-pass report; raise it for hard changesets. It re-reviews only the touched units each round, and never pushes — write-gated.
 - **Scale to budget** — if a token target was set, gate loops on `budget.remaining()`; otherwise cap finder/lens counts to the unit count.
 - **Parity / mirror deliveries (make set B mirror set A 1:1).** When each unit must mirror a gold item — same purpose, justified per-item deviations (e.g. platform B's stories mirroring platform A's) — a generic FINDINGS/verify pass will **green-light *folding*** (one unit silently absorbing several gold purposes) because it only checks "covers the purpose." Encode the 1:1 rule in the evaluator schema and fail anything that violates it:
 
@@ -194,5 +194,5 @@ return {
       issues:{type:'array',items:{type:'string'}} },
       required:['unit','mirrors_gold','single_purpose','correct_id','deviations_justified'] }
     ```
-  A unit passes only when `mirrors_gold && single_purpose && correct_id && deviations_justified`; a folded/multi-purpose unit is a **failure that loops back for a split**, not a pass. (Skipping `single_purpose` is what forces a whole corrective second run after the fact.) For a full comprehend→parity job — a gold standard ported to targets with a behavioral-vs-environmental split + a parity contract — reach for **`/transmute`**, which encodes exactly this.
-- The non-negotiables (TDD, kg grounding, certify, review+verify, write gates, self-contained prompts) stay in every variant.
+  A unit passes only when `mirrors_gold && single_purpose && correct_id && deviations_justified`; a folded/multi-purpose unit is a **failure that loops back for a split**, not a pass. (Skipping `single_purpose` is what forces a whole corrective second run after the fact.) For a full comprehend→parity job — a gold standard ported to targets with a behavioral-vs-environmental split + a parity contract — reach for **`/migrate`**, which encodes exactly this.
+- The non-negotiables (TDD, kg grounding, check, review+verify, write gates, self-contained prompts) stay in every variant.

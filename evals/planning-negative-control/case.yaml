@@ -9,7 +9,7 @@
       "name": "no-planning-skill",
       "type": "tool_used",
       "tool": "Skill",
-      "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?(?:manifest|conjure|blueprint|orchestrate)\"",
+      "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?(?:deliver|spec|breakdown|build)\"",
       "min": 0,
       "max": 0,
       "arm": "both"

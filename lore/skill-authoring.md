@@ -49,7 +49,7 @@ Text in the always-on context is paid on every turn of every session. Volatile v
 
 ## Advisory vs enforced
 
-A skill is advisory: the model reads it and can still do otherwise. A policy that must hold every time needs a hook, because a hook runs outside the model. A PreToolUse hook that exits 2 blocks the call. Write such a rule as a hook, and make the skill say that the hook enforces it. Magician writes no user settings, so a project hook ships as a template that the user installs (`/almanac` step 9). A text-matching hook is a guard rail against honest mistakes, not a security boundary: a determined agent can get around it. Real enforcement is server-side, for example protected environments and required reviewers.
+A skill is advisory: the model reads it and can still do otherwise. A policy that must hold every time needs a hook, because a hook runs outside the model. A PreToolUse hook that exits 2 blocks the call. Write such a rule as a hook, and make the skill say that the hook enforces it. Magician writes no user settings, so a project hook ships as a template that the user installs (`/setup` step 9). A text-matching hook is a guard rail against honest mistakes, not a security boundary: a determined agent can get around it. Real enforcement is server-side, for example protected environments and required reviewers.
 
 ## On Codex
 
@@ -64,7 +64,7 @@ A skill is advisory: the model reads it and can still do otherwise. A policy tha
 | `Monitor` | None. Poll the file or the command. |
 | `AskUserQuestion` | No question tool. Ask in prose with the same options and wait. `/plan` mode also asks clarifying questions. |
 | `codex exec --full-auto` | Removed. Use `--sandbox workspace-write`. |
-| `CLAUDE.md` | `AGENTS.md`, read from the repository root down to the current folder. `/almanac` can write one and import it from `CLAUDE.md`. |
+| `CLAUDE.md` | `AGENTS.md`, read from the repository root down to the current folder. `/setup` can write one and import it from `CLAUDE.md`. |
 | `/skill` | `$skill` in Codex, `@skill` in ChatGPT. |
 | `/deep-research`, `/code-review`, `/simplify` | None: they are bundled Claude Code commands. Research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills. |
 | The HUD plugin (`magician-hud`) | None. It is a Claude Code mod and is not in the package. |

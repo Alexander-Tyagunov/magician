@@ -1,9 +1,9 @@
 """View style lint: everything the plugin shows in a browser reads as a review tool, not a landing page.
 
-The pages are the `/conjure` companion frame (`tools/companion/frame-template.html`, plus what
-`helper.js` and `server.cjs` add to a page) and the `/blueprint` plan page (the TEMPLATE string in
+The pages are the `/spec` companion frame (`tools/companion/frame-template.html`, plus what
+`helper.js` and `server.cjs` add to a page) and the `/breakdown` plan page (the TEMPLATE string in
 `tools/plan-render`). The fragment templates Claude copies live in
-`skills/conjure/references/visual-companion.md`; every fenced html/css block there is linted too,
+`skills/spec/references/visual-companion.md`; every fenced html/css block there is linted too,
 because a model copies an example before it follows prose.
 
 The rules are the anti-slop checklist of the 5.1 visual critique (numbers in the test names):
@@ -35,9 +35,9 @@ FRAME_PATH = ROOT / "tools" / "companion" / "frame-template.html"
 HELPER_PATH = ROOT / "tools" / "companion" / "helper.js"
 SERVER_PATH = ROOT / "tools" / "companion" / "server.cjs"
 PLAN_TOOL = ROOT / "tools" / "plan-render"
-VC_PATH = ROOT / "skills" / "conjure" / "references" / "visual-companion.md"
+VC_PATH = ROOT / "skills" / "spec" / "references" / "visual-companion.md"
 FIXTURE = ROOT / "tests" / "claude" / "fixtures" / "plans" / "valid.json"
-EXAMPLE = ROOT / "skills" / "blueprint" / "references" / "plan-example.json"
+EXAMPLE = ROOT / "skills" / "breakdown" / "references" / "plan-example.json"
 CHROME = "/usr/bin/google-chrome"
 
 FRAME = FRAME_PATH.read_text(encoding="utf-8")

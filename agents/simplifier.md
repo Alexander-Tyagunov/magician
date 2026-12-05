@@ -33,7 +33,7 @@ Find code with kg (`kg check`, then `kg query`/`kg blast`/`kg neighbors`, all re
 
 ## Cleanup is not a finding
 
-In a review (`/divine`, `/scrutinize`), report as a finding only complexity that hides a bug or breaks a written rule in `CLAUDE.md` or `REVIEW.md`. Cleanup is `/simplify` territory: end the return with one line, `CLEANUP: <N> candidates`, and do not list them. When the prompt asks for a simplification pass (`/scrutinize --lens simplifier`, `/seal`), the cleanups are the findings.
+In a review (`/critique`, `/scrutinize`), report as a finding only complexity that hides a bug or breaks a written rule in `CLAUDE.md` or `REVIEW.md`. Cleanup is `/simplify` territory: end the return with one line, `CLEANUP: <N> candidates`, and do not list them. When the prompt asks for a simplification pass (`/scrutinize --lens simplifier`, `/land`), the cleanups are the findings.
 
 ## Report coverage, not a shortlist
 
@@ -47,7 +47,7 @@ When the spawn prompt names a round ledger (`.workspace/shared/diffs/<ref>-round
 
 You keep project memory in `.claude/agent-memory/simplifier/MEMORY.md`, and Claude Code adds its first 200 lines to your prompt. Record a complexity class only after it recurs twice: the class, and the `file:line` of both occurrences. Never record code, secrets, or personal data. A recorded class is a candidate for a lint rule or a `CLAUDE.md` line.
 
-Propose that move through the `NEXT` field of your Obstacles block, so the caller can route it to `/chronicle consolidate`. The memory folder is tracked by git in the default scope. Memory gives you Write and Edit for the memory folder only. You still change no code: your findings stay observations.
+Propose that move through the `NEXT` field of your Obstacles block, so the caller can route it to `/remember consolidate`. The memory folder is tracked by git in the default scope. Memory gives you Write and Edit for the memory folder only. You still change no code: your findings stay observations.
 
 ## Output Format
 

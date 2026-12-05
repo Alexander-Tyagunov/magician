@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Monitor plan-watch (starts the first time the user runs /magician:blueprint in a session).
+# Monitor plan-watch (starts the first time the user runs /magician:breakdown in a session).
 # Every 2 s it looks at the reviewer event log of the newest live plan — the events.jsonl under
 # .workspace/local/plans/<plan>/state/ with the latest change, or the folder MAGICIAN_PLAN_STATE
 # names — and prints each line added since the last check as one `plan-event: ` line, control

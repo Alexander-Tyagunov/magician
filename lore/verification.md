@@ -28,10 +28,10 @@ exempt it — "looks correct" is a claim.
 | **A subagent's task is done** | **the VCS diff shows the change** | **the agent reported "success"** |
 | Requirements met | checked line-by-line against the spec | tests are green |
 | Feature works | drove the real flow ([verify]/[run]) | unit tests only |
-| Spec complete | graded against [conjure's rubric](../skills/conjure/references/rubric.md), unmet items listed | "the user approved it" |
-| Plan complete | graded against [blueprint's rubric](../skills/blueprint/references/rubric.md), unmet items listed | `plan-render check` passed |
-| Research complete | graded against [magic's rubric](../skills/magic/references/rubric.md), unmet items listed | "enough sources" |
-| Post-mortem complete | graded against [autopsy's rubric](../skills/autopsy/references/rubric.md), unmet items listed | the timeline is written |
+| Spec complete | graded against [spec's rubric](../skills/spec/references/rubric.md), unmet items listed | "the user approved it" |
+| Plan complete | graded against [breakdown's rubric](../skills/breakdown/references/rubric.md), unmet items listed | `plan-render check` passed |
+| Research complete | graded against [research's rubric](../skills/research/references/rubric.md), unmet items listed | "enough sources" |
+| Post-mortem complete | graded against [postmortem's rubric](../skills/postmortem/references/rubric.md), unmet items listed | the timeline is written |
 
 ## Red flags — STOP and verify
 
@@ -54,8 +54,8 @@ exempt it — "looks correct" is a claim.
 
 At `low` or `medium` effort the 5.5 models sometimes skip verification before claiming done (Anthropic's
 Sonnet 5.5 guidance recommends a system-prompt paragraph that requires a real test/build run). Spawn
-prompts and skill steps that run at `low`/`medium` (implementation turns in [ward](../skills/ward/SKILL.md),
-[orchestrate](../skills/orchestrate/SKILL.md), [weave](../skills/weave/SKILL.md)) include this paragraph
+prompts and skill steps that run at `low`/`medium` (implementation turns in [tdd](../skills/tdd/SKILL.md),
+[build](../skills/build/SKILL.md), [weave](../skills/weave/SKILL.md)) include this paragraph
 verbatim:
 
 > Before you report any step as done, fixed or passing, run the real test, build or type-check command
@@ -82,8 +82,8 @@ pushback, same honest flagging of uncertainty, whether the conversation is in En
 ## Where this applies
 
 Skills that finish work apply this gate _before_ their completion signal:
-[certify](../skills/certify/SKILL.md) is the runnable suite; [seal](../skills/seal/SKILL.md) never
-ships on an unverified branch; [ward](../skills/ward/SKILL.md) proves RED→GREEN;
-[unravel](../skills/unravel/SKILL.md) proves the original symptom is gone;
-[orchestrate](../skills/orchestrate/SKILL.md) trusts the **diff**, not a subagent's report. This is the
-discipline behind [certify] — the command is the proof, the claim comes after.
+[check](../skills/check/SKILL.md) is the runnable suite; [land](../skills/land/SKILL.md) never
+ships on an unverified branch; [tdd](../skills/tdd/SKILL.md) proves RED→GREEN;
+[diagnose](../skills/diagnose/SKILL.md) proves the original symptom is gone;
+[build](../skills/build/SKILL.md) trusts the **diff**, not a subagent's report. This is the
+discipline behind [check] — the command is the proof, the claim comes after.

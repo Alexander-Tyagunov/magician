@@ -58,7 +58,7 @@ SKILLS = ROOT / "skills"
 DEFERRAL_LABELS = ("Revise", "Request changes", "Change something", "Discuss first", "Different theory",
                    "I'll provide a custom message", "I'll type the paths", "Paths are already in my request")
 INTERNAL_TERMS = ("VISUAL_STRICT", "VISUAL_REFERENCE", "TEXT_ONLY", "DESIGN_ONLY", "surface A", "surface B",
-                  "Local companion", "Artboards", "/orchestrate", "/ward")
+                  "Local companion", "Artboards", "/build", "/tdd")
 # "every <decision|gate|question|...> ... AskUserQuestion"; an imperative "Always ask" at the start of a
 # sentence, clause or bullet (a description such as "writes always ask" is not a rule for the model).
 BLANKET = (re.compile(r"(?i)\bevery\s+(?:[\w-]+,?\s+){0,2}?(?:consultation|clarification|decision|gate|question|"
@@ -372,14 +372,14 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(heads, ["Rate limit", "Depth"])
 
     def test_label_rules(self) -> None:
-        slash = ("/ward", "/seal")
+        slash = ("/tdd", "/land")
         for label in DEFERRAL_LABELS:
             self.assertIn("deferral", label_problems([label, "Approve"], slash), label)
         self.assertIn("deferral", label_problems(["Approve", "revise (default)"], slash))
         self.assertIn("deferral", label_problems(["Approve", "I'll type the paths in the terminal"], slash))
         self.assertNotIn("deferral", label_problems(["Approve", "Revise scope"], slash))
         self.assertNotIn("deferral", label_problems(["Approve", "Revise the title to X"], slash))
-        for label in (*INTERNAL_TERMS, "Ship with /seal"):
+        for label in (*INTERNAL_TERMS, "Ship with /land"):
             self.assertIn("vocabulary", label_problems([label, "Approve"], slash), label)
         self.assertNotIn("vocabulary", label_problems(["Move forward/wards", "Approve"], slash))
         for labels in (["A"], ["A", "B", "C", "D", "E"]):
@@ -397,11 +397,11 @@ class ExtractionTests(unittest.TestCase):
         for line in ("Batch the questions of one gate into one AskUserQuestion call.", "creates and other writes always ask.",
                      "write it in every mode, then ask with `AskUserQuestion`."):
             self.assertFalse(any(p.search(line) for p in BLANKET), line)
-        text = "## Completion Signal\n\"Done. Run /certify.\"\n\n## Next\nRun /seal\n"
-        self.assertEqual(completion_signal(text), '"Done. Run /certify."\n\n')
-        for line in ("Run /certify.", "Start, or run /orchestrate.", "then run `/seal`"):
+        text = "## Completion Signal\n\"Done. Run /check.\"\n\n## Next\nRun /land\n"
+        self.assertEqual(completion_signal(text), '"Done. Run /check."\n\n')
+        for line in ("Run /check.", "Start, or run /build.", "then run `/land`"):
             self.assertTrue(RUN_SKILL.search(line), line)
-        for line in ("Next: /certify", "Run the tests.", "Ready for /seal."):
+        for line in ("Next: /check", "Run the tests.", "Ready for /land."):
             self.assertFalse(RUN_SKILL.search(line), line)
 
 

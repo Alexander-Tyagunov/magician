@@ -59,7 +59,7 @@ writes no permission settings (no allow rules, no `defaultMode`). The user picks
 `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_EFFORT` (2.1.316) set the default model and effort
 for every subagent whose frontmatter names none (frontmatter wins; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`
 makes the env win). magician's own agents pin `model:`/`effort:` in frontmatter and **never write these
-variables**; `/almanac` lists them next to the permission suggestions for the user to adopt — see
+variables**; `/setup` lists them next to the permission suggestions for the user to adopt — see
 [models.md](models.md) for which tier fits which subtask.
 
 ## Reads outside auto mode (the user's own allow rules)

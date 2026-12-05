@@ -9,7 +9,7 @@
 //   invalid_argument write turns the controls read-only, and a null capability falls back to static.
 // Part 2 (live page): starts tools/companion/vc-start.sh --plan when it exists and node is present,
 //   opens the served page, posts a change request from the toolbar, writes a plan.json + state.json
-//   revision into the plan dir exactly as the /blueprint skill would, asserts the card hot-swaps with
+//   revision into the plan dir exactly as the /breakdown skill would, asserts the card hot-swaps with
 //   the v2 badge and the "what changed" panel, approves the plan, and asserts plan.approved landed in
 //   events.jsonl. Skipped with a message when the companion or node is missing.
 'use strict';

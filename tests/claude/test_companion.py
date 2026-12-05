@@ -1,6 +1,6 @@
 """tools/companion/server.cjs in plan mode: the live review loop's transport (tools/companion/PROTOCOL.md).
 
-`/blueprint` serves plan.html from a local token path; the page posts reviewer events and reads
+`/breakdown` serves plan.html from a local token path; the page posts reviewer events and reads
 state. This gate starts the real server (Node, skipped with a reason when `node` is absent) on a
 temp copy of the valid plan fixture rendered by `tools/plan-render all`, and talks to it with
 urllib only: the served page carries `window.__MAGICIAN_LIVE`, `GET state` has an ETag and answers
@@ -8,8 +8,8 @@ urllib only: the served page carries `window.__MAGICIAN_LIVE`, `GET state` has a
 wrong-token, non-JSON and wrong-method requests are refused with the documented status, control
 characters are stripped from stored text, `..` and symlink escapes are 404, the event stream delivers
 a new event within 3 s, and the server writes nothing but events.jsonl under the state folder.
-`vc-start.sh --plan` prints the record and `vc-stop.sh` stops the process; the /conjure wrappers in
-skills/conjure/scripts/ point at the moved files.
+`vc-start.sh --plan` prints the record and `vc-stop.sh` stops the process; the /spec wrappers in
+skills/spec/scripts/ point at the moved files.
 """
 from __future__ import annotations
 
@@ -471,10 +471,10 @@ class StartStopScriptTests(unittest.TestCase):
 
 
 class ConjureWrapperTests(unittest.TestCase):
-    """The /conjure skill grants `${CLAUDE_SKILL_DIR}/scripts/vc-start.sh *`; those paths stay."""
+    """The /spec skill grants `${CLAUDE_SKILL_DIR}/scripts/vc-start.sh *`; those paths stay."""
 
     def test_wrappers_point_at_the_moved_companion(self) -> None:
-        scripts = ROOT / "skills" / "conjure" / "scripts"
+        scripts = ROOT / "skills" / "spec" / "scripts"
         for name in ("vc-start.sh", "vc-stop.sh"):
             with self.subTest(script=name):
                 p = scripts / name
@@ -490,7 +490,7 @@ class ConjureWrapperTests(unittest.TestCase):
             self.assertFalse((scripts / name).exists(), f"{name} moved to tools/companion/")
 
     def test_wrapper_runs_the_real_script(self) -> None:
-        proc = subprocess.run([BASH, str(ROOT / "skills" / "conjure" / "scripts" / "vc-stop.sh"), "/nonexistent/dir"],
+        proc = subprocess.run([BASH, str(ROOT / "skills" / "spec" / "scripts" / "vc-stop.sh"), "/nonexistent/dir"],
                               capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(proc.stdout.strip(), "not running")

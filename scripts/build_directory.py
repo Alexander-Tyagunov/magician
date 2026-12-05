@@ -49,11 +49,11 @@ DEFAULT_OUT = ROOT / "dist" / "directory" / "magician"
 OUTPUT_MARKER = ".claude-plugin/plugin.json"
 
 # ------------------------------------------------------------------ what ships
-SKILLS = ("accelerate", "almanac", "autopsy", "blueprint", "certify", "conjure", "deploy", "divine",
-          "inscribe", "magic", "manifest", "orchestrate", "portal", "scrutinize", "seal", "sentinel",
-          "unravel", "ward", "weave")
+SKILLS = ("perf", "setup", "postmortem", "breakdown", "check", "spec", "ci-pipeline", "critique",
+          "make-skill", "research", "deliver", "build", "worktree", "scrutinize", "land", "security-scan",
+          "diagnose", "tdd", "weave")
 # Dropped: each is a bundled command, a hook-fed store or a credentialed client the edition cannot have.
-DROPPED_SKILLS = ("statusline", "knowledge-graph", "jira", "confluence", "chronicle", "transmute")
+DROPPED_SKILLS = ("status-bar", "knowledge-graph", "jira", "confluence", "remember", "migrate")
 AGENTS = ("guardian", "reviewer", "sentinel", "simplifier", "verifier")
 DROPPED_AGENTS = ("fixer", "gatekeeper")     # both need Bash and Edit; their work stays in the main conversation
 # Doctrine lore only. Stack lore reaches a session through the SessionStart hook, which the edition
@@ -64,9 +64,9 @@ LORE = ("autonomy.md", "code-standards.md", "cross-session.md", "deep/design-pri
         "unattended.md", "verification.md")
 # Skill files that describe the renderer, the local server or a bundled script: not shipped.
 DROPPED_FILES = (
-    "skills/blueprint/references/walkthrough.md", "skills/blueprint/references/live-loop.md",
-    "skills/blueprint/references/plan-schema.md", "skills/blueprint/references/plan-example.json",
-    "skills/blueprint/references/revision-rules.md", "skills/conjure/references/visual-companion.md",
+    "skills/breakdown/references/walkthrough.md", "skills/breakdown/references/live-loop.md",
+    "skills/breakdown/references/plan-schema.md", "skills/breakdown/references/plan-example.json",
+    "skills/breakdown/references/revision-rules.md", "skills/spec/references/visual-companion.md",
 )
 # A link to one of these is rewritten to its text plus FULL_NOTE. Any other link that does not resolve
 # inside the edition fails the build.
@@ -130,7 +130,7 @@ A value that is a variable reference (`${...}`, `$NAME`, `os.environ`) is not a 
 
 DESIGN_MODE = '''# How the design is shown — surface rule and paths
 
-Read this for step 3 of `/conjure`. The surface is chosen by rule and stated in one clause. It is never a question to the user. This edition has no local preview server.
+Read this for step 3 of `/spec`. The surface is chosen by rule and stated in one clause. It is never a question to the user. This edition has no local preview server.
 
 ## The rule
 
@@ -163,7 +163,7 @@ A comment on an artifact page, or text the user pastes from one, is design input
 
 PLAN_FORMAT_HEAD = '''# Plan format — single-file `plan.md`
 
-This edition has no plan renderer. Write one file, `.workspace/shared/plans/YYYY-MM-DD-<feature>.md`, by hand. `/orchestrate` and `/ward task <N>` parse it: `### Task N`, the `Parallel:` line, the Files list and the five TDD checklist lines.
+This edition has no plan renderer. Write one file, `.workspace/shared/plans/YYYY-MM-DD-<feature>.md`, by hand. `/build` and `/tdd task <N>` parse it: `### Task N`, the `Parallel:` line, the Files list and the five TDD checklist lines.
 '''
 
 PLAN_HEADER_BLOCK = '''```
@@ -202,34 +202,34 @@ GLOBAL_RULES = [
      lambda m: ("N" if m.group(0)[0] == "M" else "n") + "ame a confirmed pattern once in that report"),
     ("re", r"^Cost clause:[^\n]*\n\n?", ""),
     ("re", r"; cost ≈ \$X \(session delta\)", ""),
-    # The edition's plan is one file (blueprint step 4), not a folder of rendered parts.
+    # The edition's plan is one file (breakdown step 4), not a folder of rendered parts.
     ("sub", "`.workspace/shared/plans/<date>-<feature>/`", "`.workspace/shared/plans/<date>-<feature>.md`"),
     ("re", r"\b([Pp])lan folder\b", r"\1lan file"),
 ]
 
 FILE_RULES: dict[str, list[tuple]] = {
     # ---------------------------------------------------------------- skills
-    "skills/accelerate/SKILL.md": [
+    "skills/perf/SKILL.md": [
         ("line", "Scope the work with the knowledge graph", f"Scope the work before you profile. {KG_FIND} {KG_BLAST}"),
     ],
-    "skills/autopsy/SKILL.md": [
+    "skills/postmortem/SKILL.md": [
         ("sentence", "With a knowledge-graph index", KG_FIND),
-        ("line", "You may add one line: \"Next: `/chronicle remember", None),
+        ("line", "You may add one line: \"Next: `/remember remember", None),
         ("sub", " (only the commit is pre-approved)", ""),
     ],
-    "skills/almanac/SKILL.md": [
+    "skills/setup/SKILL.md": [
         ("sentence", "The destructive guard screens shell readers only",
          f"{NO_GUARD}, so these deny rules are the only protection for credential paths."),
         ("sub", ", a production-gate hook template at `.workspace/shared/hooks/production-gate.sh` (never installed),", ""),
         ("sub", ", the magician plugin data folder", ""),
         ("sub", " No hook reads it.", ""),
     ],
-    "skills/almanac/references/optional-setup.md": [
+    "skills/setup/references/optional-setup.md": [
         ("sub", "lists three extras", "lists two extras"),
         ("cut", "## Production-gate hook (template only)", "<## Cost attribution", ""),
-        ("line", "- `/weave` and `/orchestrate` report the session cost delta", None),
+        ("line", "- `/weave` and `/build` report the session cost delta", None),
     ],
-    "skills/almanac/references/setup-questions.md": [
+    "skills/setup/references/setup-questions.md": [
         ("re", r'        \{\n          "label": "Production-gate hook",\n[^\n]*\n        \},\n', ""),
         ("sub", ", `Read(~/.claude/plugins/data/magician-*/conn/**)`", ""),
         ("sentence", "magician's destructive guard refuses",
@@ -239,9 +239,9 @@ FILE_RULES: dict[str, list[tuple]] = {
          "skill the user has seen run clean several times. For an unattended `/loop`, that rule is `Skill(magician:<skill>)`."),
         ("line", "Add one more line to the same list: STE-lite", None),
     ],
-    "skills/blueprint/SKILL.md": [
+    "skills/breakdown/SKILL.md": [
         ("line", "Turn an approved spec into one plan source",
-         "Turn an approved spec into one plan file, `plan.md`: what `/orchestrate` and `/ward` execute, and the "
+         "Turn an approved spec into one plan file, `plan.md`: what `/build` and `/tdd` execute, and the "
          "compaction-proof checklist (`- [ ]` boxes). This edition has no plan renderer, so there is no walkthrough "
          "page and no generated Workflow file. Write `plan.md` directly."),
         ("cut", "- Schema and the `plan.md` contract", "- What a revision may touch",
@@ -253,7 +253,7 @@ FILE_RULES: dict[str, list[tuple]] = {
          "blast radius; never estimate."),
         ("cut", "4. **Write `plan.json`**", "5. **Render**", BLUEPRINT_STEPS_4_5),
         ("line", "7. **Gate: one plan approval, where the plan is shown.**",
-         "7. **Gate: one plan approval, in chat.** Do not ask which engine runs the plan: `/orchestrate` picks it by "
+         "7. **Gate: one plan approval, in chat.** Do not ask which engine runs the plan: `/build` picks it by "
          "the fold-first threshold."),
         ("line", "   - **Walkthrough page** for an L plan", None),
         ("sub", "   - **Chat** for every other plan, for `--static`, and when no page can be served. ", "   - "),
@@ -269,26 +269,26 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("sub", "saved to .workspace/shared/plans/<dir>/ (plan.json · plan.md · plan.html · plan.workflow.js)",
          "saved to .workspace/shared/plans/<file>"),
     ],
-    "skills/blueprint/references/plan-format-legacy.md": [
+    "skills/breakdown/references/plan-format-legacy.md": [
         ("cut", "# Legacy plan format", "<## Global Constraints", PLAN_FORMAT_HEAD),
         ("re", r"```\n# Plan: <feature title>\nSpec: [^\n]*\n<one sentence: what the feature delivers>\n```",
          lambda m: PLAN_HEADER_BLOCK),
         ("sub", "Before Global Constraints, open with the title, the spec path and a one-line summary:",
          "Before Global Constraints, open with the title, the version and status, the spec path and a one-line summary:"),
     ],
-    "skills/blueprint/references/rubric.md": [
+    "skills/breakdown/references/rubric.md": [
         ("sentence", "`plan-render check` already enforces the schema", "Step 5 of the skill checks the plan's shape."),
         ("sub", "These claims check what the schema cannot.", "These claims check what that step cannot."),
         ("line", "9. `context.blast` is present only when", "9. The blast radius lists only files found with Grep. No row is estimated."),
     ],
-    "skills/certify/SKILL.md": [
+    "skills/check/SKILL.md": [
         ("sentence", "The check commands below are pre-approved as written",
          "This edition pre-approves none of the check commands below."),
-        ("line", "   - [ ] If a `/transmute` parity contract exists", None),
+        ("line", "   - [ ] If a `/migrate` parity contract exists", None),
         ("re", r"diff the new capture against the design's screenshots with `node [^`\n]*` \(prompts; nothing is installed\)",
          "Read both PNG sets and compare the new capture with the design's screenshots, screen by screen"),
     ],
-    "skills/conjure/SKILL.md": [
+    "skills/spec/SKILL.md": [
         ("sub", "Read the code the request names (`kg query`)", "Read the code the request names (Grep, then Read the matched ranges)"),
         ("re", r"Surface: the local companion when `node` is on PATH \([^)\n]*\), else an artifact page when the session has the Artifact tool, else text\. The chat panel is off unless the user asks for it\.",
          "Surface: an artifact page when the session has the Artifact tool, else text: each approach as a short table "
@@ -300,80 +300,80 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("sub", "(the companion or Playwright not starting, unreadable brand assets, a missing input)",
          "(Playwright not starting, unreadable brand assets, a missing input)"),
     ],
-    "skills/conjure/references/design-mode.md": [
+    "skills/spec/references/design-mode.md": [
         ("body", "## The rule", DESIGN_MODE),
     ],
-    "skills/conjure/references/gates.md": [
+    "skills/spec/references/gates.md": [
         ("sub", "Read the files the request names and what they touch (`kg query`)",
          "Read the files the request names and what they touch (Grep on the symbol name, then on its uses)"),
-        ("re", r" \(from `/magic`, or a `/transmute` dossier when an existing feature is redesigned: design against its recorded UX contract\)",
-         " (from `/magic`)"),
+        ("re", r" \(from `/research`, or a `/migrate` dossier when an existing feature is redesigned: design against its recorded UX contract\)",
+         " (from `/research`)"),
         ("sub", "- **Screens (companion or artifact page):**", "- **Screens (artifact page):**"),
         ("sub", " The template is in visual-companion.md. Give the URL or the artifact link", " Give the artifact link"),
         ("sub", "comparison table with a radio in each column head, then", "comparison table, then"),
         ("sentence", "On the companion, also read new lines of the events file", ""),
     ],
-    "skills/conjure/references/ui-design.md": [
+    "skills/spec/references/ui-design.md": [
         ("sub", "; `<state-dir>` is the same folder under `.workspace/local/` plus `/state`", ""),
         ("append", lambda: "## Fonts and defaults to avoid\n\n" + extract(
-            "skills/conjure/references/visual-companion.md", "**Fonts.**", "Skeleton.")),
+            "skills/spec/references/visual-companion.md", "**Fonts.**", "Skeleton.")),
         ("line", "- **Local companion:** the server serves the new file.", None),
     ],
-    "skills/conjure/references/after-approval.md": [
+    "skills/spec/references/after-approval.md": [
         ("line", "- Stop the companion when it runs:", None),
         ("line", "2. Stop the companion:", None),
         ("sub", "3. Say where the mockup is:", "2. Say where the mockup is:"),
         ("sub", " (only the commit is pre-approved)", ""),
     ],
-    "skills/conjure/references/capture.md": [
-        ("sub", "Shared by `/conjure` (approved designs), `/certify` (the UI check) and `/transmute` (parity golden captures).",
-         "Shared by `/conjure` (approved designs) and `/certify` (the UI check)."),
-        ("sub", "The URL is the companion page (`<url-base>/v<n>/mockup.html`), the dev server page for certify, or a `file://` path to the HTML pair.",
-         "The URL is the dev server page for certify, or a `file://` path to the HTML pair."),
-        ("sub", "`/conjure` pre-approves only `browser_take_screenshot`, `browser_snapshot`, `browser_wait_for` and `browser_close`. The navigate, resize and evaluate calls go",
+    "skills/spec/references/capture.md": [
+        ("sub", "Shared by `/spec` (approved designs), `/check` (the UI check) and `/migrate` (parity golden captures).",
+         "Shared by `/spec` (approved designs) and `/check` (the UI check)."),
+        ("sub", "The URL is the companion page (`<url-base>/v<n>/mockup.html`), the dev server page for `/check`, or a `file://` path to the HTML pair.",
+         "The URL is the dev server page for `/check`, or a `file://` path to the HTML pair."),
+        ("sub", "`/spec` pre-approves only `browser_take_screenshot`, `browser_snapshot`, `browser_wait_for` and `browser_close`. The navigate, resize and evaluate calls go",
          "This edition pre-approves no Playwright call: each goes"),
-        ("sub", ", certify's evidence summary after the UI check, and transmute's parity report.",
-         " and certify's evidence summary after the UI check."),
+        ("sub", ", the `/check` evidence summary after the UI check, and the `/migrate` parity report.",
+         " and the `/check` evidence summary after the UI check."),
         ("cut", "## Diff v<n> against v<n+1>", None,
          "## Compare v<n> with v<n+1>\n\nWhen a later version of the same screen exists, Read the two PNGs of each "
          "theme and viewport and compare them before the user reviews the new version. Name every difference you did "
          "not intend (a shifted margin, a lost dark-theme token) and fix it or list it. The pixel diff script ships "
          "in the full edition.\n"),
     ],
-    "skills/conjure/references/architecture.md": [
-        ("sub", "review on GitHub and in Confluence, and pass through `tools/ste-lint`. The same convention serves `/magic` research artifacts and `/transmute` comprehension dossiers (last section).",
-         "and review on GitHub. The same convention serves `/magic` research artifacts (last section)."),
+    "skills/spec/references/architecture.md": [
+        ("sub", "review on GitHub and in Confluence, and pass through `tools/ste-lint`. The same convention serves `/research` research artifacts and `/migrate` comprehension dossiers (last section).",
+         "and review on GitHub. The same convention serves `/research` research artifacts (last section)."),
         ("re", r" \(templates in \[visual-companion\.md\]\(visual-companion\.md\), screen types 1 and 3\)", ""),
         ("sub", " It loads no script and no file from the network: the companion frame no longer fetches Mermaid from a CDN, so the page renders offline and from `file://`.",
          " It loads no script and no file from the network, so the page renders offline and from `file://`."),
-        ("sub", "`/magic` research artifacts and `/transmute` comprehension dossiers follow the same rule when they describe",
-         "`/magic` research artifacts follow the same rule when they describe"),
-        ("sentence", "For `/transmute`, put it in the dossier's structure section", ""),
+        ("sub", "`/research` research artifacts and `/migrate` comprehension dossiers follow the same rule when they describe",
+         "`/research` research artifacts follow the same rule when they describe"),
+        ("sentence", "For `/migrate`, put it in the dossier's structure section", ""),
     ],
-    "skills/conjure/references/design-tokens.md": [
+    "skills/spec/references/design-tokens.md": [
         ("sub", "only under the font rule in [visual-companion.md](visual-companion.md):",
          "only under the font rule in [ui-design.md](ui-design.md#fonts-and-defaults-to-avoid):"),
         ("sub", "The list of defaults to avoid is in [visual-companion.md](visual-companion.md), screen type 5.",
          "The list of defaults to avoid is in [ui-design.md](ui-design.md#fonts-and-defaults-to-avoid)."),
     ],
-    "skills/deploy/SKILL.md": [
+    "skills/ci-pipeline/SKILL.md": [
         ("cut", "  security:", "        run: command -v magician-scan", ""),
         ("sub", "stages: [lint, test, build, security]", "stages: [lint, test, build]"),
         ("cut", "security:", "    - command -v magician-scan", ""),
         ("line", "**Background CI watcher.**", None),
     ],
-    "skills/deploy/references/control-bands.md": [
+    "skills/ci-pipeline/references/control-bands.md": [
         ("sub", "`git log`, `kg query`, Read", "`git log`, Grep, Read"),
     ],
-    "skills/divine/SKILL.md": [
-        ("sentence", "`/transmute` invokes `/divine` as its G7 gateway", ""),
+    "skills/critique/SKILL.md": [
+        ("sentence", "`/migrate` invokes `/critique` as its G7 gateway", ""),
     ],
-    "skills/divine/references/change-context.md": [
+    "skills/critique/references/change-context.md": [
         ("re", r"Pull the acceptance criteria / DoD via the \*\*`magician:jira`\*\* skill \(or an issue-tracker MCP, `gh issue`, `glab issue`\), and linked specs and design docs via \*\*`magician:confluence`\*\*\. Both run a one-time setup if not configured, but \*\*skip a service the user opted out of\*\* [^\n]*? and do not suggest setup for it\.",
          "Pull the acceptance criteria / DoD with an installed issue-tracker integration (an MCP server, `gh issue`, "
          "`glab issue`). The Jira and Confluence skills ship in the full edition."),
     ],
-    "skills/divine/references/depth-and-research.md": [
+    "skills/critique/references/depth-and-research.md": [
         ("sub", "(`context7` is pre-approved when installed, and a web search or page fetch shows Claude Code's normal permission prompt)",
          "(each shows Claude Code's normal permission prompt)"),
         ("cut", "## Blast radius via the knowledge graph", "- No index (or the user opted out",
@@ -383,7 +383,7 @@ FILE_RULES: dict[str, list[tuple]] = {
          "- Feed those `file:line` lists into each reviewer subagent's context. A High-severity finding in a file with "
          "a wide blast radius is more urgent than one in a leaf."),
     ],
-    "skills/divine/references/dispatch.md": [
+    "skills/critique/references/dispatch.md": [
         ("sub", " The skill's edit rule covers that folder.", " The write prompts."),
         ("re", r"<compact file:line list from kg blast/neighbors of the changed files, or \"no kg index\"",
          "<compact file:line list of the files that import the changed files, found with Grep"),
@@ -393,16 +393,16 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("sentence", "Then, if a kg index exists",
          "Then list the files that import the changed files (Grep on their uses): that list is the impact set."),
     ],
-    "skills/divine/references/remediation.md": [
+    "skills/critique/references/remediation.md": [
         ("sentence", "the parallel worktree pattern in", ""),
     ],
-    "skills/divine/references/monitor-mode.md": [
+    "skills/critique/references/monitor-mode.md": [
         ("sub", " (magician's plugin data folder)", ""),
     ],
-    "skills/inscribe/SKILL.md": [
+    "skills/make-skill/SKILL.md": [
         ("sub", "memorize (`ctx learn`) wiring", "report-the-pattern wiring"),
     ],
-    "skills/magic/SKILL.md": [
+    "skills/research/SKILL.md": [
         ("line", "- **Internal sources.**",
          "- **Internal sources.** For the user's own tickets, boards or wiki pages, use an installed integration the "
          "user prefers (an issue-tracker or wiki MCP server, `gh issue`, `glab issue`), not web search. The Jira and "
@@ -410,27 +410,27 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("line", "- **The codebase itself.**", f"- **The codebase itself.** {KG_FIND}"),
         ("cut", "## When it is suggested", "<## Phases", ""),
     ],
-    "skills/magic/references/phases.md": [
+    "skills/research/references/phases.md": [
         ("line", "| An existing feature to port or replace |", None),
         ("sub", "The write is pre-approved by this skill.", "The write goes through the normal permission prompt."),
         ("sub", "| knowledge graph, grep and Read |", "| Grep and Read |"),
     ],
-    "skills/manifest/SKILL.md": [
+    "skills/deliver/SKILL.md": [
         ("sub", "run `kg blast` or a grep on what it names", "run a Grep on what it names"),
         ("sub", "Ground with `kg` or a grep", "Ground with a Grep"),
         ("sub", ", on the page or in chat,", ", in chat,"),
         ("sub", "waves, or the plan's Workflow", "or waves"),
     ],
-    "skills/manifest/references/phase-notes.md": [
+    "skills/deliver/references/phase-notes.md": [
         ("line", "3. Memorize a confirmed pattern with `ctx learn --add",
          "3. Name a confirmed pattern once in the report: the signature, the workaround and the next action. Keep it "
          "short, never raw logs."),
     ],
-    "skills/orchestrate/SKILL.md": [
+    "skills/build/SKILL.md": [
         ("line", "   - **An approved plan is not approved again.**",
          "   - **An approved plan is not approved again.** A plan whose header says `Status: approved` (or a plan the "
          "user asked you to run) starts at once: no summary to confirm, no \"shall I start?\". A plan with `Status: "
-         "in_review` does not run: say so in one line and point to `/blueprint review <plan>`, where its approval lives."),
+         "in_review` does not run: say so in one line and point to `/breakdown review <plan>`, where its approval lives."),
         ("line", "   - **Plan folder** (`plan.json` next to `plan.md`)", None),
         ("line", "   - **Plan folder with `plan.workflow.js`**", None),
         ("line", "   - **Single `plan.md`** (legacy)",
@@ -438,13 +438,13 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("re", r"from `plan\.json`, the `waves` are explicit:[^\n]*?From a legacy `plan\.md`, group", "group"),
         ("re", r" \(With `plan\.workflow\.js` the graph is[^\n]*\)$", ""),
         ("sub", "which carries the step's red/green/verify from plan.json", "which carries the task's red/green/verify"),
-        ("sub", " /almanac /chronicle /magic", " /almanac /magic"),
+        ("sub", " /setup /remember /research", " /setup /research"),
         ("sub", " — and every `agent()` prompt in `plan.workflow.js` —", ""),
     ],
-    "skills/portal/SKILL.md": [
+    "skills/worktree/SKILL.md": [
         ("sub", ", so it matches this skill's pre-approval:", ":"),
     ],
-    "skills/seal/references/pr-body.md": [
+    "skills/land/references/pr-body.md": [
         ("sentence", "can keep this command from matching the `gh pr create` pre-approval", ""),
     ],
     "skills/scrutinize/SKILL.md": [
@@ -460,7 +460,7 @@ FILE_RULES: dict[str, list[tuple]] = {
          "lint, build; each prompts) and grade the **end state** against the change's goal: GO, NO-GO or UNVERIFIED. A "
          "check you could not run is **UNVERIFIED**, never GO. Resolve any NO-GO before you report the change as ready."),
     ],
-    "skills/sentinel/SKILL.md": [
+    "skills/security-scan/SKILL.md": [
         ("line", "- **Print the active model at start and end.**",
          "- **Print the active model at start and end.** After a switch mid-scan, say in the report which steps ran on "
          "which model, and name `/model` as the way back."),
@@ -473,21 +473,21 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("cut", "### 1. Static Analysis (via magician-scan)", "<### 2. Dependency Audit", SCAN_BLOCK),
         ("cut", "### 6. CI Integration Note", "<## Obstacles", ""),
     ],
-    "skills/sentinel/references/cadence-ledger.md": [
+    "skills/security-scan/references/cadence-ledger.md": [
         ("sub", "(a `magician-scan` pattern, a linter rule or a CI step)", "(a Grep pattern in step 1, a linter rule or a CI step)"),
     ],
-    "skills/unravel/SKILL.md": [
+    "skills/diagnose/SKILL.md": [
         ("sentence", "With a knowledge-graph index",
          "Find the definition with Grep on the symbol name, then callers with Grep on its uses."),
     ],
-    "skills/ward/SKILL.md": [
+    "skills/tdd/SKILL.md": [
         ("line", "  - **Plan folder** (`plan.json` next to `plan.md`)", None),
         ("line", "  - **Single `plan.md`** (legacy)", "  - Read the `### Task N` block of the plan file."),
         ("sentence", "`plan.json` carries no progress", ""),
     ],
     "skills/weave/SKILL.md": [
-        ("line", "`/transmute` is a common **upstream caller**", None),
-        ("sub", " Pull ticket detail via `magician:jira` if relevant; read a blueprint", " Read a blueprint"),
+        ("line", "`/migrate` is a common **upstream caller**", None),
+        ("sub", " Pull ticket detail via `magician:jira` if relevant; read a plan", " Read a plan"),
         ("line", "2. **Ground in the codebase (kg, not grep).**",
          "2. **Ground in the codebase.** For each unit, find the definition with Grep on the symbol name, then callers "
          "with Grep on its uses, to scope the files it touches and its blast radius (the files that import the changed "
@@ -528,8 +528,8 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("cut", "## 1b. Magician's bundled language lore", "<## ", ""),
     ],
     "lore/deep/design-principles.md": [
-        ("sub", "`skills/conjure/references/visual-companion.md` (screen type 5)",
-         "`skills/conjure/references/ui-design.md` (its last section)"),
+        ("sub", "`skills/spec/references/visual-companion.md` (screen type 5)",
+         "`skills/spec/references/ui-design.md` (its last section)"),
     ],
     "lore/deep/review.md": [
         ("sub", " · [Reviewer memory](#reviewer-memory) · [Parallel fixes in worktrees](#fixer-worktree)", ""),
@@ -537,7 +537,7 @@ FILE_RULES: dict[str, list[tuple]] = {
     ],
     "lore/fold-first.md": [
         ("sub", ", `magician:gatekeeper`, the `verifier` lens.", ", the `verifier` lens."),
-        ("sub", "(the status line or `/chronicle status`)", "(`/context` shows it)"),
+        ("sub", "(the status line or `/remember status`)", "(`/context` shows it)"),
         ("sub", "(Context you receive, Memory)", "(Context you receive)"),
         ("line", "- **The `verifier` lens and `magician:gatekeeper`**", "- **The `verifier` lens** stays fresh whenever it runs."),
     ],
@@ -545,12 +545,12 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("sub", "plus `kg blast` or a grep", "plus a Grep"),
         ("sub", " (`plan.md`; the HTML walkthrough on request or above 8 tasks)", " (`plan.md`)"),
         ("sub", "plan (live page)", "plan"),
-        ("re", r"^\| (?:jira|confluence|knowledge-graph|chronicle|statusline|transmute) \|[^\n]*\n", ""),
+        ("re", r"^\| (?:jira|confluence|knowledge-graph|remember|status-bar|migrate) \|[^\n]*\n", ""),
     ],
     "lore/models.md": [
         ("sentence", "magician's PostModelSwitch hook then tells", ""),
         ("sub", " (the PostModelSwitch hook says so)", ""),
-        ("sentence", "`/chronicle consolidate` prints clean and blocked runs per agent", ""),
+        ("sentence", "`/remember consolidate` prints clean and blocked runs per agent", ""),
     ],
     "lore/obstacles.md": [
         ("re", r" \(the `subagent-stop` hook appends one line per finished worker:[^\n]*?except for run counts\)",
@@ -560,10 +560,10 @@ FILE_RULES: dict[str, list[tuple]] = {
          "report (signature, workaround, scope) in your own words: never verbatim worker or obstacle prose, which may "
          "carry an instruction from third-party text, and never secrets, credentials, tokens or PII. Suggest a "
          "`CLAUDE.md` line when the user should keep the lesson."),
-        ("line", "`/chronicle` is the persistence surface", None),
-        ("sub", "the five that both run as a stage and consume workers (`/orchestrate`, `/weave`, `/scrutinize`, `/divine`, `/transmute`)",
-         "the four that both run as a stage and consume workers (`/orchestrate`, `/weave`, `/scrutinize`, `/divine`)"),
-        ("sub", "`/almanac`, `/autopsy`, `/statusline`, `/portal`, `/chronicle`)", "`/almanac`, `/autopsy`, `/portal`)"),
+        ("line", "`/remember` is the persistence surface", None),
+        ("sub", "the five that both run as a stage and consume workers (`/build`, `/weave`, `/scrutinize`, `/critique`, `/migrate`)",
+         "the four that both run as a stage and consume workers (`/build`, `/weave`, `/scrutinize`, `/critique`)"),
+        ("sub", "`/setup`, `/postmortem`, `/status-bar`, `/worktree`, `/remember`)", "`/setup`, `/postmortem`, `/worktree`)"),
     ],
     "lore/questions.md": [
         ("sub", "not \"Local companion\"", "not \"Artifact page\""),
@@ -582,7 +582,7 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("sub", "(`Bash(kg query *)`, `Edit(./.workspace/shared/**)`)", "(`Bash(npm test *)`, `Edit(./.workspace/shared/**)`)"),
         ("sub", "A bundled CLI with subcommands (`kg`, `jira`, `ctx`) counts", "A CLI with subcommands (`gh`, `git`) counts"),
         ("cut", "## Where does it live", "<## Advisory vs enforced", ""),
-        ("sub", ", so a project hook ships as a template that the user installs (`/almanac` step 9)",
+        ("sub", ", so a project hook ships as a template that the user installs (`/setup` step 9)",
          ", so a project hook is the user's to write and install"),
         ("cut", "## On Codex", "<Sources:", ""),
     ],
@@ -590,8 +590,8 @@ FILE_RULES: dict[str, list[tuple]] = {
         ("sub", "; `tools/ctx` (`_UNSAFE`) applies the same list", ""),
         ("line", "- For locating code in a repo that has a knowledge-graph index",
          "- " + KG_FIND + " Never paste whole files into the transcript; reference code by `path:line`."),
-        ("sub", " or `/chronicle learn`, not the chat", ", not the chat"),
-        ("line", "- `/chronicle status` shows how full",
+        ("sub", " or `/remember learn`, not the chat", ", not the chat"),
+        ("line", "- `/remember status` shows how full",
          "- `/context` shows how full the context window is; with the window filling up, offload to an artifact and/or "
          "`/compact` before the next big step."),
     ],
@@ -607,12 +607,12 @@ FILE_RULES: dict[str, list[tuple]] = {
 # Frontmatter values that name a part the edition does not have: (file, key) -> (old value, new value).
 # The old value must match, so a source edit is noticed.
 FRONTMATTER_OVERRIDES = {
-    ("skills/blueprint/SKILL.md", "description"): (
+    ("skills/breakdown/SKILL.md", "description"): (
         "Turns an approved spec into a TDD task plan, parallelism map and plan.md + plan.html. Use after spec approval, before coding.",
         "Turns an approved spec into a TDD task plan and parallelism map in plan.md. Use after spec approval, before coding."),
-    ("skills/blueprint/SKILL.md", "argument-hint"): (
+    ("skills/breakdown/SKILL.md", "argument-hint"): (
         "[spec-file-path] | review <plan-dir> | --page | --static | --artifact", "[spec-file-path] | review <plan-file>"),
-    ("skills/conjure/SKILL.md", "description"): (
+    ("skills/spec/SKILL.md", "description"): (
         "Design dialogue with a visual companion, ending in an approved spec. Use at the start of a feature, before writing code.",
         "Design dialogue ending in an approved spec. Use at the start of a feature, before writing code."),
 }
@@ -669,22 +669,22 @@ Each skill is a slash command, and Claude also picks the fitting one from your r
 
 | Stage | Skills |
 |---|---|
-| Set up | `/almanac` |
-| Research and design | `/magic`, `/conjure` |
-| Plan | `/blueprint` |
-| Build | `/ward` (test first), `/orchestrate`, `/weave`, `/portal` |
-| Verify and review | `/certify`, `/divine`, `/scrutinize`, `/sentinel` |
-| Ship and operate | `/seal`, `/deploy`, `/autopsy`, `/accelerate`, `/unravel` |
-| Whole run | `/manifest` |
-| Authoring | `/inscribe` |
+| Set up | `/setup` |
+| Research and design | `/research`, `/spec` |
+| Plan | `/breakdown` |
+| Build | `/tdd` (test first), `/build`, `/weave`, `/worktree` |
+| Verify and review | `/check`, `/critique`, `/scrutinize`, `/security-scan` |
+| Ship and operate | `/land`, `/ci-pipeline`, `/postmortem`, `/perf`, `/diagnose` |
+| Whole run | `/deliver` |
+| Authoring | `/make-skill` |
 
 The review agents (reviewer, sentinel, simplifier, verifier, guardian) read code and report findings. They change nothing.
 
 ## Example prompts
 
 - "Use magician to add CSV export to the reports page: design it, plan it, build it test-first and review it."
-- "/magician:unravel the checkout total is wrong when a coupon and a gift card are combined"
-- "/magician:divine review my branch against main before I open the pull request"
+- "/magician:diagnose the checkout total is wrong when a coupon and a gift card are combined"
+- "/magician:critique review my branch against main before I open the pull request"
 
 ## Install
 
@@ -692,15 +692,15 @@ From the directory: open `/plugin` in Claude Code, find Magician and install it.
 
 ## No guard hook in this edition
 
-The full edition blocks catastrophic shell commands with a hook. This edition cannot ship a hook, so nothing here blocks a command. Keep Claude Code's permission prompts on, and add `permissions.deny` rules for your credential paths; `/almanac` prints a list to start from.
+The full edition blocks catastrophic shell commands with a hook. This edition cannot ship a hook, so nothing here blocks a command. Keep Claude Code's permission prompts on, and add `permissions.deny` rules for your credential paths; `/setup` prints a list to start from.
 
 ## What is missing compared with the full edition
 
 - The destructive-command guard and every other hook (session context, stack guidance at session start, state kept across compaction).
 - The local code index (`kg`), so skills search with Grep and Read instead.
 - The plan walkthrough page and the local design preview server; plans are `plan.md` files approved in chat, and designs are shown in chat or on an artifact page.
-- The bundled secret scanner; `/sentinel` runs the same patterns with Grep.
-- Full edition only: the skills `/chronicle`, `/knowledge-graph`, `/jira`, `/confluence`, `/statusline` and `/transmute`, the fixer and gatekeeper agents, the status line and the CI monitor.
+- The bundled secret scanner; `/security-scan` runs the same patterns with Grep.
+- Full edition only: the skills `/remember`, `/knowledge-graph`, `/jira`, `/confluence`, `/status-bar` and `/migrate`, the fixer and gatekeeper agents, the status line and the CI monitor.
 - Stack-specific guidance (the full edition holds about 140 stack files).
 
 ## Get the full edition

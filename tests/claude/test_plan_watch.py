@@ -1,4 +1,4 @@
-"""scripts/plan-watch.sh — the plugin monitor behind the live plan review (monitors.json, on-skill-invoke:blueprint).
+"""scripts/plan-watch.sh — the plugin monitor behind the live plan review (monitors.json, on-skill-invoke:breakdown).
 
 It follows the newest `.workspace/local/plans/*/state/events.jsonl` under the working folder (or the
 folder `MAGICIAN_PLAN_STATE` names), prints each line appended after it started as one
@@ -177,8 +177,8 @@ class PlanWatchTests(unittest.TestCase):
         monitors = json.loads((ROOT / "monitors" / "monitors.json").read_text(encoding="utf-8"))
         (mon,) = [m for m in monitors if m["name"] == "plan-watch"]
         self.assertEqual(mon["command"], '"${CLAUDE_PLUGIN_ROOT}"/scripts/plan-watch.sh')
-        self.assertEqual(mon["when"], "on-skill-invoke:blueprint")
-        self.assertTrue((ROOT / "skills" / "blueprint" / "SKILL.md").is_file())
+        self.assertEqual(mon["when"], "on-skill-invoke:breakdown")
+        self.assertTrue((ROOT / "skills" / "breakdown" / "SKILL.md").is_file())
         self.assertEqual(set(mon), {"name", "command", "description", "when"})
         self.assertIn("events.jsonl", mon["description"])
         self.assertNotRegex(mon["description"].lower(), r"\bpings? claude\b")

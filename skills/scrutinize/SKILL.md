@@ -84,7 +84,7 @@ Triage order: **Critical** (fix now), **High** (fix before the PR), **Medium** (
 
 Per finding (Critical and High first):
 1. Understand the root cause, not just the symptom.
-2. Fix it (a direct edit, or `/ward task <N>` when it maps to a plan task). Write a failing test first for a behavioral fix.
+2. Fix it (a direct edit, or `/tdd task <N>` when it maps to a plan task). Write a failing test first for a behavioral fix.
 3. Run the affected test, then the full suite. No regressions.
 4. Mark the row `fixed`.
 

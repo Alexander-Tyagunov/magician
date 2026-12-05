@@ -6,7 +6,7 @@ Sections: [Review dialect](#dialect) · [Round ledger](#round-ledger) · [Fork o
 
 ## Review dialect <a id="dialect"></a>
 
-This is the dialect Anthropic describes for Claude Code's own review pipeline. `/divine` and `/scrutinize` speak it, and every lens agent returns it.
+This is the dialect Anthropic describes for Claude Code's own review pipeline. `/critique` and `/scrutinize` speak it, and every lens agent returns it.
 
 **Tags.** Every finding carries one tag next to its severity:
 
@@ -72,7 +72,7 @@ A fork subagent (`subagent_type: "fork"` on the Agent call) inherits the whole c
 
 ## REVIEW.md <a id="review-md"></a>
 
-`REVIEW.md` at the repository root is the code owners' review contract. It holds what failure means in this repository, plus the nit cap, skip paths, evidence rule, summary line, risk tiers, tags, and round cap. `/almanac` scaffolds it from `skills/divine/references/review-md-template.md`, and the owners edit it.
+`REVIEW.md` at the repository root is the code owners' review contract. It holds what failure means in this repository, plus the nit cap, skip paths, evidence rule, summary line, risk tiers, tags, and round cap. `/setup` scaffolds it from `skills/critique/references/review-md-template.md`, and the owners edit it.
 
 The platform reads the same file, and magician follows the platform's rules for where it comes from (checked 2026-12-05):
 
@@ -81,11 +81,11 @@ The platform reads the same file, and magician follows the platform's rules for 
 - **Size.** Keep the root file and what it includes under 150,000 bytes, and the folder files for one pull request under 150,000 bytes in total. Rules past the limit are skipped (the local command read past it only from 2.1.336).
 - **`CLAUDE.md` is the shared file.** Both reviewers read `CLAUDE.md` (the root file and the ones in the parent folders of each changed file) and flag a change that breaks a rule in it. Put a rule that must hold in every review there, and keep `REVIEW.md` for review-only rules: severity, skip paths, the nit cap.
 
-When the file is present, read it before any dispatch and pass its rules into every lens prompt. Its values override the defaults in this file. Skip paths are excluded from the diff before review, and the report says which paths it skipped. When the file is absent, use the defaults here and offer `/almanac` once.
+When the file is present, read it before any dispatch and pass its rules into every lens prompt. Its values override the defaults in this file. Skip paths are excluded from the diff before review, and the report says which paths it skipped. When the file is absent, use the defaults here and offer `/setup` once.
 
 ## Reviewer memory <a id="reviewer-memory"></a>
 
-`reviewer`, `sentinel` and `simplifier` carry `memory: project`. Claude Code keeps a `MEMORY.md` for each under `.claude/agent-memory/<agent>/` and adds its first 200 lines to the agent's prompt. The rule for what goes in: record a finding class only after it recurs twice, with the class and the `file:line` of both occurrences. Never record the code itself, and never secrets or PII. A recorded class is a signal that the rule belongs in a lint rule or in `CLAUDE.md`. The agent proposes that move through the `NEXT` field of its Obstacles block, and `/chronicle consolidate` reads the memory folders and offers the promotion.
+`reviewer`, `sentinel` and `simplifier` carry `memory: project`. Claude Code keeps a `MEMORY.md` for each under `.claude/agent-memory/<agent>/` and adds its first 200 lines to the agent's prompt. The rule for what goes in: record a finding class only after it recurs twice, with the class and the `file:line` of both occurrences. Never record the code itself, and never secrets or PII. A recorded class is a signal that the rule belongs in a lint rule or in `CLAUDE.md`. The agent proposes that move through the `NEXT` field of its Obstacles block, and `/remember consolidate` reads the memory folders and offers the promotion.
 
 The memory folder is tracked by git by default. In a private workspace, set `memory: local` in a project copy of the agent, which uses `.claude/agent-memory-local/<agent>/`. `memory:` is part of auto memory: with auto memory off it has no effect. A fork has no memory, so only a fresh dispatch learns.
 
@@ -99,7 +99,7 @@ A single fix, or a chain of dependent fixes, runs in place without isolation. Th
 
 ## Platform surfaces <a id="platform-surfaces"></a>
 
-Claude Code ships its own review surfaces. `/divine` can delegate to one, or recommend one, when the user wants the platform's review instead of magician's lenses. Each one runs under the session's permission settings. A surface that posts to GitHub or edits files shows the normal permission prompts, and magician pre-approves none of them.
+Claude Code ships its own review surfaces. `/critique` can delegate to one, or recommend one, when the user wants the platform's review instead of magician's lenses. Each one runs under the session's permission settings. A surface that posts to GitHub or edits files shows the normal permission prompts, and magician pre-approves none of them.
 
 **`/code-review`** (`/review` is an alias) is the bundled local review skill. Since 2.1.328 it reports only bugs and `CLAUDE.md` violations on most models. It marks each finding `Important`, `Pre-existing` or `Nit`, the same three tags as the dialect above, and ends its summary with a suggested fix. A clean review says "Code review found no issues." It takes a level (`low` to `max`, or `ultra`): `low` reports only the findings it is most confident in, and higher levels widen coverage. In a terminal it runs as a background subagent. `--fix` applies the findings to the working tree, `--comment` posts them to the pull request or merge request, and `--max-findings <n>` changes the cap. It follows `CLAUDE.md`, and since 2.1.334 the `REVIEW.md` files described above. The Team and Enterprise Code Review product sets Quick, Standard or Deep per organization or repository. Recommend it for a quick second opinion on a small change, and for a team that already standardized on it. It does not read magician's lore or the round ledger. When the command is absent, run the correctness lens.
 
@@ -107,4 +107,4 @@ Claude Code ships its own review surfaces. `/divine` can delegate to one, or rec
 
 **`claude ultrareview [target] [--post]`** is the deep, long-running review from the command line, with a 45-minute default timeout and three free runs on Pro and Max. Since 2.1.309 it needs workspace trust: pass `--trust-workspace`, or set `CLAUDE_CODE_DISABLE_ULTRAREVIEW_TRUST_CHECK=1`. Recommend it for a large or High-tier change when the user prefers one long pass over magician's lens panel. `--post` publishes on the user's behalf, so treat it like the Phase 5 posting gate.
 
-**The Code Review GitHub flow** is the GitHub App that reviews pull requests on its own and answers `@claude review` in a pull request comment. `@claude review stop`, `off` or `pause` turns it off for that pull request. It needs the app installed (`/install-github-app`) and runs with the account that installed it, not with the user's `gh` login. Recommend it when the team wants every pull request reviewed without a local session. `/divine monitor` is the local alternative for repositories without the app.
+**The Code Review GitHub flow** is the GitHub App that reviews pull requests on its own and answers `@claude review` in a pull request comment. `@claude review stop`, `off` or `pause` turns it off for that pull request. It needs the app installed (`/install-github-app`) and runs with the account that installed it, not with the user's `gh` login. Recommend it when the team wants every pull request reviewed without a local session. `/critique monitor` is the local alternative for repositories without the app.

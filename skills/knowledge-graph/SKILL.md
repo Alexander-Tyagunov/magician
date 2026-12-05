@@ -13,12 +13,12 @@ A per-repo **knowledge graph** of symbols and their relationships, plus a conten
 
 - **What the graph/cache are, on-disk layout, the honest caching story, performance tiers** → [references/architecture.md](references/architecture.md)
 - **Building & keeping it fresh (init / refresh / parser cascade / monorepos)** → [references/indexing.md](references/indexing.md)
-- **Querying (query / neighbors / blast) and how `/magic` & `/divine` use it** → [references/retrieval.md](references/retrieval.md)
+- **Querying (query / neighbors / blast) and how `/research` & `/critique` use it** → [references/retrieval.md](references/retrieval.md)
 - **Status view, the visual widget, and reset** → [references/status-and-reset.md](references/status-and-reset.md)
 
 ## When to use
 
-Trigger phrases: "knowledge graph status", "kg status", "index this repo / build the code graph", "refresh/rebuild the graph", "reset the knowledge graph", "graph stats", "blast radius of this file", "what depends on this file or symbol", "find the code for X". Not for research outside the codebase (`/magic`).
+Trigger phrases: "knowledge graph status", "kg status", "index this repo / build the code graph", "refresh/rebuild the graph", "reset the knowledge graph", "graph stats", "blast radius of this file", "what depends on this file or symbol", "find the code for X". Not for research outside the codebase (`/research`).
 
 ## Phase 0 — Check presence & opt-out
 

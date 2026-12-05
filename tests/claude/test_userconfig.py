@@ -579,9 +579,9 @@ class NeighbourContractTests(unittest.TestCase):
                 self.assertIsNone(DOTENV.search(template.format(f=name)))
 
     def test_sentinel_secret_scan_prints_no_values(self) -> None:
-        text = (ROOT / "skills" / "sentinel" / "SKILL.md").read_text(encoding="utf-8")
+        text = (ROOT / "skills" / "security-scan" / "SKILL.md").read_text(encoding="utf-8")
         scans = [line for line in text.splitlines() if line.lstrip().startswith("git log") and "-G" in line]
-        self.assertTrue(scans, "sentinel has no git-history secret scan")
+        self.assertTrue(scans, "security-scan has no git-history secret scan")
         for line in scans:
             with self.subTest(line=line[:60]):
                 self.assertIn("--name-only", line)

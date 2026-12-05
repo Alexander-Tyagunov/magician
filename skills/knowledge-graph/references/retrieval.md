@@ -33,13 +33,13 @@ blast radius of tools/jira (2 impacted):
   d1  scripts/session-start.sh  (pr=0.009)
 ```
 
-## How `/magic` uses it
+## How `/research` uses it
 
-When researching the user's own codebase, `/magic` runs `kg query "<topic>"` as a **first-class internal source** (alongside web/context7/jira/confluence), folds the ranked hits into findings, and `Read`s the top ranges. If there's no index it falls back to grep and may offer to build one once (opt-out aware). Skip if the user opted out.
+When researching the user's own codebase, `/research` runs `kg query "<topic>"` as a **first-class internal source** (alongside web/context7/jira/confluence), folds the ranked hits into findings, and `Read`s the top ranges. If there's no index it falls back to grep and may offer to build one once (opt-out aware). Skip if the user opted out.
 
-## How `/divine` uses it
+## How `/critique` uses it
 
-At Deep/Exhaustive depth (or whenever change impact matters), `/divine` runs `kg blast <changed file>` per changed file to build the impact set, then hands those `file:line` lists to the reviewer subagents — the same artifact every agent can read, so there's no context loss and no re-exploration.
+At Deep/Exhaustive depth (or whenever change impact matters), `/critique` runs `kg blast <changed file>` per changed file to build the impact set, then hands those `file:line` lists to the reviewer subagents — the same artifact every agent can read, so there's no context loss and no re-exploration.
 
 ## Multi-repo (cross-repo work)
 

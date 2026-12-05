@@ -24,7 +24,7 @@ An option whose only effect is "I will type more next turn" gives no information
 
 ## No internal vocabulary
 
-A label uses the user's words. Do not put these in a label: a skill name (`/orchestrate`, `/ward`), a mode constant (`VISUAL_STRICT`), "surface A" or "surface B", "transport", "engine". Say what the user gets: "Show mockups in the browser", not "Local companion".
+A label uses the user's words. Do not put these in a label: a skill name (`/build`, `/tdd`), a mode constant (`VISUAL_STRICT`), "surface A" or "surface B", "transport", "engine". Say what the user gets: "Show mockups in the browser", not "Local companion".
 
 ## Skill text
 
@@ -48,7 +48,7 @@ Bad. The repo answers it, the labels are internal, and one option only defers:
 ```text
 header: "Implementation engine"
 question: "How should I proceed?"
-options: "Approve → /orchestrate", "Approve → /ward", "Revise"
+options: "Approve → /build", "Approve → /tdd", "Revise"
 ```
 
 ## How skills write a question (so the lint sees it)

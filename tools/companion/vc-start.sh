@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start the Magician companion server (design studio for /conjure, live plan page for /blueprint).
+# Start the Magician companion server (design studio for /spec, live plan page for /breakdown).
 # Usage: vc-start.sh <design-dir> <project-name>          design mode
 #        vc-start.sh <plan-dir>   <project-name> --plan   plan mode
 #

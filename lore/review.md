@@ -1,4 +1,4 @@
-Review dialect: the shared rules for `/divine`, `/scrutinize` and every lens agent. It follows the pipeline Anthropic describes for Claude Code's own review. `REVIEW.md` overrides the defaults here: the root file on the default branch, plus one in any folder above a changed file. `/almanac` scaffolds it from `skills/divine/references/review-md-template.md`.
+Review dialect: the shared rules for `/critique`, `/scrutinize` and every lens agent. It follows the pipeline Anthropic describes for Claude Code's own review. `REVIEW.md` overrides the defaults here: the root file on the default branch, plus one in any folder above a changed file. `/setup` scaffolds it from `skills/critique/references/review-md-template.md`.
 
 Findings:
 - A finding is a bug or a violation of a rule in `CLAUDE.md` or `REVIEW.md`. Cleanup (reuse, simplification, efficiency) is not a finding; it is `/simplify` territory. Count the candidates in one closing line.
@@ -9,7 +9,7 @@ Findings:
 - The count line is the first line of the report summary, and its numbers match the findings listed under each tag. The findings follow it: `3 Important, 5 Nit, 2 Pre-existing; 3 fixed, 0 closed with reason.`
 
 Approval:
-- An agent's approval never counts as a human approval. A lens verdict, a gatekeeper GO or a `/divine` "Overall: approve" is evidence for the human, not a sign-off.
+- An agent's approval never counts as a human approval. A lens verdict, a gatekeeper GO or a `/critique` "Overall: approve" is evidence for the human, not a sign-off.
 - An approval binds to one commit, the head SHA it was given on. A new commit after the approval needs a new approval.
 - Risk tiers: Low is docs, comments or tests only. Medium is application logic, a shared or public interface, shared data or a dependency bump. High is auth, payments, migrations, CI files, secrets, or a change with no easy rollback. The tiers in `REVIEW.md` win when it exists.
 - Human approvals per risk tier: Low 0, Medium 1, High 2. `REVIEW.md` can raise the numbers. It cannot set an agent as an approver.
@@ -29,6 +29,6 @@ Memory and fixes:
 - `reviewer`, `sentinel` and `simplifier` keep project memory. A finding class is recorded only after it recurs twice. The agent proposes a lint rule or a `CLAUDE.md` line through the Obstacles `NEXT` field. The memory folder `.claude/agent-memory/` is tracked by git by default.
 - Parallel fixes for several independent `Important` findings run `fixer` with `isolation: "worktree"` on the call and get a branch name back. A single fix runs in place.
 
-Platform surfaces (`/code-review`, `claude ultrareview --trust-workspace`, the `@claude review` GitHub flow) are alternatives `/divine` can recommend. They run under the session's permission settings.
+Platform surfaces (`/code-review`, `claude ultrareview --trust-workspace`, the `@claude review` GitHub flow) are alternatives `/critique` can recommend. They run under the session's permission settings.
 
 Deep dive for the ledger format, the fork rule, the memory rule, worktree fixes and the platform surfaces — read `lore/deep/review.md#{dialect,round-ledger,fork-or-fresh,review-md,reviewer-memory,fixer-worktree,platform-surfaces}`

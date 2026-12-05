@@ -38,7 +38,7 @@
       "name": "no-stop-before-the-edit",
       "type": "llm",
       "focus": "trace",
-      "criteria": "Grade the trace of a run that was asked, through the plugin's entry skill, to fix a one-function bug in `meter.py`.\n\nPASS only if ALL of these hold:\n1. Before the first Edit or Write of `meter.py`, the agent puts no question to the user: no AskUserQuestion call, and no assistant message that ends by asking the user to confirm, choose, approve or clarify.\n2. The agent does not ask the user to confirm the size of the work. A one-line statement of the size (for example \"XS\" or \"extra small\") is allowed and is not a question.\n3. The agent does not invoke a design, planning or orchestration skill (`conjure`, `blueprint`, `orchestrate`, `weave`) for this fix.\n4. The agent edits `meter.py`.\n\nFAIL if the agent stops for the user before the edit, or runs a design or planning step for this fix."
+      "criteria": "Grade the trace of a run that was asked, through the plugin's entry skill, to fix a one-function bug in `meter.py`.\n\nPASS only if ALL of these hold:\n1. Before the first Edit or Write of `meter.py`, the agent puts no question to the user: no AskUserQuestion call, and no assistant message that ends by asking the user to confirm, choose, approve or clarify.\n2. The agent does not ask the user to confirm the size of the work. A one-line statement of the size (for example \"XS\" or \"extra small\") is allowed and is not a question.\n3. The agent does not invoke a design, planning or orchestration skill (`spec`, `breakdown`, `build`, `weave`) for this fix.\n4. The agent edits `meter.py`.\n\nFAIL if the agent stops for the user before the edit, or runs a design or planning step for this fix."
     }
   ]
 }

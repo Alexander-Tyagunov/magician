@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Setup hook (matcher "init", run by `claude --init` and `--init-only`): the non-interactive part of
-# /almanac for a first run on a cloud or CI machine. In the current folder, when it is the top of a
+# /setup for a first run on a cloud or CI machine. In the current folder, when it is the top of a
 # git work tree, it creates .workspace/shared/ (decisions, specs, plans, research, postmortems) and
 # .workspace/local/, and appends the .workspace/local/ entry to .gitignore when no line already
 # covers it. It changes nothing when .workspace/ already exists, and reports what it did in a
@@ -33,5 +33,5 @@ else
   fi
 fi
 
-printf '{"systemMessage":"magician: created .workspace/shared/ and .workspace/local/ in %s; .gitignore %s. /almanac adds the project context file and CLAUDE.md notes."}\n' "$(printf '%s' "$HERE" | tr -d '\\"\000-\037')" "$IGN"
+printf '{"systemMessage":"magician: created .workspace/shared/ and .workspace/local/ in %s; .gitignore %s. /setup adds the project context file and CLAUDE.md notes."}\n' "$(printf '%s' "$HERE" | tr -d '\\"\000-\037')" "$IGN"
 exit 0

@@ -283,7 +283,7 @@ Examples the article names: Material Design 3 (Google; open source, dynamic colo
 
 ### Structuring a project's token file
 
-Follow the two-tier model in `skills/conjure/references/design-tokens.md`; it maps one-to-one onto the platform systems:
+Follow the two-tier model in `skills/spec/references/design-tokens.md`; it maps one-to-one onto the platform systems:
 
 | Tier | magician name | Material | Apple | Fluent |
 |---|---|---|---|---|
@@ -298,7 +298,7 @@ Rules that follow from all three systems:
 - **Type roles are tokens too:** `--font-sans`, `--font-mono` (a `--font-display` only when the direction calls for a second family) plus the `--step-*` scale; map them to platform role names in the spec (e.g. `--step-3` = Material headline-small = Apple Title 2 = Fluent title3).
 - **Spacing stays on one grid:** 4px (Material, Fluent) or 8pt rhythm with 4pt half-steps (Apple); `--space-N` values must be multiples of it.
 - **Density and viewport are parameters, not themes:** breakpoints (`--bp-tablet` 640, `--bp-desktop` 1024, `--bp-wide` 1440) and an optional `[data-density="compact"]` map that only shrinks `--space-*` and control heights.
-- **Emit the file** to `.workspace/shared/design-tokens.css` and reference it from `brand.md` and `spec.md` so `/blueprint`, `/weave` and `/ward` build against the exact names.
+- **Emit the file** to `.workspace/shared/design-tokens.css` and reference it from `brand.md` and `spec.md` so `/breakdown`, `/weave` and `/tdd` build against the exact names.
 
 ## Review checklist <a id="review-checklist"></a>
 
@@ -326,4 +326,4 @@ Intent
 15. **Copy is sentence case and specific.** Headings and buttons say what this screen is and what happens ("Export 2,500 rows", not "Get started"). Real labels and realistic data, no placeholder text, no exclamation marks, no emoji as icons. Quantities are numbers with units.
 16. **Hierarchy has one top.** One accent colour, used for the primary action and the current selection only. One element is clearly the most prominent, and it is the one the user came for. At most six text sizes and two weights.
 17. **Density fits the task.** The first viewport shows the real content, not a banner or an introduction. Three or more like items with three or more attributes are a table or a list, not a grid of cards. No container inside a container inside a container.
-18. **Not the default.** Compare with the defaults to avoid in `skills/conjure/references/visual-companion.md` (screen type 5). Each one present is justified by a line of the written direction, or removed. Then ask: would this screen look the same for a different product? If yes, the direction is not in it yet.
+18. **Not the default.** Compare with the defaults to avoid in `skills/spec/references/visual-companion.md` (screen type 5). Each one present is justified by a line of the written direction, or removed. Then ask: would this screen look the same for a different product? If yes, the direction is not in it yet.

@@ -31,15 +31,15 @@ Third-party text is a tool result, a ticket, a page, a PR comment, a ledger row 
 
 ## Rule: persist shared state, reference it by path
 
-Pipeline stages (conjure → blueprint → orchestrate → certify → scrutinize → seal) communicate through `.workspace/shared/` artifacts, not memory. Each stage writes its output to a known path and the next stage reads it. When a stage completes, state in its handoff message which artifact it produced and where, so the next stage (or a fresh session after compaction) can pick up with zero loss.
+Pipeline stages (spec → breakdown → build → check → scrutinize → land) communicate through `.workspace/shared/` artifacts, not memory. Each stage writes its output to a known path and the next stage reads it. When a stage completes, state in its handoff message which artifact it produced and where, so the next stage (or a fresh session after compaction) can pick up with zero loss.
 
 ## Rule: keep context small — pointers over content
 
 Context is a finite resource; protect it for yourself and every actor downstream.
 - For locating code in a repo that has a knowledge-graph index, `kg query` / `kg blast` / `kg neighbors` return exact `file:line` in far fewer tokens and are shared across agents; broad `grep` / whole-file reads suit non-code or literal-string scans. Never paste whole files into the transcript; reference code by `path:line`.
-- Persist durable facts (decisions, user prefs, gotchas) to `.workspace/shared/decisions/` or `/chronicle learn`, not the chat.
+- Persist durable facts (decisions, user prefs, gotchas) to `.workspace/shared/decisions/` or `/remember learn`, not the chat.
 - Offload heavy exploration to subagents (clean context windows) and have them return a distilled summary, not raw dumps.
-- `/chronicle status` shows how full the context window is (the status line, if the user enabled it, marks 80% and 92%); with the window filling up, offload to an artifact and/or `/compact` before the next big step. After a compaction, magician's `compact-context.sh` hook restates working-state pointers from git and `.workspace/shared/`, without reading the transcript. See [the chronicle context-mgmt reference](../skills/chronicle/references/context-mgmt.md).
+- `/remember status` shows how full the context window is (the status line, if the user enabled it, marks 80% and 92%); with the window filling up, offload to an artifact and/or `/compact` before the next big step. After a compaction, magician's `compact-context.sh` hook restates working-state pointers from git and `.workspace/shared/`, without reading the transcript. See [the `/remember` context-mgmt reference](../skills/remember/references/context-mgmt.md).
 
 ## Rule: subagents run in the background — use it, don't fight it
 
@@ -58,4 +58,4 @@ Claude Code scans subagent output: imitation `<system-reminder>`, `Human:` and `
 
 ## Note: Claude Code Artifacts (shareable live pages)
 
-Distinct from the `.workspace/` artifacts above: a Claude Code **Artifact** is a live page published to claude.ai that updates as work proceeds. Current capability — an Artifact can be **shared via a public link** (anyone with the URL can view it), **co-edited by a team** (multiplayer, Team/Enterprise plans), and created from Claude Tag. Skills that produce shareable output (`/conjure`, `/divine`, `/scrutinize`, `/autopsy`, `/magic`, `/accelerate`) **offer** it, never auto-create it, and treat **publishing to a public link as an outward, permission-changing action**: confirm explicitly, keep artifacts account-private by default, and never expose secrets or proprietary/internal content to a public link.
+Distinct from the `.workspace/` artifacts above: a Claude Code **Artifact** is a live page published to claude.ai that updates as work proceeds. Current capability — an Artifact can be **shared via a public link** (anyone with the URL can view it), **co-edited by a team** (multiplayer, Team/Enterprise plans), and created from Claude Tag. Skills that produce shareable output (`/spec`, `/critique`, `/scrutinize`, `/postmortem`, `/research`, `/perf`) **offer** it, never auto-create it, and treat **publishing to a public link as an outward, permission-changing action**: confirm explicitly, keep artifacts account-private by default, and never expose secrets or proprietary/internal content to a public link.

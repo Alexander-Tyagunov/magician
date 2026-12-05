@@ -13,7 +13,7 @@ The output DIR (default dist/codex/magician) holds a portable Agent Plugins pack
 and DIR/../.agents/plugins/marketplace.json lists it for `codex plugin marketplace add`.
 
 Dropped: hooks/, monitors/, output-styles/, mods/, extras/ (the HUD plugin), .claude-plugin/, tests/, evals/, scripts/, userConfig,
-and the Claude Code-only status line (skills/statusline, tools/magician-statusline, tools/magician-ui:
+and the Claude Code-only status line (skills/status-bar, tools/magician-statusline, tools/magician-ui:
 they wire Claude Code's `statusLine` setting and the session-start hooks, which Codex does not have).
 Codex-only text rewrites (the source files stay as they are, since Claude Code has the guard, the
 transcripts and the plugin variables): see CODEX_TEXT_REWRITES, CODEX_FILE_NOTES and CLAUDE_VAR_RE.
@@ -44,7 +44,7 @@ DROPPED_DIRS = ("hooks", "monitors", "output-styles", "mods", "extras", ".claude
                 "scripts", "agents", "commands", ".codex-plugin")
 OUTPUT_MARKER = "plugin.json"
 # Claude Code-only parts that do not work on Codex and are left out of the package (README says so).
-EXCLUDED_SKILLS = ("statusline",)
+EXCLUDED_SKILLS = ("status-bar",)
 EXCLUDED_TOOLS = ("magician-statusline", "magician-ui")
 # The Agent Plugins manifest schema, as OpenAI's "Package your plugin" guide
 # (https://developers.openai.com/plugins/build/plugins) gives it in its plugin.json example.
@@ -55,13 +55,13 @@ CLAUDE_VAR_RE = re.compile(r"\$\{?CLAUDE_[A-Z_]+")
 # Codex-only rewrites of one exact passage in one generated file: (output path, old, new). A rewrite
 # whose old text is missing fails the build, so a source edit cannot silently bring the claim back.
 CODEX_TEXT_REWRITES = [
-    ("skills/sentinel/SKILL.md",
+    ("skills/security-scan/SKILL.md",
      "Independent of any scan, magician ships a `PreToolUse(Bash|PowerShell)` hook, `scripts/destructive-guard.sh` "
      "(self-contained plain bash — no other interpreter), that **unconditionally blocks catastrophic commands**:",
      "On Claude Code, magician also ships a `PreToolUse(Bash|PowerShell)` hook, the destructive guard, that blocks "
      "catastrophic commands; this Codex package ships no hooks, so nothing here blocks them, and they are the "
      "commands never to run:"),
-    ("skills/chronicle/SKILL.md",
+    ("skills/remember/SKILL.md",
      "The path is this session's transcript: Glob `*/${CLAUDE_SESSION_ID}.jsonl` under `~/.claude/projects/`.",
      "The path is this session's transcript. On Codex there is none: session transcripts are Claude Code only, "
      "so say that the context % is not available here and report only the learnings count."),
@@ -604,7 +604,7 @@ def build(out: Path) -> dict:
                     "capabilities": ["Interactive", "Read", "Write"],
                     "defaultPrompt": prompts,
                 },
-                "onboardingSkill": "./skills/almanac/SKILL.md",
+                "onboardingSkill": "./skills/setup/SKILL.md",
             }
         },
     }
@@ -649,7 +649,7 @@ Generated from the magician {manifest['version']} source tree by `scripts/build-
 - No hooks, monitors, output styles or plugin options, so no destructive guard: on Codex, rely on its
   sandbox and approval policy. Each skill ends with an "On Codex" section that maps the Claude Code
   features it names.
-- Left out because they only work in Claude Code: the `statusline` skill and its `magician-statusline`
+- Left out because they only work in Claude Code: the `status-bar` skill and its `magician-statusline`
   and `magician-ui` tools (they drive Claude Code's status line and session-start settings). For
   STE-lite, create a `.magician/ste` file that holds `on`, or set `MAGICIAN_STE=1`.
 
@@ -676,7 +676,7 @@ codex plugin marketplace add <folder that holds .agents/plugins/marketplace.json
 codex plugin add magician@magician
 ```
 
-Start with `$almanac` in a project.
+Start with `$setup` in a project.
 """
 
 

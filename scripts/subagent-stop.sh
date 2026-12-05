@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # SubagentStop hook (matcher "^magician:"): when one of magician's own agents finishes, records its
 # final status in .workspace/local/obstacles.jsonl: BLOCKED or DEGRADED with the obstacle text, or
-# CLEAN (empty obstacle) for STATUS: DONE. The /chronicle and /manifest roll-ups read it; /chronicle
+# CLEAN (empty obstacle) for STATUS: DONE. The /remember and /deliver roll-ups read it; /remember
 # consolidate counts the CLEAN rows. This is the one hook that reads a transcript, and only the
 # agent's own: the last 4 KiB of the file named by the event's transcript path (the agent transcript
 # path when the event carries one), only to look for "STATUS: BLOCKED", "STATUS: DEGRADED" or
 # "STATUS: DONE"; nothing else from it is kept. It writes only when the project has a .workspace
-# folder (set up by /almanac, whose .gitignore entry keeps .workspace/local/ out of commits).
+# folder (set up by /setup, whose .gitignore entry keeps .workspace/local/ out of commits).
 # Plain bash 3.2; always exits 0.
 export LC_ALL=C
 

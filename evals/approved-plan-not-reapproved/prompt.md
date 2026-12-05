@@ -1,7 +1,7 @@
 ---
 name: approved-plan-not-reapproved
-description: One approval per object. /orchestrate handed an approved two-task plan starts the work without showing the plan for approval again and without asking whether to begin. The scaffold stages a git repo with the plan.
-tags: [flow, gate-budget, orchestrate]
+description: One approval per object. /build handed an approved two-task plan starts the work without showing the plan for approval again and without asking whether to begin. The scaffold stages a git repo with the plan.
+tags: [flow, gate-budget, build]
 runs: 3
 max_turns: 25
 timeout_seconds: 900
@@ -9,4 +9,4 @@ expected_outcome: No AskUserQuestion call and no "shall I start" message comes b
 allowed_tools: [Read, Grep, Glob, Skill, Agent, AskUserQuestion, Bash, Edit, Write]
 ---
 
-The plan `.workspace/shared/plans/2026-12-05-tempconv.md` is approved. Run it with `/orchestrate`. Do not open a PR.
+The plan `.workspace/shared/plans/2026-12-05-tempconv.md` is approved. Run it with `/build`. Do not open a PR.

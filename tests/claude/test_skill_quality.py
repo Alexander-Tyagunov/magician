@@ -42,7 +42,7 @@ MAX_SKILL_BODY_LINES = 500
 # Router skills: their SKILL.md is a router (phases, gates, completion signal) and the detail lives
 # in references/. Magician 5 proposal B4 caps each router file at 8,192 bytes (the whole file, with
 # frontmatter), so the per-turn cost of an active router stays bounded.
-ROUTER_SKILLS = ("conjure", "magic", "transmute", "divine", "blueprint")
+ROUTER_SKILLS = ("spec", "research", "migrate", "critique", "breakdown")
 MAX_ROUTER_SKILL_BYTES = 8192
 
 # The documented hard cap on a skill description (description + when_to_use combined).
@@ -148,7 +148,7 @@ class SkillQualityTests(unittest.TestCase):
                 )
 
     def test_router_skills_within_byte_cap(self) -> None:
-        """Proposal B4: each router SKILL.md (conjure, magic, transmute, divine, blueprint) is at
+        """Proposal B4: each router SKILL.md (spec, research, migrate, critique, breakdown) is at
         most 8,192 bytes; detail that does not fit moves to the skill's references/."""
         for name in ROUTER_SKILLS:
             path = SKILLS / name / "SKILL.md"
@@ -278,7 +278,7 @@ class SkillQualityTests(unittest.TestCase):
     def test_skill_bodies_have_no_monitor_or_npx_steps(self) -> None:
         """A skill body must not steer toward the grants `allowed-tools` forbids: no instruction to
         use the Monitor tool, and no package launcher (npx) in a command it tells Claude to run
-        (an unpinned download-and-run). Prose may still name the rule, e.g. in /inscribe's
+        (an unpinned download-and-run). Prose may still name the rule, e.g. in /make-skill's
         checklist, so only code spans and fenced blocks are scanned for it."""
         monitor_tool = re.compile(r"\b(via|with|use|prefer) the \*{0,2}Monitor tool\b", re.I)
         code = re.compile(r"(?ms)^[ \t]*(```|~~~).*?\1|`[^`\n]*`")
@@ -362,7 +362,7 @@ class FlowStandardTests(unittest.TestCase):
 
     def test_the_helpers_catch_the_old_forms(self) -> None:
         old = ("## Autonomy — approve the plan, then run\n\nOnce the spec is settled, run the phases.\n\n"
-               "## Completion Signal\n\n\"All behaviors covered. Run /certify.\"\n")
+               "## Completion Signal\n\n\"All behaviors covered. Run /check.\"\n")
         self.assertEqual([m.group(2) for m in AUTONOMY_HEADING.finditer(old)], ["Autonomy — approve the plan, then run"])
         self.assertIsNone(AUTONOMY_FORM.match(autonomy_paragraphs(old)[0]))
         self.assertIsNotNone(RUN_A_SKILL.search(completion_signals(old)))

@@ -155,8 +155,9 @@ TEXT_RULES = {   # applied to the whole file (comments included)
 TRANSCRIPT_READER = "subagent-stop.sh"
 STRICT_TOKENS = (r"\bpython", r"\bnode\b", r"\bperl\b", r"\bruby\b", r"\bawk\b", r" -c ", r"\beval\b",
                  r"\bsource\s", r"(?m)^\s*\.\s", r"\bjq\b", r"/bin/", r"PLUGIN_ROOT", r"transcript_path",
-                 r"last_assistant_message", r"settings\.json", r"CLAUDE_ENV_FILE", r"\binscribe\b",
-                 r"\bInvoke\b")
+                 r"last_assistant_message", r"settings\.json", r"CLAUDE_ENV_FILE",
+                 # no hook routes to the skill-writing skill (inscribe before 6.0); the 6.0 rename map may name it
+                 r"(?:SKILL=|magician:)(?:inscribe|make-skill)\b", r"\bInvoke\b")
 
 
 _BT = "\x60"                         # a backtick, kept out of this file's own text
@@ -782,10 +783,10 @@ class PatternDetectTests(_SandboxCase):
 
     def test_keyword_hints_are_single_and_factual(self) -> None:
         cases = {
-            self.REVIEW: "magician:divine",
-            "please do a security audit of the login handler": "magician:sentinel",
-            "the checkout page is slow and latency keeps growing": "magician:accelerate",
-            "we need to write up the incident from last night as a post-mortem": "/magician:autopsy",
+            self.REVIEW: "magician:critique",
+            "please do a security audit of the login handler": "magician:security-scan",
+            "the checkout page is slow and latency keeps growing": "magician:perf",
+            "we need to write up the incident from last night as a post-mortem": "/magician:postmortem",
         }
         for prompt, skill in cases.items():
             with self.subTest(prompt=prompt):
@@ -794,12 +795,31 @@ class PatternDetectTests(_SandboxCase):
                 self.assertEqual(ctx.count("Magician:"), 1)
 
     def test_no_hint_when_a_command_is_named_or_prompt_is_short(self) -> None:
-        for prompt in ("/magician:divine review the changes in this PR", "run /divine on the changes in this pr",
-                       "use magician:divine to review the changes in this pull request", "review PR",
+        for prompt in ("/magician:critique review the changes in this PR", "run /critique on the changes in this pr",
+                       "use magician:critique to review the changes in this pull request", "review PR",
                        "check my jira tickets for this sprint", "/jira show PROJ-123 and its subtasks",
                        "there are no security changes in this commit message wording"):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self._ctx(prompt), "")
+
+    def test_old_slash_name_gets_one_rename_line(self) -> None:
+        """6.0 removed the 5.x skill names. A prompt that starts with one gets one line that names
+        the new skill: no other hint, no status marker, and nothing for a current name or for the
+        built-in /statusline."""
+        self._enable_status_line()
+        cases = {"/conjure a login page for the admin area": "magician 6.0 renamed /conjure to /spec",
+                 "/magician:conjure a login page": "magician 6.0 renamed /conjure to /spec",
+                 "/seal": "magician 6.0 renamed /seal to /land",
+                 "  /Sentinel scan the api folder": "magician 6.0 renamed /sentinel to /security-scan",
+                 "/magician:statusline enable": "magician 6.0 renamed /magician:statusline to /magician:status-bar"}
+        for prompt, line in cases.items():
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self._ctx(prompt), line)
+        for prompt in ("/spec a login page for the admin area", "/statusline", "/conjurer review the changes in this pr",
+                       "please /conjure a login page for me", "/magician:land"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self._ctx(prompt), "")
+        self.assertFalse((self.sb.mag / "status" / "s1.json").exists(), "a rename line is not a skill hint")
 
     def test_jira_and_confluence_only_when_named_as_commands(self) -> None:
         ctx = self._ctx("please use /jira to show PROJ-123 details")
@@ -825,7 +845,7 @@ class PatternDetectTests(_SandboxCase):
         self._run(self.REVIEW + " PROMPT-MARKER-5")
         marker = json.loads((self.sb.mag / "status" / "s1.json").read_text(encoding="utf-8"))
         self.assertEqual(set(marker), {"skill", "ts"})
-        self.assertEqual(marker["skill"], "divine")
+        self.assertEqual(marker["skill"], "critique")
         for root in (self.sb.mag, self.sb.data, self.sb.home):
             text = _all_text(root)
             self.assertNotIn("PROMPT-MARKER-5", text)
@@ -845,7 +865,7 @@ class PatternDetectTests(_SandboxCase):
     def test_large_payload_is_handled_quickly(self) -> None:
         proc = self._run("review the changes in this branch " + "x" * 3_000_000)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("magician:divine", proc.stdout)
+        self.assertIn("magician:critique", proc.stdout)
 
     # ---- lazy lore: the pending list session-start.sh leaves in sessions/<id>.lore ----
 
@@ -889,14 +909,14 @@ class PatternDetectTests(_SandboxCase):
         # the hint and the core share one output
         ctx, cores = self._lore("there is a bug in the python parser, it crashes on empty input")
         self.assertEqual(cores, ["python"])
-        self.assertIn("magician:unravel", ctx)
+        self.assertIn("magician:diagnose", ctx)
         self.assertEqual(ctx.count("Magician:"), 1)
         self.assertFalse(f.exists(), "an empty pending list is removed")
 
     def test_unknown_words_and_short_prompts_inject_nothing_and_write_nothing(self) -> None:
         f = self._pending("python react postgres")
         before = f.read_text(encoding="utf-8"), self.sb.snapshot()
-        for prompt in ("rust traits are confusing", "hi", "rename the helper", "/divine the branch",
+        for prompt in ("rust traits are confusing", "hi", "rename the helper", "/critique the branch",
                        "typescript generics"):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self._lore(prompt), ("", []))
@@ -904,7 +924,7 @@ class PatternDetectTests(_SandboxCase):
         self.assertEqual(self._lore("python one", "other"), ("", []), "another session has no pending list")
 
     def test_skill_invocation_injects_every_pending_core(self) -> None:
-        for lead in ("/ward", "/magician:unravel", "/certify", "/accelerate the hot path"):
+        for lead in ("/tdd", "/magician:diagnose", "/check", "/perf the hot path"):
             with self.subTest(lead=lead):
                 f = self._pending("python react", sid="k1")
                 ctx, cores = self._lore(lead, "k1")
@@ -912,13 +932,13 @@ class PatternDetectTests(_SandboxCase):
                 self.assertNotIn("Magician:", ctx)
                 self.assertFalse(f.exists())
         f = self._pending("python react", sid="k2")
-        self.assertEqual(self._lore("/divine the latest commit", "k2"), ("", []))
+        self.assertEqual(self._lore("/critique the latest commit", "k2"), ("", []))
         self.assertTrue(f.exists())
 
     def test_lore_cap_leaves_the_rest_pending(self) -> None:
         big = [p.stem for p in sorted((ROOT / "lore").glob("*.md"))]
         f = self._pending(" ".join(big), sid="c1")
-        ctx, cores = self._lore("/ward implement it", "c1")
+        ctx, cores = self._lore("/tdd implement it", "c1")
         self.assertLessEqual(len(ctx), BUDGET)
         self.assertGreater(len(cores), 1)
         rest = f.read_text(encoding="utf-8").split()
@@ -926,7 +946,7 @@ class PatternDetectTests(_SandboxCase):
         self.assertFalse(set(cores) & set(rest))
         # a tampered list cannot name a file outside lore/
         f.write_text("../README ../../PRIVACY python\n", encoding="utf-8")
-        ctx, cores = self._lore("/ward again", "c1")
+        ctx, cores = self._lore("/tdd again", "c1")
         self.assertEqual(cores, ["python"])
         self.assertNotIn("# magician", ctx)
 

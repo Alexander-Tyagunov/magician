@@ -360,7 +360,7 @@ class EvalSuiteTests(unittest.TestCase):
     @staticmethod
     def _names_in_alternation(input_match: str) -> list[str]:
         """Pull the concrete identifier(s) an input_match pins, e.g.
-        '...:"(?:divine|scrutinize)"' -> ['divine', 'scrutinize']. Returns [] if it can't tell."""
+        '...:"(?:critique|scrutinize)"' -> ['critique', 'scrutinize']. Returns [] if it can't tell."""
         tail = re.search(r':\s*"([^"]*)"\s*$', input_match) or re.search(r'"([^"]*)"\s*$', input_match)
         if not tail:
             return []

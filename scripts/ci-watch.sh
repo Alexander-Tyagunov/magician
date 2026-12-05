@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Monitor ci-watch (starts the first time the user runs /magician:deploy in a session).
+# Monitor ci-watch (starts the first time the user runs /magician:ci-pipeline in a session).
 # Every 90 s it asks the GitHub CLI, with the user's existing `gh` login, for the newest FAILED
 # GitHub Actions run on the current branch. The first successful check only records a baseline, so a
 # failure that predates the watch is never reported. Each later new failure prints one line with the

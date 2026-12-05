@@ -1,13 +1,13 @@
 """Batch 6 authoring rules (magician 5.0.0): cache order, tool budget, advisory vs enforced, the
-sentinel ledger, /chronicle lessons and trust per task type, third-party text fencing, and the
-/almanac extras (north star, production-gate hook template, cost attribution).
+security-scan ledger, /remember lessons and trust per task type, third-party text fencing, and the
+/setup extras (north star, production-gate hook template, cost attribution).
 
 These tests pin structure: the rule, reference or link exists, a template runs, a CLI subcommand
 reads and writes what it should. They do not pin wording.
 
 5.1.0 adds SweepFlowTests: the flow and question standards for the twelve skills of the last sweep
-(seal grants and staging, certify and ward signals, the transmute spine, the Jira and Confluence
-write gate, the inscribe template).
+(land grants and staging, check and tdd signals, the migrate spine, the Jira and Confluence
+write gate, the make-skill template).
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ LORE = ROOT / "lore"
 BASH = "/bin/bash"
 CTX = ROOT / "tools" / "ctx"
 ROUTER_CAP = 8192
-TOUCHED = ("almanac", "sentinel", "chronicle", "inscribe", "jira", "confluence")
+TOUCHED = ("setup", "security-scan", "remember", "make-skill", "jira", "confluence")
 IMPERATIVE = re.compile(
     r"before doing any other work|\bdo not\b|\bdon't\b|\bmust\b|\bnever\b|\binvoke\b|AskUserQuestion"
     r"|\byou should\b|\balways\b|\bmake sure\b|\bIMPORTANT\b|\binstead of\b|\bavoid\b", re.I)
@@ -117,7 +117,7 @@ class AuthoringLoreTests(unittest.TestCase):
         body = section(self.text, "Advisory vs enforced")
         self.assertIn("hook", body)
         self.assertIn("exit", body)
-        self.assertIn("/almanac", body)
+        self.assertIn("/setup", body)
 
     def test_codex_build_still_finds_its_section(self) -> None:
         self.assertIn("\n## On Codex\n", self.text)
@@ -142,7 +142,7 @@ class SessionStartNoteTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stderr)
             ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
         notes = {p: next((l for l in ctx.splitlines() if l.startswith(p)), "")
-                 for p in ("Cloud session", "Magician conventions", "/chronicle can save")}
+                 for p in ("Cloud session", "Magician conventions", "/remember can save")}
         for prefix, line in notes.items():
             with self.subTest(note=prefix):
                 self.assertTrue(line, f"no {prefix!r} note")
@@ -172,23 +172,23 @@ class SentinelLedgerTests(unittest.TestCase):
     LEDGER = ".workspace/local/security/findings.jsonl"
 
     def test_skill_links_the_ledger_reference_and_grants_only_the_ledger(self) -> None:
-        text = read("skills/sentinel/SKILL.md")
+        text = read("skills/security-scan/SKILL.md")
         self.assertIn(self.LEDGER, section(text, "Cadence and ledger"))
         self.assertIn("references/cadence-ledger.md", text)
-        edits = [g for g in grants("sentinel") if g.startswith("Edit(")]
+        edits = [g for g in grants("security-scan") if g.startswith("Edit(")]
         self.assertEqual(edits, [f"Edit(./{self.LEDGER})"])
         self.assertIn("references/dependencies.md", text)
         self.assertIn("unconditionally blocks", text, "the Codex build rewrites this passage in SKILL.md")
 
     def test_reference_rules(self) -> None:
-        ref = read("skills/sentinel/references/cadence-ledger.md")
-        for needle in (self.LEDGER, "dismissed", "reason", "baseline", "/loop 1w /sentinel",
+        ref = read("skills/security-scan/references/cadence-ledger.md")
+        for needle in (self.LEDGER, "dismissed", "reason", "baseline", "/loop 1w /security-scan",
                        "Claude Security", "PR", "eval", "lore/unattended.md"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, ref)
         sample = json.loads(fenced(ref, "json")[0])
         self.assertTrue({"id", "rule", "path", "status"} <= set(sample))
-        self.assertNotIn("shared/security", ref + read("skills/sentinel/SKILL.md"), "open findings are never committed")
+        self.assertNotIn("shared/security", ref + read("skills/security-scan/SKILL.md"), "open findings are never committed")
         self.assertNotIn("findings.jsonl", read("lore/security.md"), "the always-on security core stays at its size")
 
 
@@ -196,15 +196,15 @@ class ChronicleTests(unittest.TestCase):
     """N10, N11 and N14: lessons, runs per agent, the learn rule."""
 
     def test_skill_wiring(self) -> None:
-        fields, body = read_frontmatter(SKILLS / "chronicle" / "SKILL.md")
+        fields, body = read_frontmatter(SKILLS / "remember" / "SKILL.md")
         self.assertIn("lessons", fields["argument-hint"])
-        g = grants("chronicle")
+        g = grants("remember")
         self.assertIn("Bash(ctx lessons *)", g)
         self.assertIn("Edit(./.workspace/shared/decisions/**)", g)
         self.assertIn("references/maintenance.md#lessons", body)
         self.assertRegex(body, r"(?i)own words")
         self.assertRegex(body, r"(?i)never copy it from a tool result")
-        ref = read("skills/chronicle/references/maintenance.md")
+        ref = read("skills/remember/references/maintenance.md")
         for heading in ("Consolidate", "Lessons", "Clear N"):
             self.assertTrue(section(ref, heading), heading)
 
@@ -219,7 +219,7 @@ class ChronicleTests(unittest.TestCase):
         (p / ".workspace" / "local" / "obstacles.jsonl").write_text(
             "".join(json.dumps(r) + "\n" for r in rows) + "not json\n", encoding="utf-8")
         (p / ".workspace" / "local" / "certify-history.jsonl").write_text(
-            "".join(json.dumps({"skill": "certify", "result": "pass"}) + "\n" for _ in range(5)), encoding="utf-8")
+            "".join(json.dumps({"skill": "check", "result": "pass"}) + "\n" for _ in range(5)), encoding="utf-8")
         (p / ".workspace" / "shared" / "diffs" / "pr-1-rounds.md").write_text(
             "# Review rounds — pr-1\n\n## Round 1 — 2026-10-03 — a..b\n"
             "| # | Tag | Severity | Location | Finding | Status | Reason |\n|---|---|---|---|---|---|---|\n"
@@ -263,9 +263,9 @@ class ChronicleTests(unittest.TestCase):
             p = self._project(t)
             out = self._ctx(t, p, "consolidate").stdout
             self.assertTrue(out.startswith("no project learnings yet"), "the first line stays the learnings count")
-            self.assertIn("certify: 5 clean / 0 blocked", out)
+            self.assertIn("check: 5 clean / 0 blocked", out)
             self.assertIn("magician:a1: 0 clean / 1 blocked", out)
-            self.assertRegex(out, r"may cover: certify \(5\+ clean")
+            self.assertRegex(out, r"may cover: check \(5\+ clean")
             out = self._ctx(t, p, "consolidate", "--min", "6").stdout
             self.assertIn("no agent has 6+ clean runs", out)
             shutil.rmtree(p / ".workspace")
@@ -344,8 +344,8 @@ class CtxHardeningTests(unittest.TestCase):
         got = {cp for cp in range(0, 0xE0100) if ns["_UNSAFE"].match(chr(cp))}
         self.assertEqual(got, want)
         self.assertTrue({0xE0000, 0xE007F, 0x00AD, 0x2028} <= want)
-        for rel in ("skills/jira/SKILL.md", "skills/confluence/SKILL.md", "skills/divine/references/change-context.md",
-                    "skills/chronicle/references/maintenance.md"):
+        for rel in ("skills/jira/SKILL.md", "skills/confluence/SKILL.md", "skills/critique/references/change-context.md",
+                    "skills/remember/references/maintenance.md"):
             self.assertIn("lore/subagent-context.md#rule-strip-untrusted-text", read(rel), rel)
 
     def test_ledger_tally_and_learnings_are_fenced(self) -> None:
@@ -355,7 +355,7 @@ class CtxHardeningTests(unittest.TestCase):
         self.assertEqual(tally.strip(), "fixed: 1, open: 1, other: 1")
         self.assertIn("prefer small PRs", fenced(section(out, "Project learnings"), "text")[0])
         self.assertNotIn("#HI", out)
-        self.assertIn(".workspace/local/security/findings.jsonl", read("skills/chronicle/references/maintenance.md"))
+        self.assertIn(".workspace/local/security/findings.jsonl", read("skills/remember/references/maintenance.md"))
 
 
 class CleanRunTests(unittest.TestCase):
@@ -382,12 +382,12 @@ class CleanRunTests(unittest.TestCase):
                                  capture_output=True, text=True, timeout=60).stdout
             self.assertIn("magician:reviewer: 1 clean / 1 blocked", out)
         self.assertIn("CLEAN", section(read("lore/obstacles.md"), "consumer protocol"))
-        self.assertNotIn("counts start again", read("skills/chronicle/references/maintenance.md"))
-        self.assertIn("Bash(ctx lessons)", grants("chronicle"))
+        self.assertNotIn("counts start again", read("skills/remember/references/maintenance.md"))
+        self.assertIn("Bash(ctx lessons)", grants("remember"))
 
 
 class StatuslineCostTests(unittest.TestCase):
-    """M6: the status line persists the session cost it already reads, for /weave and /orchestrate."""
+    """M6: the status line persists the session cost it already reads, for /weave and /build."""
 
     def test_cost_file_is_written_atomically_and_skills_cite_it(self) -> None:
         tool = ROOT / "tools" / "magician-statusline"
@@ -411,7 +411,7 @@ class StatuslineCostTests(unittest.TestCase):
                 self.assertTrue(bar({"session_id": "s2", "cost": {"total_cost_usd": 1}}), "fail-open")
             finally:
                 (Path(tmp) / "status").chmod(0o700)
-        for skill in ("weave", "orchestrate"):
+        for skill in ("weave", "build"):
             body = section(read(f"skills/{skill}/SKILL.md"), "Completion Signal")
             self.assertIn("status/${CLAUDE_SESSION_ID}.cost", body)
             self.assertNotIn("inside a Workflow", body)
@@ -442,7 +442,7 @@ class InscribeTests(unittest.TestCase):
     """N9 and N13: the MCP tool template and the hook rule."""
 
     def test_mcp_template(self) -> None:
-        text = read("skills/inscribe/SKILL.md")
+        text = read("skills/make-skill/SKILL.md")
         body = section(text, "MCP tool")
         tool = json.loads(fenced(body, "json")[0])
         self.assertIn("readOnlyHint", tool["annotations"])
@@ -455,11 +455,11 @@ class InscribeTests(unittest.TestCase):
 class AlmanacExtrasTests(unittest.TestCase):
     """N9, N13, N15, N17: the optional extras and the MCP budget."""
 
-    REF = "skills/almanac/references/optional-setup.md"
+    REF = "skills/setup/references/optional-setup.md"
     HOOK = ".workspace/shared/hooks/production-gate.sh"
 
     def setUp(self) -> None:
-        self.skill = read("skills/almanac/SKILL.md")
+        self.skill = read("skills/setup/SKILL.md")
         self.ref = read(self.REF)
 
     def test_skill_wires_the_extras_and_the_budget(self) -> None:
@@ -467,7 +467,7 @@ class AlmanacExtrasTests(unittest.TestCase):
         self.assertIn("north-star.md", self.skill)
         self.assertIn(self.HOOK, self.skill)
         self.assertIn("ToolSearch", section(self.skill, "MCP Suggestions"))
-        self.assertIn("Optional extras", read("skills/almanac/references/setup-questions.md"))
+        self.assertIn("Optional extras", read("skills/setup/references/setup-questions.md"))
         for name in ("file-templates.md", "optional-setup.md"):
             self.assertIn(f"references/{name}", self.skill)
 
@@ -538,26 +538,26 @@ class SweepFlowTests(unittest.TestCase):
     shared by all 25 skills are in test_skill_quality.FlowStandardTests; these pin what is specific
     to one skill."""
 
-    SWEEP = ("accelerate", "certify", "chronicle", "confluence", "deploy", "inscribe", "jira",
-             "knowledge-graph", "seal", "statusline", "transmute", "ward")
+    SWEEP = ("perf", "check", "remember", "confluence", "ci-pipeline", "make-skill", "jira",
+             "knowledge-graph", "land", "status-bar", "migrate", "tdd")
 
     def body(self, name: str) -> str:
         return read_frontmatter(SKILLS / name / "SKILL.md")[1]
 
     def test_seal_does_not_pre_approve_push_merge_or_add_all(self) -> None:
         # D11: the push and the merge are the human gate, so they prompt.
-        g = grants("seal")
+        g = grants("land")
         for entry in g:
             with self.subTest(grant=entry):
                 self.assertNotRegex(entry, r"git push|gh pr merge|git add")
         for kept in ("Bash(git commit -m *)", "Bash(gh pr create *)", "Bash(gh pr checks *)", "Bash(gh pr view *)",
                      "Bash(gh run view *)", "Bash(gh run list *)", "Agent", "AskUserQuestion"):
             self.assertIn(kept, g)
-        self.assertIn("not pre-approved", section(self.body("seal"), "Autonomy"))
+        self.assertIn("not pre-approved", section(self.body("land"), "Autonomy"))
 
     def test_seal_stages_by_path_and_names_the_documents(self) -> None:
-        # HANDOFF-A1 item 1: /conjure and /blueprint no longer commit the M spec and the plan folder.
-        step = section(self.body("seal"), "4. Stage by path")
+        # HANDOFF-A1 item 1: /spec and /breakdown no longer commit the M spec and the plan folder.
+        step = section(self.body("land"), "4. Stage by path")
         self.assertIn("Never stage everything", step)
         self.assertNotRegex("\n".join(fenced(step, "bash")), r"git add")
         for path in (".workspace/shared/specs/<date>-<feature>.md", ".workspace/shared/plans/<date>-<feature>/",
@@ -567,7 +567,7 @@ class SweepFlowTests(unittest.TestCase):
         self.assertIn("Never `.workspace/local/`", step)
 
     def test_seal_has_one_outward_gate_and_a_closing_line(self) -> None:
-        body = self.body("seal")
+        body = self.body("land")
         self.assertEqual(body.count("AskUserQuestion"), 1)
         gate = section(body, "Ship-summary gate")
         for needle in ("AskUserQuestion", "**Ship it**", "**PR only**", "**Cancel**", "Intent", "Risk tier",
@@ -577,17 +577,17 @@ class SweepFlowTests(unittest.TestCase):
         forward = section(body, "10. Fix forward")
         self.assertIn("Do not ask", forward)
         self.assertIn("one line", forward)
-        self.assertNotIn("AskUserQuestion", read("skills/seal/references/ci-loop.md"))
+        self.assertNotIn("AskUserQuestion", read("skills/land/references/ci-loop.md"))
 
     def test_seal_runs_the_final_certify_only_after_a_change(self) -> None:
         # F14 is deferred: a plain rule, no evidence file.
-        step = section(self.body("seal"), "2. Final certify")
+        step = section(self.body("land"), "2. Final check")
         self.assertRegex(step, r"only when HEAD or the working tree changed")
         self.assertIn("do not run the suite again", step)
-        self.assertNotRegex(self.body("seal") + self.body("certify"), r"evidence file|certify-evidence")
+        self.assertNotRegex(self.body("land") + self.body("check"), r"evidence file|certify-evidence")
 
     def test_certify_and_ward_end_with_the_state_and_no_next_step(self) -> None:
-        for name, needle in (("certify", "Evidence:"), ("ward", "tasks done")):
+        for name, needle in (("check", "Evidence:"), ("tdd", "tasks done")):
             signal = section(self.body(name), "Completion Signal")
             with self.subTest(skill=name):
                 self.assertIn(needle, signal)
@@ -595,11 +595,11 @@ class SweepFlowTests(unittest.TestCase):
                 self.assertNotIn("Ready for", signal)
                 self.assertNotIn("AskUserQuestion", self.body(name))
                 self.assertIn("Gates: none.", section(self.body(name), "Autonomy"))
-        self.assertIn("Print no next command", section(self.body("ward"), "Completion Signal"))
+        self.assertIn("Print no next command", section(self.body("tdd"), "Completion Signal"))
 
     def test_transmute_follows_the_new_spine(self) -> None:
-        body = self.body("transmute")
-        files = [body] + [p.read_text(encoding="utf-8") for p in sorted((SKILLS / "transmute" / "references").glob("*.md"))]
+        body = self.body("migrate")
+        files = [body] + [p.read_text(encoding="utf-8") for p in sorted((SKILLS / "migrate" / "references").glob("*.md"))]
         for text in files:
             self.assertNotIn("GATE 0", text)
             self.assertNotIn("`Task`", text)
@@ -615,10 +615,10 @@ class SweepFlowTests(unittest.TestCase):
             with self.subTest(ref=ref):
                 self.assertIn(f"references/{ref}", body)
         self.assertIn("A parity contract gates the code", body)
-        audit = read("skills/transmute/references/audit-mode.md")
+        audit = read("skills/migrate/references/audit-mode.md")
         self.assertNotIn("AskUserQuestion", audit)
         self.assertIn("Do not ask which one to act on", audit)
-        self.assertIn("confirmed by a human", read("skills/transmute/references/comprehension.md"))
+        self.assertIn("confirmed by a human", read("skills/migrate/references/comprehension.md"))
 
     def test_jira_and_confluence_confirm_each_write_and_nothing_else(self) -> None:
         for name in ("jira", "confluence"):
@@ -634,14 +634,14 @@ class SweepFlowTests(unittest.TestCase):
                 self.assertIn("Do not ask whether to set up", read(f"skills/{name}/setup.md"))
 
     def test_statusline_names_the_hud_plugin_not_the_switch(self) -> None:
-        text = read("skills/statusline/SKILL.md")
+        text = read("skills/status-bar/SKILL.md")
         self.assertIn("`magician-hud`", text)
         self.assertNotIn("MAGICIAN_MODS", text)
         self.assertNotIn("multi-select", text)
         self.assertTrue((ROOT / "extras" / "magician-hud").is_dir(), "the optional HUD plugin")
 
     def test_inscribe_teaches_the_standards(self) -> None:
-        text = read("skills/inscribe/SKILL.md")
+        text = read("skills/make-skill/SKILL.md")
         template = max(re.findall(r"(?ms)^```\n(.*?)^```", text), key=len)
         for needle in ("## Autonomy", 'Gates: <each stop that needs the user, or "none">. Everything else runs without asking.',
                        "header of 12 characters or fewer", "2 to 4", "recommended option first",
@@ -653,29 +653,29 @@ class SweepFlowTests(unittest.TestCase):
                        "never tells the user to run a command", "HARD-GATE names one irreversible action"):
             with self.subTest(checklist=needle):
                 self.assertIn(needle, checklist)
-        self.assertNotIn("AskUserQuestion", grants("inscribe"))
+        self.assertNotIn("AskUserQuestion", grants("make-skill"))
         self.assertNotIn("engines", text)
 
     def test_repo_answerable_questions_are_gone(self) -> None:
-        accelerate = section(self.body("accelerate"), "Phase 1")
-        self.assertIn("Do not ask for what they already say", accelerate)
-        self.assertNotIn("Wait for both answers", accelerate)
-        deploy = section(self.body("deploy"), "Creating a New Pipeline")
-        self.assertIn("Do not ask about these", deploy)
-        self.assertEqual(deploy.count("AskUserQuestion"), 2, "requirements (only when open) and the write gate")
-        self.assertNotIn("Bash(kg query *)", grants("deploy"))
+        perf = section(self.body("perf"), "Phase 1")
+        self.assertIn("Do not ask for what they already say", perf)
+        self.assertNotIn("Wait for both answers", perf)
+        pipeline = section(self.body("ci-pipeline"), "Creating a New Pipeline")
+        self.assertIn("Do not ask about these", pipeline)
+        self.assertEqual(pipeline.count("AskUserQuestion"), 2, "requirements (only when open) and the write gate")
+        self.assertNotIn("Bash(kg query *)", grants("ci-pipeline"))
         kg = self.body("knowledge-graph")
         self.assertIn("A request that names the action is the answer", kg)
         self.assertEqual(kg.count("AskUserQuestion"), 1)
-        chronicle = section(self.body("chronicle"), "Process")
-        self.assertIn("that is the approval", chronicle)
-        self.assertIn("(Delete / Cancel)", chronicle)
+        remember = section(self.body("remember"), "Process")
+        self.assertIn("that is the approval", remember)
+        self.assertIn("(Delete / Cancel)", remember)
 
     def test_swept_skills_did_not_grow_past_their_caps(self) -> None:
         # Sizes at main d3d5294 for the files that had no cap; the router caps are tested above.
-        ceilings = {"certify": 6595, "ward": 7796, "knowledge-graph": 6448, "statusline": 9610, "accelerate": 5999,
-                    "deploy": 7714, "seal": 8006, "transmute": 8098, "chronicle": 8059, "jira": 8173,
-                    "confluence": 6743, "inscribe": ROUTER_CAP}
+        ceilings = {"check": 6595, "tdd": 7796, "knowledge-graph": 6448, "status-bar": 9610, "perf": 5999,
+                    "ci-pipeline": 7714, "land": 8006, "migrate": 8098, "remember": 8059, "jira": 8173,
+                    "confluence": 6743, "make-skill": ROUTER_CAP}
         self.assertEqual(sorted(ceilings), sorted(self.SWEEP))
         for name, cap in ceilings.items():
             with self.subTest(skill=name):

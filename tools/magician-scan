@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Standalone sentinel CLI — scans project files for security issues.
+# Standalone security-scan CLI — scans project files for security issues.
 # Usage: magician-scan [path]   (defaults to current directory); -h/--help prints the usage text.
 # Exit code: 0 = clean, 1 = issues found, 2 = unknown option or missing path
 

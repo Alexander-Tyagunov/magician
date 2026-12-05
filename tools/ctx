@@ -22,12 +22,12 @@ Commands:
                             runs and no blocked run.
   lessons [--since YYYY-MM-DD]
                             Prints a short "lessons and missteps" Markdown note from the obstacle
-                            log, the closed rows of the review round ledgers, the sentinel ledger
+                            log, the closed rows of the review round ledgers, the security-scan ledger
                             and the project learnings. Reads only; it writes nothing. Text that a
                             tool or an agent wrote is cleaned (control and bidi characters
                             removed) and fenced as data.
 
-Honest limits (see skills/chronicle/references/context-mgmt.md): there is no live token count
+Honest limits (see skills/remember/references/context-mgmt.md): there is no live token count
 through any API, so `pct` is one turn stale; a plugin cannot force, schedule or steer compaction.
 
 Data directory: $MAGICIAN_DATA, else $CLAUDE_PLUGIN_DATA, else ~/.local/share/magician.
@@ -430,7 +430,7 @@ def c_consolidate(a):
         print(f"  {name}: {c} clean / {b} blocked")
     trusted = sorted(n for n, (c, b) in runs.items() if c >= need and b == 0)
     if trusted:
-        print(f"permission suggestions (/almanac step 7) may cover: {', '.join(trusted)}"
+        print(f"permission suggestions (/setup step 7) may cover: {', '.join(trusted)}"
               f" ({need}+ clean runs, none blocked)")
     else:
         print(f"no agent has {need}+ clean runs and no blocked run; suggest no new allow rules")

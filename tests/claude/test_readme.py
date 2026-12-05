@@ -154,6 +154,11 @@ class ReadmeStructureTests(unittest.TestCase):
         for asset in sorted(p for p in folder.iterdir() if p.is_file()):
             rel = asset.relative_to(ROOT).as_posix()
             with self.subTest(asset=rel):
+                if rel == "assets/icon.png":
+                    # The directory icon: scripts/build_directory.py ships it in the edition; the README shows no icon.
+                    self.assertIn('ROOT / "assets" / "icon.png"',
+                                  (ROOT / "scripts" / "build_directory.py").read_text(encoding="utf-8"))
+                    continue
                 self.assertIn(rel, referenced, f"unreferenced asset: {rel}")
 
     def test_headings_are_plain_level_two_or_three(self) -> None:
@@ -293,7 +298,7 @@ class CurrencyTests(unittest.TestCase):
 
     def test_seal_row_says_push_merge_and_staging_prompt(self) -> None:
         table = section(self.readme, "How it works").split("### What skills run without asking", 1)[1]
-        row = next(l for l in table.splitlines() if l.startswith("| `/seal` |"))
+        row = next(l for l in table.splitlines() if l.startswith("| `/land` |"))
         self.assertIn("not pre-approved", row)
         for command in ("git add -A", "git push -u origin HEAD", "gh pr merge"):
             self.assertNotIn(command, row)

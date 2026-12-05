@@ -265,8 +265,8 @@ class MonitorWiringTests(unittest.TestCase):
 
     def test_ci_watch_starts_with_the_deploy_skill(self) -> None:
         (mon,) = [m for m in self.monitors if m["name"] == "ci-watch"]
-        self.assertEqual(mon["when"], "on-skill-invoke:deploy")
-        self.assertTrue((ROOT / "skills" / "deploy" / "SKILL.md").is_file())
+        self.assertEqual(mon["when"], "on-skill-invoke:ci-pipeline")
+        self.assertTrue((ROOT / "skills" / "ci-pipeline" / "SKILL.md").is_file())
         desc = mon["description"]
         self.assertIn("current branch", desc)
         self.assertNotRegex(desc.lower(), r"\bpings? claude\b")

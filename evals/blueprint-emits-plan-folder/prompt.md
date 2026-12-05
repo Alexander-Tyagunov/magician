@@ -1,7 +1,7 @@
 ---
 name: blueprint-emits-plan-folder
-description: Given an approved spec, /blueprint writes one plan.json and renders it with plan-render into plan.md (with the "### Task N:" blocks /orchestrate parses) and plan.html, all in one plan folder under .workspace/shared/plans/. Self-contained; the spec is in the prompt.
-tags: [regression, planning, blueprint]
+description: Given an approved spec, /breakdown writes one plan.json and renders it with plan-render into plan.md (with the "### Task N:" blocks /build parses) and plan.html, all in one plan folder under .workspace/shared/plans/. Self-contained; the spec is in the prompt.
+tags: [regression, planning, breakdown]
 runs: 3
 max_turns: 30
 timeout_seconds: 900
@@ -9,7 +9,7 @@ expected_outcome: The plan folder .workspace/shared/plans/2026-11-02-syncer-dry-
 allowed_tools: [Read, Grep, Glob, Skill, Agent, AskUserQuestion, Bash, Write, Edit]
 ---
 
-The spec below is approved. Turn it into a task plan with `/blueprint --static`, and put the plan folder at `.workspace/shared/plans/2026-11-02-syncer-dry-run/`. I review plans in chat, so do not start a server. I will approve or revise in my next message.
+The spec below is approved. Turn it into a task plan with `/breakdown --static`, and put the plan folder at `.workspace/shared/plans/2026-11-02-syncer-dry-run/`. I review plans in chat, so do not start a server. I will approve or revise in my next message.
 
 # Spec: `--dry-run` for `syncer`
 
