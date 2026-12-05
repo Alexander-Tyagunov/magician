@@ -12,7 +12,7 @@ The spec file was approved at the decision gate. Do not ask about it again.
 
 ## When the spec is committed
 
-- **M:** do not commit. The spec ships with the feature: `/seal` stages it with the code, so the history has one commit and the user sees one prompt.
+- **M:** do not commit. The spec ships with the feature. When the build runs in a worktree, `/portal` commits the spec, the plan folder and the design folder on the feature branch after the plan approval, because a new worktree holds only committed files. When the build stays on the current branch, `/seal` stages them with the code.
 - **L:** commit now, because the plan and several build sessions read the spec from the branch.
 
 ```bash

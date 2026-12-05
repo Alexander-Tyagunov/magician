@@ -26,6 +26,7 @@ Do not ask which direction or which viewports. The user corrects either by sayin
 ## 3. Build one mockup
 
 - **Tokens.** When the app has tokens, import them. When it has none, write `.workspace/shared/design-tokens.css` (primitives plus semantic tokens, with light and dark maps; rules in design-tokens.md) and `.workspace/shared/brand.md` (template in brand-book.md: the three-line direction, the viewports, and a **Guidelines applied** section).
+- **One file, every screen.** The mockup is one HTML file. Each screen the spec names is a section in it, in the order the user meets them, with a heading that names the screen. Build the screens the spec names and no others; a state of a screen (empty, loading, error) is part of that screen's section, not a new screen.
 - **Files.** Write `<design-dir>/screens/v1/mockup.css`, then `<design-dir>/screens/v1/mockup.html` with no `<style>` block. Components use only semantic tokens (`var(--…)`), never a primitive or a raw hex value.
 - **One design, two themes.** Ship a `[data-theme]` light and dark toggle on the same screen.
 - **Responsive.** Mobile-first, with `@media (min-width: …)` for each stated viewport.
@@ -38,7 +39,7 @@ Do not ask which direction or which viewports. The user corrects either by sayin
 - **Artifact:** when the session offers Design artboards, show one artboard per viewport with light and dark side by side; otherwise publish `mockup.html` as a plain artifact page. Give the link. Iterate on disk first, then update the page.
 - **Text:** describe the layout, the token direction, how it adapts across the viewports, and that light and dark share one design.
 
-Then call `AskUserQuestion` with header: "Mockup" and options: **Approve** (this mockup becomes the implementation target), **Show another** (build a second mockup that differs in layout or density for a reason from the brief; this one is kept).
+Then call `AskUserQuestion` with header: "Mockup" and options: **Approve (Recommended)** (the review checklist passed; this mockup becomes the implementation target), **Show another** (build a second mockup that differs in layout or density for a reason from the brief; this one is kept).
 
 End the turn at the call. A free-form "looks good" is approval. Free text is a change request: write `mockup-v2.css` and `mockup-v2.html` (never overwrite), show them, ask again.
 

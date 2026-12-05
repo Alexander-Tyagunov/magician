@@ -19,7 +19,7 @@ One call, after Explore, and only for what is still open.
 
 1. List what you must know to design this: purpose, constraints, success criteria, edge cases.
 2. Strike every item the request, `$ARGUMENTS`, the repository, the preferences or the tool list answers. The stack, the test command, the display surface and the spec path are never questions.
-3. For every item that is cheap to reverse, pick a default and state it in the brief ("Assumed: export is CSV only"). Do not ask it.
+3. For every item that is cheap to reverse, pick a default and write it under the spec's **Assumptions** with the fact it rests on ("Export is CSV only: `reports/` has no other writer"). Do not ask it.
 4. Put what remains in ONE `AskUserQuestion` call: at most 4 questions, each with 2–4 options that exclude each other, a header of 12 characters or fewer, and the recommended option first with "(Recommended)" and a one-clause reason. Each question text cites one fact from Explore: "`api/limits.py` caps anonymous users at 60 requests a minute. Where does the export endpoint belong?"
 5. When nothing remains, make no call and go on.
 
@@ -33,8 +33,9 @@ One approval covers the approach, the architecture and the acceptance criteria. 
 
 **1. Write the spec file** at `.workspace/shared/specs/YYYY-MM-DD-<feature>.md`.
 
-- **M: the Design brief.** Goal; the approaches table; the recommended approach's architecture in a few lines and one sketch; acceptance criteria as checkable bullets; stated assumptions. One screen of text.
-- **L: the Spec.** It opens with the same approaches table and architecture, then requirements, components, error handling and testing strategy.
+- **M: the Design brief.** Goal; the approaches table; the recommended approach's architecture in a few lines and one sketch; acceptance criteria as checkable bullets; the Assumptions list. One screen of text.
+- **L: the Spec.** It opens with the same approaches table and architecture, then requirements, components, error handling, testing strategy and the Assumptions list.
+- **Assumptions, both sizes.** Every product default you chose without asking is one line, with the fact it rests on. This list replaces the questions you did not ask, so leave nothing out of it.
 
 **2. Build the approaches table.** 2–3 approaches that differ in a real way. Criteria in rows, approaches in columns, the recommended approach in the first column. Above the table, one sentence: which one you recommend and why. Use numbers with units for effort and size ("about 2 days", "4 files").
 
@@ -45,6 +46,7 @@ One approval covers the approach, the architecture and the acceptance criteria. 
 - **Screens (companion or artifact page):** write `<design-dir>/screens/v1/approaches.html`. It is the decision screen: the comparison table with a radio in each column head, then the recommended approach's architecture sketch as inline SVG. No script from a CDN. The template is in visual-companion.md. Give the URL or the artifact link and a one-sentence summary per approach.
 - **Text:** print the table and the sketch (a short component list and the main flow) in the chat.
 - **L, and any UI work:** write the screen file even in text mode, and the architecture as code (`architecture.mmd`, convention in architecture.md), so the record outlives the surface that showed it. M work without UI needs only the spec file.
+- **Assumptions, on every surface:** print the Assumptions list in the chat message that carries the question, under the line "Assumed without asking; say so to change any of these:". The user overturns an assumption at this approval, not after the build.
 
 **5. Ask once.** Call `AskUserQuestion` with header: "Design" and one option per approach, the recommended one first:
 
@@ -61,7 +63,7 @@ End the turn at the call. On the next turn, read the answer. On the companion, a
 
 - **The recommended approach, or a free-form "yes":** approved. Go on.
 - **Another approach:** redraw the sketch for it, rewrite the affected sections of the spec file, show it and ask again with that approach first. Write a revision as `approaches-v2.html`. Never overwrite a screen.
-- **Free text:** it is a change request. Apply it, show the result, ask again.
+- **Free text:** it is a change request, also when it overturns an assumption. Apply it, show the result, ask again.
 
 Do not ask about the spec again after this approval, here or in `/manifest`.
 

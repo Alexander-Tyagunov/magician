@@ -11,11 +11,11 @@ Take a verified feature branch through to a merged PR. Push, PR and merge are ir
 
 ## Completion Signal
 
-"Sealed: PR <url> merged as <sha>." Or the state it stopped in: "PR <url> open, waiting for <n> human approval(s)", "Committed locally, nothing pushed". Name a worktree that is still there. Then the one closing line from step 10. No other next step.
+"Sealed: PR <url> merged as <sha>." Or the state it stopped in: "PR <url> open, waiting for <n> human approval(s)", "Committed locally, nothing pushed". Name a worktree that is still there. Then only the closing line from step 10.
 
 ## Pre-flight
 
-Check these yourself. Do not ask the user about them.
+Check these yourself. Do not ask the user.
 
 - `/certify` passed in *this* session, with output you can read in the conversation. **Never ship on stale evidence** ([`lore/verification.md`](../../lore/verification.md)).
 - The `/scrutinize` cycle is complete, or the request says to skip review.
@@ -57,9 +57,9 @@ Update the docs that describe the shipped feature. Keep the edits small: what ch
 
 Never stage everything (`git add -A`, `git add .`). Run one `git add <path>` per entry, and only for a path that exists:
 
-- **The feature's files:** each file this work changed or created, from `git status --porcelain`. Leave out any file the work did not touch.
+- **The feature's files:** each file this work changed or created, from `git status --porcelain`, and no file the work did not touch.
 - **The docs from step 3.**
-- **The M-class documents**, which `/conjure` and `/blueprint` wrote and did not commit: the spec `.workspace/shared/specs/<date>-<feature>.md`, the plan folder `.workspace/shared/plans/<date>-<feature>/`, and the design folder `.workspace/shared/designs/<date>-<feature>/` when it exists. For L work `/conjure` committed the spec, so only the plan folder and later changes remain.
+- **The workspace documents, when the work stayed on the current branch:** the spec `.workspace/shared/specs/<date>-<feature>.md`, the plan folder `.workspace/shared/plans/<date>-<feature>/`, and the design folder `.workspace/shared/designs/<date>-<feature>/`. In a worktree `/portal` committed them: stage only a document the build changed.
 - Never `.workspace/local/`, an `.env` file or a credential file.
 
 ```bash
@@ -80,7 +80,7 @@ Before `git push`, show **one** ship summary:
 - **PR title and body**: the title, plus Summary, Intent, Risk tier, How to revert and Testing from step 6.
 - **Human approvals needed** for the Risk tier (0, 1 or 2), and the merge strategy (`--squash --delete-branch`).
 
-Then call **AskUserQuestion** with header: "Ship" and options: **Ship it** (push, open the PR, and merge when CI is green and the approvals are there), **PR only** (push and open the PR; the user merges), **Cancel** (push nothing). End your turn at the call. A free-form "yes" or "looks good" is **Ship it**. A change request arrives as free text: apply it and show the summary again. A request that already said "ship it" or "open a PR" is the answer: show the summary and go on.
+Then call **AskUserQuestion** with header: "Ship" and options: **Ship it** (commit, push and PR; the merge follows once CI is green and the human approvals exist), **PR only** (push and open the PR; the user merges), **Cancel** (push nothing). End your turn at the call. A free-form "yes" or "looks good" is **Ship it**. A change request arrives as free text: apply it and show the summary again. A request that already said "ship it" or "open a PR" is the answer: show the summary and go on.
 
 ### 5. Push
 ```bash
@@ -89,13 +89,13 @@ git push -u origin HEAD
 
 ### 6. Create PR
 
-Use the title and body shown at the gate. Run `gh pr create` with the body from [references/pr-body.md](references/pr-body.md). The body carries:
+Run `gh pr create` with the title and body shown at the gate ([references/pr-body.md](references/pr-body.md)). The body carries:
 - **Intent** and **Links** (intent, spec and plan paths under `.workspace/shared/`).
 - **Risk tier** (Low / Medium / High, from the project's `REVIEW.md` tiers when present, else `lore/review.md`) and the human approvals it needs.
 - **How to revert** (the exact revert command, flag or down-migration).
 - **Testing.**
 
-### 7. Watch CI (evaluator-optimizer loop)
+### 7. Watch CI
 
 Run `gh pr checks <pr> --watch` with the Bash tool's background option. On a failing check, read `gh run view <id> --log-failed`, fix, commit, push, and watch again until every check is green. Steps, `/goal` and `/loop` pairing, and the unattended rules ([lore/unattended.md](../../lore/unattended.md)): [references/ci-loop.md](references/ci-loop.md).
 
@@ -105,7 +105,7 @@ When reviewers comment: `/scrutinize` processes and fixes them, `/certify` runs 
 
 ### 9. Merge (after **Ship it**, when auto-merge is off)
 
-After **PR only**, skip this step. First run the approval check in [references/pr-body.md](references/pr-body.md#approval-check-before-the-merge-step-9). Merge only when the head commit has the human approvals the Risk tier needs. Otherwise stop and say what is missing.
+After **PR only**, skip this step. **Ship it** approved the commit, the push and the PR. The merge waits for green CI and the human approvals the Risk tier needs on the head commit: Low 0, Medium 1, High 2. An agent's approval never counts. First run the approval check in [references/pr-body.md](references/pr-body.md#approval-check-before-the-merge-step-9). When an approval is missing, do not merge and do not ask: stop in the waiting state of the Completion Signal.
 ```bash
 gh pr merge --squash --delete-branch
 ```
@@ -120,4 +120,4 @@ If `disableGit: true`: skip the gate and the push, PR and merge steps. Commit lo
 
 ## Obstacles
 
-When this skill runs as a dispatched unit and something blocks the work, do not wait for a human. Nobody is there. Do not silently ship a degraded result. Return the Obstacles block from [`lore/obstacles.md`](../../lore/obstacles.md) with whatever you completed. The fields are STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT. Interactively, say the same in prose.
+Dispatched and blocked: nobody is there, so do not wait and do not silently ship a degraded result. Return the Obstacles block from [`lore/obstacles.md`](../../lore/obstacles.md) with what you completed (fields: STATUS, OBSTACLE, BLOCKER, SEVERITY, WORKAROUND, RECURRENCE, SCOPE, NEXT). Interactively, say the same in prose.

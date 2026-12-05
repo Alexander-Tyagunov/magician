@@ -168,7 +168,11 @@ class SkillDefinitionTests(unittest.TestCase):
             "knowledge-graph": ["kg check", 'kg query "auth flow"', "kg stale", "kg refresh", "kg cache stats"],
             "magic": [*SEARCH, "kg check", 'git commit -m "docs: add research findings"'],
             "orchestrate": [*SEARCH, 'kg query "billing"', "kg blast src/billing.ts"],
-            "portal": ["git worktree add ../app-login -b feature/login"],
+            # 5.1.0 A/B item 4: the documents are committed on the feature branch before the worktree
+            # exists, so the switch back, the commit and both forms of `git worktree add` run unprompted.
+            "portal": ['git commit -m "docs: spec and plan for login"',
+                       "git switch -", "git worktree add ../app-login feature/login",
+                       "git worktree add ../app-login -b feature/login"],
             "scrutinize": [*SEARCH, 'kg query "auth"', "kg blast src/auth.ts"],
             "seal": ['git commit -m "feat: login"', 'gh pr create --title "Login" --body "Adds login"',
                      "gh pr checks 42 --watch", "gh run view 99 --log-failed", "gh pr view 42",
@@ -215,7 +219,13 @@ class SkillDefinitionTests(unittest.TestCase):
             "almanac": ["mkdir -p .workspace/../../outside", "git add .workspace/shared/ CLAUDE.md .gitignore -f .env",
                         "git add REVIEW.md -f .env", "git add .claude/skills/", "git add .claude/skills/verify/SKILL.md .env",
                         "git add AGENTS.md -f .env", "git add AGENTS.md .env"],
-            "portal": ["mkdir -p .features/../../outside"],
+            # Staging prompts (one `git add` per document path); a switch to any other branch prompts.
+            "portal": ["mkdir -p .features/../../outside", "git add -A", "git add .",
+                       "git add .workspace/shared/specs/2026-11-01-login.md",
+                       "git add .workspace/shared/plans/2026-11-01-login/ -f .env",
+                       "git switch main", "git switch -c hotfix/login", "git switch -c feature/login",
+                       "git switch -c feature/login --discard-changes", "git switch --discard-changes -",
+                       "git checkout -- .", "git branch -D feature/login", "git worktree remove ../app-login"],
             # The Monitor runs `tail` itself; the skill never pre-approves it, nor the browser opener.
             "blueprint": ["tail -n0 -F .workspace/local/plans/x/state/events.jsonl",
                           "open http://127.0.0.1:51342/magician/app/plan/",

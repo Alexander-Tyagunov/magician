@@ -34,7 +34,7 @@ MD_LINK = re.compile(r"!?\[(?:[^\]\\]|\\.)*\]\(\s*(<[^>\n]*>|[^)\s]+)(?:\s+(?:\"
 MD_REF_DEF = re.compile(r"^ {0,3}\[[^\]]+\]:\s*(<[^>\n]*>|\S+)")
 SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:")
 MAX_FILE = 256 * 1024
-MAX_FILES = 512
+MAX_FILES = 600     # sanity cap for the repository (scripts/gate.sh); the directory's 512 binds the generated edition
 
 
 def fenced_lines(text: str):

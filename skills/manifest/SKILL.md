@@ -43,8 +43,8 @@ Model and effort: the latest model; `medium` for implementation turns, `high` fo
 
 ### Phase 2: Plan (M, L)
 
-8. Run `/blueprint`. Its plan approval is the only plan gate, on the page or in chat, and it carries the branch line (the default from `.workspace` prefs, else a worktree named from the feature; the user says so to stay on the current branch). A rejected plan returns this run to step 7.
-9. After approval, run `/portal <name>` when the approved branch line names a worktree. No question here.
+8. Run `/blueprint`. Its plan approval is the only plan gate, on the page or in chat, and it carries the branch choice: **Approve** builds in a worktree named from the feature, **Approve, stay on this branch** builds here, and the prefs set which one is the default. A rejected plan returns this run to step 7.
+9. **Isolation, no question.** When the approval names a worktree, run `/portal <name>` and pass it the paths of the spec, the plan folder and the design folder. `/portal` commits those documents on `feature/<name>` (`docs: spec and plan for <feature>`) and then creates the worktree from that branch, so the build, the workers and `/seal` find them there. A new worktree holds only committed files. When the work stays on the current branch, do nothing here: the documents are already in place.
 
 ### Phase 3: Build
 
@@ -57,7 +57,7 @@ Model and effort: the latest model; `medium` for implementation turns, `high` fo
 
 ### Phase 5: Ship
 
-13. Run `/seal`. Its ship summary (title, body, branch, what gets pushed) is the only gate before anything leaves the machine. Do not ask about the PR title here. `/seal` stages the spec and plan documents with the feature.
+13. Run `/seal`. Its ship summary (title, body, branch, what gets pushed) is the only gate before anything leaves the machine. Do not ask about the PR title here. In a worktree the spec and plan documents are already committed (step 9); on the current branch `/seal` stages them with the feature.
 
 ## Continuation
 

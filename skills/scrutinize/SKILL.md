@@ -32,7 +32,7 @@ Gates: closing an `Important` finding without a fix. Everything else runs withou
 
 ## Phase 1 — Review
 
-1. **Collect the scope and write the diff once.** `<base>` is the first word of `$ARGUMENTS` when given, otherwise `main`. Run each as its own plain command so it matches the pre-approval:
+1. **Collect the scope and write the diff once.** `<base>` is the first word of `$ARGUMENTS` when given, otherwise `main`. Run each as its own plain command. `git diff` is read-only, so Claude Code does not prompt for it; the redirect in the third line writes a file, so it prompts:
    ```bash
    git diff <base>...HEAD --shortstat
    git diff <base>...HEAD --name-only

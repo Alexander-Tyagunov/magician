@@ -55,7 +55,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 SKILLS = ROOT / "skills"
 
-DEFERRAL_LABELS = ("Revise", "Request changes", "Discuss first", "Different theory",
+DEFERRAL_LABELS = ("Revise", "Request changes", "Change something", "Discuss first", "Different theory",
                    "I'll provide a custom message", "I'll type the paths", "Paths are already in my request")
 INTERNAL_TERMS = ("VISUAL_STRICT", "VISUAL_REFERENCE", "TEXT_ONLY", "DESIGN_ONLY", "surface A", "surface B",
                   "Local companion", "Artboards", "/orchestrate", "/ward")

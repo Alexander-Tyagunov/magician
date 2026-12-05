@@ -19,7 +19,7 @@ State the verdict in one line, then continue: `Medium: 6 files, 1 new endpoint, 
 
 - **XS:** do it. Verify and report.
 - **S:** ground, TDD inline, verify once, report. Ship on request.
-- **M:** one design brief (approaches, the recommended architecture, acceptance criteria, and a mockup when there is UI), then a plan (`plan.md`; the HTML walkthrough on request or above 8 tasks), build, verify, review inline, ship.
+- **M:** one design brief (approaches, the recommended architecture, acceptance criteria, and a mockup when there is UI), then a plan (`plan.md`; the HTML walkthrough on request or above 8 tasks), build, verify, review (inline up to the [fold-first.md](fold-first.md) threshold, lenses above it), ship.
 - **L:** scope and decomposition, spec, plan (live page), build in waves or one Workflow, review, ship.
 
 ## Gate budget
@@ -49,10 +49,10 @@ A skill has only the gates in its rows. A skill with no row has no gate. Classes
 | Skill | Gate | Object | Classes |
 |---|---|---|---|
 | manifest | Scope | scope and decomposition | L |
-| conjure | Design brief | approaches, recommended architecture, acceptance criteria; this is the spec approval | M |
-| conjure | Spec | the spec, which opens with the approaches and the architecture | L |
+| conjure | Design brief | approaches, recommended architecture, acceptance criteria, assumptions; this is the spec approval | M |
+| conjure | Spec | the spec, which opens with the approaches and the architecture and lists the assumptions | L |
 | conjure | Mockup | the UI mockup | M, L (UI) |
-| blueprint | Plan | the plan, with the branch line | M, L |
+| blueprint | Plan | the plan and the branch; options approve (a worktree) or approve and stay on this branch | M, L |
 | seal | Ship summary | push, PR and merge; options ship, PR only or cancel | S, M, L |
 | scrutinize | Close without a fix | one Important finding | any |
 | divine | Post comments | the comments for a PR or MR | any |

@@ -1,8 +1,8 @@
 ---
 name: portal
 description: Creates a git worktree for isolated feature work; respects disableGit. Use to isolate a feature on its own branch.
-allowed-tools: Read, Bash(git worktree add *)
-argument-hint: "[feature-name]"
+allowed-tools: Read, Bash(git switch -), Bash(git commit -m *), Bash(git worktree add *)
+argument-hint: "[feature-name] [spec, plan and design paths]"
 ---
 
 # /portal — Git Worktree Isolation
@@ -15,13 +15,25 @@ Read `.workspace/local/prefs.md` for `disableGit: true`. If set, skip all git op
 
 ## Process (git mode)
 
-1. **Get the name without asking.** Use `$ARGUMENTS` when it is non-empty. Otherwise take the feature name from the approved plan or spec of this session, else derive a kebab-case name from the request. Say the name in the confirmation line; the user renames by saying so.
-2. **Create worktree** (one plain command, so it matches this skill's pre-approval):
+1. **Get the name without asking.** Use the first word of `$ARGUMENTS` when it is non-empty. Otherwise take the feature name from the approved plan or spec of this session, else derive a kebab-case name from the request. Say the name in the confirmation line; the user renames by saying so.
+2. **Find the feature's documents.** A new worktree holds only committed files, and `/conjure` and `/blueprint` leave the spec, the plan folder and the design folder uncommitted. Take their paths from `$ARGUMENTS`, else from this session, else the entries for this feature under `.workspace/shared/specs/`, `.workspace/shared/plans/` and `.workspace/shared/designs/`. Run `git status --porcelain -- <paths>`. No path, or empty output, means nothing to carry: go to step 4.
+3. **Commit the documents on the feature branch, then come back.** Run `git diff --cached --name-only` first. When it lists a file, stop and say so: this commit must hold the documents only. Then run each line as its own plain command, so it matches this skill's pre-approval:
+   ```bash
+   git switch -c feature/<name>
+   git add <spec path>
+   git add <plan folder>
+   git add <design folder>
+   git commit -m "docs: spec and plan for <feature>"
+   git switch -
+   git worktree add ../<repo-name>-<name> feature/<name>
+   ```
+   Run one `git add` per path that exists, and stage nothing else. `git switch -c` and `git add` are not pre-approved, so Claude Code asks for each one. Other uncommitted work travels to the new branch and back with the two switches and stays uncommitted. The documents now live on `feature/<name>` only; nothing is copied. When `git switch -c` fails (the branch exists), nothing changed: report it and stop. When a later command fails or the user declines a `git add`, run `git switch -` so the user is back on the starting branch, then report it and stop. Then go to step 5.
+4. **Create the worktree with a new branch**, when step 2 found nothing to carry:
    ```bash
    git worktree add ../<repo-name>-<name> -b feature/<name>
    ```
-3. **Workspace files** — tracked files (`.workspace/shared/`) come with the branch; gitignored ones such as `.workspace/local/prefs.md` don't. Worktrees that Claude Code creates itself (`claude --worktree`, subagent worktree isolation) copy the gitignored files listed in a `.worktreeinclude` file at the repo root, so listing `.workspace/local/prefs.md` there is a useful tip for the user. For this plain `git worktree add`, copy any local file the new worktree needs (that copy goes through the normal permission prompt).
-4. **Confirm** the new worktree path and branch to the user in one line.
+5. **Workspace files** — tracked files (`.workspace/shared/`) come with the branch; gitignored ones such as `.workspace/local/prefs.md` don't. Worktrees that Claude Code creates itself (`claude --worktree`, subagent worktree isolation) copy the gitignored files listed in a `.worktreeinclude` file at the repo root, so listing `.workspace/local/prefs.md` there is a useful tip for the user. For this plain `git worktree add`, copy any local file the new worktree needs (that copy goes through the normal permission prompt).
+6. **Confirm** the new worktree path and branch to the user in one line, and name the documents commit when step 3 made one. The build continues in the worktree and reads the spec and plan there.
 
 ## Alternatives at agent scale
 
@@ -29,7 +41,7 @@ Pick the lightest isolation that fits. Feature-detect each one. Do not ask the u
 
 - **`claude --worktree <name>`.** Use it when `claude --help` lists `--worktree`. It starts a new session in its own worktree and copies the files listed in `.worktreeinclude`. Tell the user the command. Do not run it from this session.
 - **Agent `isolation: worktree`.** Use it for a dispatched subagent that edits files in parallel with others. Set it in the agent's frontmatter or in the `Agent` call when the tool accepts it. Claude Code removes the worktree when the agent made no change.
-- **`git sparse-checkout` in a monorepo.** Use it when the repository has more than about 10,000 tracked files and the feature touches one or two packages. After step 2, run `git -C ../<repo-name>-<name> sparse-checkout set --cone <package-dirs>`. That command is not pre-approved, so it prompts. Add the shared config folders the build needs.
+- **`git sparse-checkout` in a monorepo.** Use it when the repository has more than about 10,000 tracked files and the feature touches one or two packages. After the worktree exists, run `git -C ../<repo-name>-<name> sparse-checkout set --cone <package-dirs>`. That command is not pre-approved, so it prompts. Add the shared config folders the build needs.
 - **Plain `git worktree add`.** Use it in every other case (the process above).
 
 Keep each change small and state its intent in the branch name and the first commit ([lore/git.md](../../lore/git.md)).

@@ -755,8 +755,9 @@ class LensSummaryTests(unittest.TestCase):
             res = subprocess.run(["bash", str(script), "--dry-run", "--out", tmp], capture_output=True,
                                  text=True, timeout=120, env={**os.environ, "TMPDIR": tmp})
             self.assertEqual(res.returncode, 0, res.stderr)
-            self.assertIn("on haiku", res.stdout)
-            self.assertIn("on sonnet", res.stdout)
+            # Full model ids: a short alias such as `haiku` is refused on some accounts (C14).
+            self.assertIn("on claude-haiku-5-5", res.stdout)
+            self.assertIn("on claude-sonnet-5-5", res.stdout)
             self.assertIn("--tag lens-ab", res.stdout.replace("  ", " "))
             self.assertNotIn("results/", res.stdout.replace(tmp, ""))
 

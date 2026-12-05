@@ -20,7 +20,7 @@ A question costs the user a turn. Ask only when the answer changes what you do a
 
 ## No deferral options
 
-An option whose only effect is "I will type more next turn" gives no information. Do not offer these labels: "Revise", "Request changes", "Discuss first", "Different theory", "I'll provide a custom message", "I'll type the paths", "Paths are already in my request". Offer a concrete alternative, or offer none and let the user type.
+An option whose only effect is "I will type more next turn" gives no information. Do not offer these labels: "Revise", "Request changes", "Change something", "Discuss first", "Different theory", "I'll provide a custom message", "I'll type the paths", "Paths are already in my request". Offer a concrete alternative, or offer none and let the user type.
 
 ## No internal vocabulary
 

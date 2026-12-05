@@ -103,6 +103,34 @@ class TestSealPrBody(unittest.TestCase):
         self.assertIn("agent's approval never counts", self.body)
         self.assertIn("binds to one commit", self.body)
 
+    def test_merge_waits_for_the_human_approvals_of_the_risk_tier(self) -> None:
+        # 5.1.0 A/B item 13: the blind judge saw no event that held the merge. "Ship it" approves the
+        # commit, the push and the PR; the merge is an explicit wait, never a question.
+        gate = self.skill.split("### Ship-summary gate", 1)[1].split("\n### ", 1)[0]
+        self.assertRegex(gate, r"\*\*Ship it\*\* \(commit, push and PR; the merge follows once CI is green "
+                               r"and the human approvals exist\)")
+        merge = self.skill.split("### 9. Merge", 1)[1].split("\n### ", 1)[0]
+        wait, command = merge.split("```bash", 1)
+        self.assertIn("gh pr merge", command)
+        for needle in ("**Ship it** approved the commit, the push and the PR", "The merge waits for green CI",
+                       "on the head commit", "Low 0, Medium 1, High 2", "agent's approval never counts",
+                       "approval check", "do not merge and do not ask", "waiting state of the Completion Signal"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, wait)
+        self.assertNotIn("AskUserQuestion", merge)
+        self.assertEqual(self.skill.count("AskUserQuestion"), 2, "frontmatter grant and the one ship gate")
+        signal = self.skill.split("## Completion Signal", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("waiting for <n> human approval(s)", signal)
+        check = self.body.split("## Approval check before the merge", 1)[1].split("\n## ", 1)[0]
+        for needle in ("a wait, not a question", "Do not ask the user to approve the merge",
+                       "approved the commit, the push and the PR", "does not replace a missing approval",
+                       "A bot or app account never counts"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, check)
+        lore = read("lore/review.md")
+        self.assertIn("Human approvals per risk tier: Low 0, Medium 1, High 2", lore)
+        self.assertIn("An agent's approval never counts as a human approval", lore)
+
     def test_gate_summary_lists_the_new_lines(self) -> None:
         self.assertRegex(self.skill, r"PR title and body\*\*:[^\n]*Risk tier[^\n]*How to revert")
 
@@ -393,9 +421,17 @@ class TestSpineFlow(unittest.TestCase):
                     with self.subTest(long=name):
                         self.assertRegex("\n".join(text.splitlines()[:8]), r"Contents:")
 
-    def test_blueprint_gate_is_approve_or_change(self) -> None:
+    def test_blueprint_gate_is_approve_in_a_worktree_or_on_this_branch(self) -> None:
+        # 5.1.0 A/B item 9: "Change something" was a deferral label; a change request is free text.
         text = read("skills/blueprint/SKILL.md")
-        self.assertRegex(text, r"options: \*\*Approve\*\* \([^)]*\), \*\*Change something\*\* \(")
+        self.assertRegex(text, r"options: \*\*Approve\*\* \([^)]*worktree[^)]*\), "
+                               r"\*\*Approve, stay on this branch\*\* \(")
+        self.assertNotIn("Change something", text)
+        self.assertIn("Change something", read("lore/questions.md").split("## No deferral options", 1)[1])
+        self.assertRegex(text, r"Read `\.workspace/local/prefs\.md` first")
+        self.assertRegex(text, r"put \*\*Approve, stay on this branch\*\* first")
+        self.assertIn("Free text is the change request", text)
+        self.assertRegex(read("lore/gates.md"), r"(?m)^\| blueprint \| Plan \|[^\n]*worktree[^\n]*stay on this branch")
         self.assertIn("Do not ask which engine", text)
         self.assertIn("more than 8 tasks", text)
         self.assertIn("Say so to stay on the current branch", text)
@@ -441,6 +477,91 @@ class TestSpineFlow(unittest.TestCase):
                 self.assertNotIn("`Task`", text)
 
 
+class TestSimulationFixes(unittest.TestCase):
+    """5.1.0: defects the blind A/B simulation found in the new skill text (fix list items 1-15)."""
+
+    def test_decision_record_is_graded_after_the_approval(self) -> None:  # item 1
+        claim = next(l for l in read("skills/conjure/references/rubric.md").splitlines() if l.startswith("7. "))
+        self.assertIn("written after the approval", claim)
+        self.assertIn("not before the decision gate", claim)
+        self.assertIn("after the approval", read("skills/conjure/references/gates.md").split("## Decision record", 1)[1])
+
+    def test_weave_and_manifest_agree_on_an_approved_plan(self) -> None:  # item 2
+        weave = read("skills/weave/SKILL.md")
+        when = weave.split("## When to use", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("existing blueprint", when)
+        self.assertRegex(when, r"approved plan with many similar units runs here")
+        self.assertRegex(read("skills/manifest/SKILL.md"), r"many similar units, use `/weave` on the plan folder")
+
+    def test_scrutinize_claims_no_pre_approval_for_git_diff(self) -> None:  # item 3
+        text = read("skills/scrutinize/SKILL.md")
+        front, body = text.split("---", 2)[1:]
+        self.assertNotIn("git diff", front, "read-only git needs no grant, and a redirect must not get one")
+        step = body.split("1. **Collect the scope", 1)[1].split("\n2. ", 1)[0]
+        self.assertNotIn("matches the pre-approval", step)
+        self.assertRegex(step, r"`git diff` is read-only[^\n]*the redirect[^\n]*prompts")
+
+    def test_one_mockup_file_holds_every_screen_the_spec_names(self) -> None:  # items 5 and 15
+        self.assertRegex(read("skills/conjure/SKILL.md"), r"ONE mockup file[^\n]*each screen the spec names is a section")
+        ui = read("skills/conjure/references/ui-design.md")
+        self.assertRegex(ui, r"\*\*One file, every screen\.\*\*[^\n]*section[^\n]*no others")
+        self.assertRegex(ui, r'header: "Mockup" and options: \*\*Approve \(Recommended\)\*\* \(')
+
+    def test_plan_script_review_runs_in_the_callers_review_phase(self) -> None:  # item 6
+        gate = read("skills/weave/SKILL.md").split("<HARD-GATE>", 1)[1].split("</HARD-GATE>", 1)[0]
+        four = next(l for l in gate.splitlines() if l.startswith("4. "))
+        self.assertRegex(four, r"`plan\.workflow\.js` has one implement agent per step[^\n]*caller's review phase")
+
+    def test_blueprint_maps_files_inline(self) -> None:  # item 8
+        text = read("skills/blueprint/SKILL.md")
+        step = text.split("\n2. ", 1)[1].split("\n3. ", 1)[0]
+        self.assertIn("inline", step)
+        self.assertIn("lore/fold-first.md", step)
+        self.assertNotRegex(step, r"delegate|`Plan` agent")
+        self.assertNotRegex(text.split("---", 2)[1], r"\bAgent\b")
+
+    def test_orchestrate_stage_two_follows_fold_first(self) -> None:  # item 10
+        loop = read("skills/orchestrate/SKILL.md").split("## Per-task quality loop", 1)[1].split("\n## ", 1)[0]
+        stage = next(l for l in loop.splitlines() if l.startswith("3. **Stage 2"))
+        self.assertNotIn("Prefer a fresh reviewer", stage)
+        self.assertRegex(stage, r"inline when the task's diff is within the fold-first threshold\. Above it, "
+                                r"dispatch a fresh `magician:reviewer`")
+
+    def test_gates_lore_names_the_review_dispatch_for_medium_work(self) -> None:  # item 11
+        path = read("lore/gates.md").split("## The smallest sufficient path", 1)[1].split("\n## ", 1)[0]
+        medium = next(l for l in path.splitlines() if l.startswith("- **M:**"))
+        self.assertNotIn("review inline,", medium)
+        self.assertRegex(medium, r"review \(inline up to the \[fold-first\.md\]\(fold-first\.md\) threshold, lenses above it\)")
+
+    def test_assumptions_are_listed_and_shown_at_the_approval(self) -> None:  # item 14
+        fmt = read("skills/conjure/references/spec-format.md")
+        self.assertEqual(fmt.count("\n## Assumptions\n- <a product default you chose instead of asking>: "
+                                   "<the fact it rests on>\n"), 2, "the Design brief and the Spec both carry the list")
+        rules = fmt.split("## Assumptions (both sizes)", 1)[1].split("\n## ", 1)[0]
+        for needle in ("every product decision this session made without asking", "the fact it rests on",
+                       "`none`", "overturn any line there", "change request"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, rules)
+        claim = next(l for l in read("skills/conjure/references/rubric.md").splitlines() if l.startswith("9. "))
+        self.assertRegex(claim, r"\*\*Assumptions\*\* lists every product default[^\n]*the fact it rests on")
+        self.assertIn("The approval shows the assumptions; any of them can be overturned there.",
+                      read("skills/conjure/SKILL.md"))
+        gate = read("skills/conjure/references/gates.md").split("## Decision gate", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("print the Assumptions list in the chat message that carries the question", gate)
+        self.assertIn("also when it overturns an assumption", gate)
+        clarify = read("skills/conjure/references/gates.md").split("## Clarify", 1)[1].split("\n## ", 1)[0]
+        self.assertEqual(clarify.count("AskUserQuestion"), 1, "the list adds no question")
+        for row in ("Design brief", "Spec"):
+            with self.subTest(row=row):
+                self.assertRegex(read("lore/gates.md"), rf"(?m)^\| conjure \| {row} \|[^\n]*assumptions")
+
+    def test_unravel_does_not_ask_about_the_commit(self) -> None:  # item 15
+        step = next(l for l in read("skills/unravel/SKILL.md").splitlines() if l.startswith("12. "))
+        self.assertIn("Commit only when the request asks for it", step)
+        self.assertIn("Do not ask whether to commit", step)
+        self.assertNotIn("header: \"Commit\"", read("skills/unravel/SKILL.md"))
+
+
 class TestSurfaces(unittest.TestCase):
     """N12 portal alternatives, N16 dating and the Dashboard offer."""
 
@@ -449,8 +570,45 @@ class TestSurfaces(unittest.TestCase):
         for needle in ("claude --worktree", "isolation: worktree", "git sparse-checkout", "sparse-checkout set --cone"):
             with self.subTest(needle=needle):
                 self.assertIn(needle, text)
-        self.assertEqual(read("skills/portal/SKILL.md").split("---", 2)[1].count("Bash("), 1,
-                         "portal grants stay at the single worktree command")
+        front = read("skills/portal/SKILL.md").split("---", 2)[1]
+        self.assertEqual(sorted(re.findall(r"Bash\(([^)]*)\)", front)),
+                         ["git commit -m *", "git switch -", "git worktree add *"],
+                         "portal pre-approves only the commands of its commit-then-worktree sequence")
+
+    def test_worktree_gets_the_documents_by_a_commit_on_the_feature_branch(self) -> None:
+        # 5.1.0 A/B item 4: M documents are uncommitted, and a new worktree holds only committed files.
+        portal = read("skills/portal/SKILL.md")
+        block = next(b for b in re.findall(r"(?s)```bash\n(.*?)```", portal) if "git switch -c" in b)
+        lines = [l.strip() for l in block.strip().splitlines()]
+        self.assertEqual(lines[0], "git switch -c feature/<name>")
+        self.assertEqual(lines[-3:], ['git commit -m "docs: spec and plan for <feature>"', "git switch -",
+                                      "git worktree add ../<repo-name>-<name> feature/<name>"])
+        self.assertTrue(all(l.startswith("git add <") for l in lines[1:-3]), "one git add per document path")
+        self.assertNotRegex(block, r"git add (-A|\.|-u)|\bcp\b")
+        for needle in (".workspace/shared/specs/", ".workspace/shared/plans/", ".workspace/shared/designs/",
+                       "git status --porcelain -- <paths>", "git diff --cached --name-only", "nothing is copied",
+                       "`git switch -c` and `git add` are not pre-approved"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, portal)
+        self.assertIn("-b feature/<name>", portal, "with no documents the one-command form stays")
+        manifest = read("skills/manifest/SKILL.md")
+        step9 = manifest.split("\n9. ", 1)[1].split("\n\n", 1)[0]
+        for needle in ("/portal <name>", "spec", "plan folder", "design folder", "docs: spec and plan for <feature>",
+                       "stays on the current branch, do nothing"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, step9)
+        self.assertNotIn("AskUserQuestion", step9)
+        for name in ("blueprint", "orchestrate", "weave"):
+            with self.subTest(skill=name):
+                text = read(f"skills/{name}/SKILL.md")
+                self.assertIn(".workspace/shared/", text)
+                self.assertRegex(text, r"worktree holds only committed files[^\n]*/portal")
+        step4 = read("skills/seal/SKILL.md").split("### 4. Stage by path", 1)[1].split("\n### ", 1)[0]
+        self.assertRegex(step4, r"stayed on the current branch")
+        self.assertRegex(step4, r"In a worktree `/portal` (already )?committed them")
+        self.assertNotIn("did not commit", step4)
+        after = read("skills/conjure/references/after-approval.md")
+        self.assertRegex(after, r"\*\*M:\*\* do not commit[^\n]*`/portal` commits[^\n]*`/seal` stages")
 
     def test_design_mode_dates(self) -> None:
         text = read("skills/conjure/references/design-mode.md")

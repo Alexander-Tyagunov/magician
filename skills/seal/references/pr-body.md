@@ -50,7 +50,8 @@ gh pr view <pr> --json headRefOid,reviewDecision,latestReviews --jq '.headRefOid
 
 1. Count the approvals with `on_head: true` from human accounts. A bot or app account never counts: a login that ends in `[bot]`, a CI or agent account, or an approval this session posted.
 2. Compare the count with the human approvals the PR body's Risk tier needs.
-3. When the count is short, or `decision` is `CHANGES_REQUESTED`, do not merge. Stop and say which approvals are missing and on which commit. "Ship it" at the ship-summary gate does not replace a missing approval.
+3. When the count is short, or `decision` is `CHANGES_REQUESTED`, do not merge. Stop and say which approvals are missing and on which commit. "Ship it" at the ship-summary gate approved the commit, the push and the PR. It does not replace a missing approval.
+4. A missing approval is a wait, not a question. Do not ask the user to approve the merge in the chat, and do not ask again at the gate. End with "PR <url> open, waiting for <n> human approval(s) on <sha>". The merge runs when `/seal` is called again and the check passes.
 
 ## Risky changes
 

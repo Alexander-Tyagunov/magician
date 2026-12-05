@@ -152,7 +152,7 @@ magician adds no permission rules and doesn't change your permission mode. Each 
 | `/seal` | `git commit -m` with any further arguments, `gh pr create`, and edits to `CLAUDE.md` and `README.md`. Staging, the push and the merge are not pre-approved: Claude Code asks for each. It shows one summary and asks before the first push, pull request or merge |
 | `/almanac` | `git add .workspace/shared/ CLAUDE.md .gitignore` exactly, the files it sets up, and `git add` of exactly `AGENTS.md`, `REVIEW.md`, `.claude/skills/verify/SKILL.md` and `.claude/skills/simplify/SKILL.md`, the files its instructions and review steps write after you choose them. `/autopsy`, `/conjure`, `/inscribe` and `/magic` ask before staging the file they wrote |
 | `/almanac`, `/autopsy`, `/conjure`, `/inscribe`, `/magic` | `git commit -m` with any message and any further arguments, such as `-a`, `--amend` or `--no-verify` |
-| `/portal` | `git worktree add` with any arguments |
+| `/portal` | `git worktree add` with any arguments, `git commit -m` for the feature's spec and plan on its own branch, `git switch -` back. Creating the branch and each `git add` prompt |
 | `/sentinel` | Dependency auditors in report mode only: `npm audit`, `pip-audit`, `safety check`, `govulncheck ./...` and `cargo audit` |
 | `/deploy` | Edits to CI configuration in `.github/workflows/`, `.gitlab-ci.yml` and `.circleci/` |
 | `/conjure` | Starting and stopping its local preview server. Opening the preview in your browser, drawing `/design` artboards, rendering a diagram with `mmdc` and running its screenshot diff all ask first. It never runs `/design-sync` |

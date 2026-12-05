@@ -30,7 +30,7 @@ Recommended: <approach A>, because <one sentence>.
 - <a bullet a test or a manual check can prove>
 
 ## Assumptions
-- <a default you chose instead of asking, or "none">
+- <a product default you chose instead of asking>: <the fact it rests on>
 ```
 
 ## L: the Spec
@@ -64,8 +64,17 @@ The same opening, then the detail a multi-session build needs.
 <the test command or framework the project already uses, and what is covered>
 
 ## Assumptions
-- <a default you chose instead of asking, or "none">
+- <a product default you chose instead of asking>: <the fact it rests on>
 ```
+
+## Assumptions (both sizes)
+
+The list holds every product decision this session made without asking: a default from the Clarify step, and any behaviour the request left open that you settled yourself (which columns an export has, when a shared link expires, how often a schedule runs).
+
+- One line per decision, with the fact it rests on: "Shared links expire after 7 days: `auth/session.ts` uses the same lifetime."
+- Leave out what the request or the repository already settles. That is a fact, not an assumption.
+- Write the one line `none` when you chose nothing.
+- The decision gate shows the list with the brief or the spec, so the user can overturn any line there. An overturned line is a change request: update the spec and ask the gate again.
 
 ## Design Artifacts (added after the mockup gate, both sizes)
 
