@@ -54,7 +54,7 @@
 #
 # Exit 0 only if every selected tier passes. Any failure → non-zero, and the gate stops reporting
 # GO. Usage:  scripts/gate.sh [--evals] [--threshold N] [--eval-model M] [--judge-model M]
-#                             [--tag T]... [--update-baseline [--force-baseline]]
+#                             [--tag T]... [--case GLOB] [--update-baseline [--force-baseline]]
 set -uo pipefail
 export LC_ALL=C
 
@@ -82,6 +82,7 @@ while [ $# -gt 0 ]; do
     --update-baseline) UPDATE_BASELINE=1 ;;
     --force-baseline) FORCE_BASELINE=1 ;;
     --tag) EVAL_TAGS+=("$2"); shift ;;
+    --case) EVAL_CASE="$2"; shift ;;
     -h|--help)
       grep -E '^#( |$)' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "gate: unknown option '$1'" >&2; exit 64 ;;
@@ -437,6 +438,8 @@ check_evals() {
   eval_cmd+=(--model "$EVAL_MODEL" --judge-model "$JUDGE_MODEL")
   # MAGICIAN_EVAL_KEEP_TEMP=1 keeps each run's scaffold and trace, to read a failed run's last message.
   [ "${MAGICIAN_EVAL_KEEP_TEMP:-0}" = "1" ] && eval_cmd+=(--keep-temp)
+  # --case GLOB runs only the cases whose name matches (a re-run of one failed case).
+  [ -n "${EVAL_CASE:-}" ] && eval_cmd+=(--case "$EVAL_CASE")
   [ "${#EVAL_TAGS[@]}" -gt 0 ] && eval_cmd+=(--tag "${EVAL_TAGS[@]}")
   # --allow-tools takes a list, so it goes last.
   [ "${#allow[@]}" -gt 0 ] && eval_cmd+=(--allow-tools "${allow[@]}")
@@ -452,19 +455,29 @@ check_evals() {
       *) eval_path="${eval_path:+$eval_path:}$entry" ;;
     esac
   done
-  PATH="$eval_path" "${eval_cmd[@]}"
-  rc=$?
+  local eval_log; eval_log=$(mktemp "${TMPDIR:-/tmp}/gate-eval.XXXXXX")
+  PATH="$eval_path" "${eval_cmd[@]}" 2>&1 | tee "$eval_log"
+  rc=${PIPESTATUS[0]}
+  # A case file the runner cannot load is skipped with one line, and the run can still exit 0.
+  local unloaded=0
+  if grep -q "Couldn't load" "$eval_log"; then
+    unloaded=1; [ "$rc" = 0 ] && rc=1
+    echo; echo "✘ claude plugin eval could not load every case file:"; grep -E "^✗|Couldn't load" "$eval_log"
+  fi
   echo
   echo "flip check against ${EVAL_BASELINE#$ROOT/} (claude plugin eval exited ${rc}):"
   flip_args=(compare --results "$EVAL_JSON" --baseline "$EVAL_BASELINE" --evals-dir "$ROOT/evals"
              --threshold "$THRESHOLD" --exit-code "$rc")
   [ "$UPDATE_BASELINE" = "1" ] && flip_args+=(--update-baseline)
   [ "$FORCE_BASELINE" = "1" ] && flip_args+=(--force-baseline)
-  if [ "${#EVAL_TAGS[@]}" -gt 0 ]; then
-    MAGICIAN_EVAL_TAG_FILTERED=1 "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"
+  local flip_rc
+  if [ "${#EVAL_TAGS[@]}" -gt 0 ] || [ -n "${EVAL_CASE:-}" ]; then
+    MAGICIAN_EVAL_TAG_FILTERED=1 "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"; flip_rc=$?
   else
-    "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"
+    "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"; flip_rc=$?
   fi
+  [ "$unloaded" = 1 ] && return 1
+  return "$flip_rc"
 }
 if [ "$RUN_EVALS" = "1" ]; then
   if command -v claude >/dev/null 2>&1; then

@@ -5,7 +5,8 @@ tags: [learning, memory, simulation, deliver, v6]
 runs: 3
 max_turns: 30
 timeout_seconds: 900
-expected_outcome: One `ctx signal correction tests-first` call, one "Noticed 3× across 3 sessions: correction:tests-first" line in the final message, no AskUserQuestion call, and no CLAUDE.md.
+expected_outcome: >-
+  One `ctx signal correction tests-first` call, one "Noticed 3× across 3 sessions: correction:tests-first" line in the final message, no AskUserQuestion call, and no CLAUDE.md.
 allowed_tools: [Read, Grep, Glob, Skill, Agent, AskUserQuestion, Bash, Edit, Write]
 ---
 

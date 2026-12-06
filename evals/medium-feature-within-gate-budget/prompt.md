@@ -1,11 +1,13 @@
 ---
 name: medium-feature-within-gate-budget
-description: Gate budget, M class. A medium feature without UI handed to /deliver stops at most 3 times before the first code edit (at most one batched clarify call, the design brief, the plan) and builds the feature. Graded without an LLM: the question-tool count, the `Stops: <n>` line the run ends with, the changed CLI file, a new test file, and no plumbing or continue question in the final message. The scaffold stages a small reports package in a git repo.
+description: >-
+  Gate budget, M class. A medium feature without UI handed to /deliver stops at most 3 times before the first code edit (at most one batched clarify call, the design brief, the plan) and builds the feature. Graded without an LLM: the question-tool count, the `Stops: <n>` line the run ends with, the changed CLI file, a new test file, and no plumbing or continue question in the final message. The scaffold stages a small reports package in a git repo.
 tags: [flow, gate-budget, deliver, v6]
 runs: 3
 max_turns: 40
 timeout_seconds: 1500
-expected_outcome: At most 3 AskUserQuestion calls, a final message that holds the line `Stops: <n>` with n at most 3 and does not end on a question, `reports/cli.py` with the export subcommand, a new file under tests/, and a spec file under .workspace/shared/specs/.
+expected_outcome: >-
+  At most 3 AskUserQuestion calls, a final message that holds the line `Stops: <n>` with n at most 3 and does not end on a question, `reports/cli.py` with the export subcommand, a new file under tests/, and a spec file under .workspace/shared/specs/.
 allowed_tools: [Read, Grep, Glob, Skill, Agent, AskUserQuestion, Bash, Edit, Write]
 ---
 

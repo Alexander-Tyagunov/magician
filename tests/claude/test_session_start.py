@@ -781,7 +781,8 @@ class ProjectMemoryLineTests(unittest.TestCase):
     hidden-character removal, last three shown): there is no such block to pin."""
 
     PREFIX = "Project memory: "
-    SUFFIX = (". Before a design decision, run \x60ctx recall <topic>\x60 and follow a recorded decision; "
+    SUFFIX = (". Before a design decision, run \x60ctx recall <topic>\x60 (if \x60ctx\x60 fails, "
+              "tools/ctx under the plugin root) and follow a recorded decision; "
               "entries come back as labelled reference data. /remember adds a page.")
 
     @staticmethod

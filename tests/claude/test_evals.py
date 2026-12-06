@@ -942,3 +942,28 @@ class ExplainJudgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FrontmatterIsRealYamlTests(unittest.TestCase):
+    """Three cases never loaded in any paid run: a plain value with ": " inside, or one that starts
+    with a backtick, is not YAML, and `claude plugin eval` skips the file with one line of output.
+    The repo's own reader is lenient, so this test uses a real parser when one is installed."""
+
+    def test_every_prompt_frontmatter_parses_as_yaml(self) -> None:
+        try:
+            import yaml
+        except ImportError:
+            self.skipTest("PyYAML is not installed")
+        root = Path(__file__).resolve().parents[2] / "evals"
+        cases = sorted(root.glob("*/prompt.md"))
+        self.assertGreaterEqual(len(cases), 20)
+        for path in cases:
+            with self.subTest(case=path.parent.name):
+                head = path.read_text(encoding="utf-8").split("\n---\n", 1)[0][4:]
+                data = yaml.safe_load(head)
+                for key in ("name", "description", "expected_outcome"):
+                    self.assertIsInstance(data.get(key), str, key)
+
+    def test_the_gate_fails_when_a_case_file_does_not_load(self) -> None:
+        src = (Path(__file__).resolve().parents[2] / "scripts" / "gate.sh").read_text(encoding="utf-8")
+        self.assertIn("Couldn't load", src)
