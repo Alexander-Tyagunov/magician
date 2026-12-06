@@ -435,11 +435,24 @@ check_evals() {
   eval_cmd=(claude plugin eval "$ROOT" --trust-plugin --json "$EVAL_JSON" --threshold "$THRESHOLD"
             --no-publish --max-cost-usd "${MAGICIAN_EVAL_MAX_COST:-20}" --ablation "$ablation" --scaffold)
   eval_cmd+=(--model "$EVAL_MODEL" --judge-model "$JUDGE_MODEL")
+  # MAGICIAN_EVAL_KEEP_TEMP=1 keeps each run's scaffold and trace, to read a failed run's last message.
+  [ "${MAGICIAN_EVAL_KEEP_TEMP:-0}" = "1" ] && eval_cmd+=(--keep-temp)
   [ "${#EVAL_TAGS[@]}" -gt 0 ] && eval_cmd+=(--tag "${EVAL_TAGS[@]}")
   # --allow-tools takes a list, so it goes last.
   [ "${#allow[@]}" -gt 0 ] && eval_cmd+=(--allow-tools "${allow[@]}")
   rm -f "$EVAL_JSON"
-  "${eval_cmd[@]}"
+  # An installed magician puts its own launcher folder on PATH (tools-path hook). An eval child would
+  # then run that copy's ctx, kg and the rest, not the tree under test, and the eval sandbox cannot even
+  # read it: every tool call failed and the case measured nothing. Drop those entries for the eval.
+  local eval_path="" entry rest="$PATH:"
+  while [ -n "$rest" ]; do
+    entry=${rest%%:*}; rest=${rest#*:}
+    case "$entry" in
+      */plugins/data/magician*|*/plugins/cache/*magician*) ;;
+      *) eval_path="${eval_path:+$eval_path:}$entry" ;;
+    esac
+  done
+  PATH="$eval_path" "${eval_cmd[@]}"
   rc=$?
   echo
   echo "flip check against ${EVAL_BASELINE#$ROOT/} (claude plugin eval exited ${rc}):"

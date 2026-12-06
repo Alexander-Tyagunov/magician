@@ -72,7 +72,8 @@ Try to refute every Critical and High finding against the code and the intent, i
 ## Phase 4 — Report
 
 Deduplicate and rank, then follow [report-format.md](references/report-format.md). The contract:
-- The first line under the heading is the count line, plain, in this order: `N Important, N Nit, N Pre-existing; N fixed, N closed with reason.` Count it from the list you write.
+- The first line under the heading is the count line, plain, in this order: `N Important, N Nit, N Pre-existing; N fixed, N closed with reason.`
+- Line two is the depth clause above.
 - Every finding line starts with its tag (`**[Important]**`, `**[Nit]**`, `**[Pre-existing]**`) and cites `file:line`, never a bare file, with impact and fix.
 - A refuted candidate goes only under Dropped. The closing signal repeats the count line; it never replaces it.
 
