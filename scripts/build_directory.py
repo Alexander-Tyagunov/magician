@@ -676,11 +676,11 @@ FILE_RULES: dict[str, list[tuple]] = {
          "`lore/deep/review.md#{dialect,round-ledger,fork-or-fresh,review-md,platform-surfaces}`"),
     ],
     "lore/skill-authoring.md": [
-        ("sub", "(`Bash(kg query *)`, `Edit(./.workspace/shared/**)`)", "(`Bash(npm test *)`, `Edit(./.workspace/shared/**)`)"),
+        ("sub", "(`Bash(kg query *)`, `Edit(./.workspace/shared/**)`)", "(one test command, one folder: `Edit(./.workspace/shared/**)`)"),
         ("sub", "A bundled CLI with subcommands (`kg`, `jira`, `ctx`) counts", "A CLI with subcommands (`gh`, `git`) counts"),
         ("cut", "## Where does it live", "<## Advisory vs enforced", ""),
         ("sub", ", so a project hook ships as a template that the user installs (`/setup` step 9)",
-         ", so a project hook is the user's to write and install"),
+         ", so a project hook is the user's to write and add"),
         ("cut", "## On Codex", "<Sources:", ""),
     ],
     "lore/subagent-context.md": [
