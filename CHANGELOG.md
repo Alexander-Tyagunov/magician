@@ -282,7 +282,7 @@ and a project that magician worked in before shows one notice at its first 6.0 s
 ### Not verified here
 
 - **Paid evals: what ran and what they do not show.** On macOS with `claude-sonnet-5-5` (plugin arm
-  only, 35.02 USD in total over the last runs), 18 of the 23 cases that carry the `v6` tag or were run
+  only, 35.02 USD in total over the last runs), 18 of the 22 cases that carry the `v6` tag or were run
   singly pass 3 of 3. Not passing: `recall-before-design-decision` 2 of 3, `resume-continues-without-asking`
   2 of 3, `medium-feature-within-gate-budget` 0 of 3 (every run sized the task as S, so no spec was
   written; the case or the triage rule needs a decision), `repeated-correction-yields-one-proposal`
