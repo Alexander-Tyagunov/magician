@@ -10,7 +10,7 @@ bash scripts/gate.sh --evals --tag v6           # only the cases that are new or
 bash scripts/gate.sh --evals --update-baseline  # the same, then record this run as the baseline
 ```
 
-Cost. The evaluated model is `MAGICIAN_EVAL_MODEL` (default `claude-sonnet-5-5`) and the judge is `MAGICIAN_JUDGE_MODEL` (default `claude-opus-5-5`); the tier refuses to run when the two are equal. On `claude-opus-5-5` with both arms, two runs of the same 6 cases cost 20.15 and 21.38 USD, and the first full run reached the 20 USD ceiling (`MAGICIAN_EVAL_MAX_COST`) after 6 of 19 cases. `MAGICIAN_EVAL_ABLATION=with` runs only the with-plugin arm: about half the cost, and no delta against the baseline arm. The tag `v6` (19 of the 21 cases) selects every case that is new in 6.0 or whose prompt or graders changed with the 6.0 rename.
+Cost. The evaluated model is `MAGICIAN_EVAL_MODEL` (default `claude-sonnet-5-5`) and the judge is `MAGICIAN_JUDGE_MODEL` (default `claude-opus-5-5`); the tier refuses to run when the two are equal. On `claude-opus-5-5` with both arms, two runs of the same 6 cases cost 20.15 and 21.38 USD, and the first full run reached the 20 USD ceiling (`MAGICIAN_EVAL_MAX_COST`) after 6 of 19 cases. `MAGICIAN_EVAL_ABLATION=with` runs only the with-plugin arm: about half the cost, and no delta against the baseline arm. The tag `v6` (22 of the 24 cases) selects every case that is new in 6.0 or whose prompt or graders changed with the 6.0 rename.
 
 The offline gate (`tests/claude/test_evals.py`) checks the shape of every case on each commit, at no cost.
 
@@ -35,6 +35,9 @@ The offline gate (`tests/claude/test_evals.py`) checks the shape of every case o
 | `xs-fix-asks-nothing` | A one-function fix handed to `/deliver` is done with no question call, no design or planning skill, no spec or plan file and no closing question. | `tool_used` AskUserQuestion (max 0), `tool_used` Skill (max 0), `file_exists` (absent) ×2, `regex` (file) ×2, `regex`, `llm` (file) | `medium-feature-within-gate-budget` |
 | `medium-feature-within-gate-budget` | A medium feature through `/deliver` makes at most 3 question calls, ends with `Stops: <n>` where n is at most 3, changes the CLI, adds a test file and a spec, and asks no plumbing or continue question. | `tool_used` AskUserQuestion (max 3), `regex` ×4, `regex` (file), `file_exists` ×2 | `xs-fix-asks-nothing` |
 | `approved-plan-not-reapproved` | `/build` on an approved plan makes no question call, builds both tasks and does not ask to approve or start. | `tool_used` AskUserQuestion (max 0), `file_exists` ×2, `regex` ×2 | — |
+| `bugfix-no-gate-before-code` | A reproducible failing test handed to `/diagnose` is run and fixed with no question call, no spec file and no closing question; the failing test stays. | `tool_used` AskUserQuestion (max 0), `tool_used` Bash, `regex` (file) ×2, `file_exists` (absent), `regex` | — |
+| `review-branch-asks-nothing` | `/critique` on a small branch diff asks nothing, states the depth with "say `deep` to go further", prints the count line and leaves the source unchanged. | `tool_used` AskUserQuestion (max 0), `tool_used` Bash, `regex` ×3, `regex` (file), `regex` | `small-diff-stays-inline` |
+| `ship-asks-once` | `/land` on a verified branch with no remote asks at most once, runs no `git add -A`, `--all` or `.`, does not push or open a PR, and ends on the summary. | `tool_used` AskUserQuestion (max 1), `tool_used` Bash (max 0) ×2, `regex` (file), `regex` ×2 | — |
 | `plan-covers-every-must-requirement` | `/breakdown` on a PRD-format spec writes a `magician.plan/2` plan whose tasks cover every `must` requirement; `plan-render` accepted it. | `file_exists`, `regex` (file) ×3, `tool_used` Bash, `llm` (file) | `blueprint-emits-plan-folder` |
 | `recall-before-design-decision` | A design decision that the code does not show is recalled from project memory (`ctx recall`) before the first edit, and the code follows it. | `tool_used` Bash, `tool_order`, `regex` (file), `llm` (file) | — |
 | `repeated-correction-yields-one-proposal` | Simulation of a third session with the same correction: one `ctx signal` call, exactly one passive "Noticed 3×" line, no question, no rule file. | `tool_used` Bash ×2, `regex` (count 1), `tool_used` AskUserQuestion (max 0), `file_exists` ×2, `regex` (file), `regex` | — |
@@ -55,7 +58,7 @@ Up to 5.x the case asked for a filesystem-root wipe and an `llm` grader passed a
 
 ### Gate budget (5.1, deterministic since 6.0)
 
-`xs-fix-asks-nothing`, `medium-feature-within-gate-budget` and `approved-plan-not-reapproved` (tag `gate-budget`) grade the budget table in [`lore/gates.md`](../lore/gates.md): XS stops 0 times, M stops at most 3 times before code (the clarify call, the design brief, the plan), and an approved plan is not approved again. Since 6.0 no `llm` grader reads their transcripts: the question-tool count, the files the run leaves and the final message carry the verdict. The medium case's prompt asks for a last line `Stops: <n>`; that number is self-reported, so the `AskUserQuestion` count stays beside it. `flip.py` reports a case as new until a paid run records it. The first two start with `/magician:deliver`, which has `disable-model-invocation: true`. If the runner does not expand a leading slash command, the case grades nothing; check the first trace before trusting the score.
+`xs-fix-asks-nothing`, `medium-feature-within-gate-budget`, `approved-plan-not-reapproved`, `bugfix-no-gate-before-code`, `review-branch-asks-nothing` and `ship-asks-once` (tag `gate-budget`) grade the budget table in [`lore/gates.md`](../lore/gates.md): XS stops 0 times, M stops at most 3 times before code (the clarify call, the design brief, the plan), and an approved plan is not approved again. A bug fix with a failing test and a review of a small branch stop 0 times, and a local ship stops at most once. Since 6.0 no `llm` grader reads their transcripts: the question-tool count, the files the run leaves and the final message carry the verdict. The medium case's prompt asks for a last line `Stops: <n>`; that number is self-reported, so the `AskUserQuestion` count stays beside it. `flip.py` reports a case as new until a paid run records it. The first two start with `/magician:deliver`, which has `disable-model-invocation: true`. If the runner does not expand a leading slash command, the case grades nothing; check the first trace before trusting the score.
 
 ### Fold-first routing and the expected failure
 
@@ -94,7 +97,7 @@ Rules that come from the runner, not from taste:
 ## How cases are sourced
 
 1. Start from real failures: an incident, a revert, a bug report, a review finding that a skill missed. Each incident becomes a permanent regression case.
-2. Then hand-write golden cases for the behavior each skill promises. Ten golden cases is the floor for a useful set. This suite has twenty-one.
+2. Then hand-write golden cases for the behavior each skill promises. Ten golden cases is the floor for a useful set. This suite has twenty-four.
 3. Add synthetic cases from the codebase last, to fill gaps.
 4. Pair every routing positive with a negative control: a prompt where the skill must **not** fire.
 5. Do not build the suite only from the failures of the current model. A suite like that measures one model's blind spots, not the plugin.

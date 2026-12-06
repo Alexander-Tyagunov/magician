@@ -29,7 +29,7 @@ Measure, do not ask. Count the tasks or units, and the files the plan's Files li
 
 - **Inline with [`/tdd`](../tdd/SKILL.md):** the whole change is 3 files or fewer and about 300 changed lines or fewer. Run the tasks in order in the main loop, one `/tdd` cycle each, with no `Agent` call ([lore/fold-first.md](../../lore/fold-first.md)).
 - **Waves of agents:** above that size, up to 8 tasks. You dispatch each wave from the plan's parallelism map and check for conflicts between waves. Follow [references/engine-waves.md](references/engine-waves.md).
-- **One native Workflow:** more than 8 tasks, or a batch or sweep of similar items at any count above the inline size. An approved plan with many similar units runs here. Follow [references/engine-workflow.md](references/engine-workflow.md); a plan folder's `plan.workflow.js` is the script.
+- **One native Workflow:** more than 8 tasks, or a batch or sweep of similar items at any count above the inline size. An approved plan with many similar units runs here. Follow [references/engine-workflow.md](references/engine-workflow.md); a plan folder's `plan.workflow.js` is the script, and with no plan folder the script to copy and adapt is [references/template.md](references/template.md).
 
 State the choice in one clause: "Waves: 6 tasks, 14 files." A request that names an engine ("wave by wave", "as a workflow") wins. Fall back from the Workflow to waves when workflows are disabled (`disableWorkflows`, Pro without the `/config` toggle), when a plan folder has no `plan.workflow.js`, or when a Workflow run reports `nothing to resume` after an interruption. Workers that must talk to each other and share a task list need an agent team, not one-way subagents: say so.
 

@@ -41,16 +41,18 @@ Commands:
                             vocabulary; anything else is refused and nothing is stored. A
                             verification command is reduced to <runner>-<task>. A key is counted
                             at most once per session: a second signal with the same key in the
-                            same session is not added. The session is --session, else the
-                            session id Claude Code sets in the environment, else `day-<date>`
+                            same session is not added. The session is --session, else
+                            MAGICIAN_SESSION_ID (the session start hook exports this session's
+                            id, so two sessions open in one project stay two), else the session
+                            id Claude Code sets in the environment, else `day-<date>`
                             (never another project's session). `ctx` creates
                             .workspace/local/memory/ itself, in a git repository or beside an
                             existing .workspace folder; when git does not ignore the folder it
                             adds `.workspace/local/` to .git/info/exclude (a local file) and never
                             edits .gitignore.
   learn propose | line | accept <key> [--target T] | decline <key> | measure | revert <key>
-                            propose: at most one proposal (a key seen at least 3 times across at
-                            least 2 sessions within 30 days) with its counts and the text to add.
+                            propose: at most one proposal (a key seen in at least 3 sessions
+                            within 30 days) with its counts and the text to add.
                             line: the same candidate as one passive line, at most one line and at
                             most once per session, always in this wording and nothing else:
                               Noticed <count>× across <sessions> sessions: <key>. `/magician:remember lessons` shows a one-line rule to add.
@@ -1191,7 +1193,7 @@ _KIND_ORDER = {"correction": 0, "finding": 1, "obstacle": 2, "verify-cmd": 3}
 SIGNALS = os.path.join(MEM_LOCAL, "signals.jsonl")
 LEDGER = os.path.join(MEM_LOCAL, "proposals.jsonl")
 PENDING = os.path.join(MEM_LOCAL, "pending")
-MIN_COUNT, MIN_SESSIONS, WINDOW_DAYS, MEASURE_SESSIONS, MEASURE_DAYS, QUIET_AFTER = 3, 2, 30, 5, 14, 3
+MIN_SESSIONS, WINDOW_DAYS, MEASURE_SESSIONS, MEASURE_DAYS, QUIET_AFTER = 3, 30, 5, 14, 3
 TARGETS = {"claude-md": "CLAUDE.md", "review-md": "REVIEW.md", "permission": "the permission rules in settings",
            "hook": ".workspace/shared/hooks/", "skill": "a project skill", "memory": "a memory page"}
 
@@ -1243,12 +1245,14 @@ def _append(path, row):
 
 
 def session_id(a=()):
-    """--session, else the id Claude Code sets, else one id per day. The plugin data folder's
-    sessions/*.start files are shared by every project, so the newest of them is never used here."""
-    sid = (argval(list(a), "--session") or os.environ.get("CLAUDE_SESSION_ID")
-           or os.environ.get("CLAUDE_CODE_SESSION_ID") or "")
-    if _SESSION.match(sid):
-        return sid
+    """--session, else the id the session start hook exported for this session (MAGICIAN_SESSION_ID,
+    one per session, so two sessions open in one project never share it), else the id Claude Code
+    sets, else one id per day. The plugin data folder's sessions/*.start files are shared by every
+    project, so the newest of them is never used here."""
+    for sid in (argval(list(a), "--session"), os.environ.get("MAGICIAN_SESSION_ID"),
+                os.environ.get("CLAUDE_SESSION_ID"), os.environ.get("CLAUDE_CODE_SESSION_ID")):
+        if sid and _SESSION.match(sid):
+            return sid
     return "day-" + today().replace("-", "")
 
 
@@ -1410,7 +1414,8 @@ def candidates():
         g["count"] += 1
         g["sessions"].add(o["session"])
         g["first"], g["last"] = min(g["first"], o["day"]), max(g["last"], o["day"])
-    out = [g for g in agg.values() if g["count"] >= MIN_COUNT and len(g["sessions"]) >= MIN_SESSIONS]
+    # The threshold is sessions: a key counts once per session, however many rows a session wrote.
+    out = [g for g in agg.values() if len(g["sessions"]) >= MIN_SESSIONS]
     shown = {}
     for o in ledger():
         if o["status"] == "shown":
@@ -1514,7 +1519,7 @@ def l_propose(a):
     cands = candidates()
     _refresh_pending()
     if not cands:
-        print(f"No proposal: no key has {MIN_COUNT} signals across {MIN_SESSIONS} sessions in the last {WINDOW_DAYS} days.")
+        print(f"No proposal: no key was seen in {MIN_SESSIONS} sessions in the last {WINDOW_DAYS} days.")
         return
     g, sid = cands[0], session_id(a)
     target, what, text = artefact(g["key"])

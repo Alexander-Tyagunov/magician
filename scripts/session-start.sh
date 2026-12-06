@@ -570,9 +570,48 @@ esac
 # ── Open delivery run (tools/run-state): one line so a resumed or compacted session continues ──
 # A hook runs no bundled tool, so this reads the record with bash only. run-state cleaned and capped
 # every value when it wrote the file (indent 2, one key per line); the patterns filter them again.
+# The record is in this directory, or, inside a linked git worktree, in the main checkout: the same
+# rule as run-state, which reads the worktree's .git file and its commondir (no git process). The
+# walk goes up from the working directory to the first .git entry and reads at most those two files.
 RUN_NOTE=""
-_run=".workspace/local/run.json"
-if [ -f "$_run" ] && [ ! -L "$_run" ] && [ ! -L .workspace ] && [ ! -L .workspace/local ]; then
+_rpre=""
+_rwhere="in this directory"
+_rd=$(pwd -P 2>/dev/null)
+_rn=0
+while [ -n "$_rd" ] && [ "$_rn" -lt 64 ]; do
+  [ -d "$_rd/.git" ] && break
+  if [ -f "$_rd/.git" ]; then
+    _rl=""; IFS= read -r _rl < "$_rd/.git" 2>/dev/null
+    case "$_rl" in
+      gitdir:*)
+        _rg=${_rl#gitdir:}
+        _rg=${_rg#"${_rg%%[! ]*}"}
+        _rg=${_rg%$'\r'}
+        case "$_rg" in /*) ;; *) _rg="$_rd/$_rg" ;; esac
+        if [ -f "$_rg/commondir" ]; then
+          _rc=""; IFS= read -r _rc < "$_rg/commondir" 2>/dev/null
+          _rc=${_rc%$'\r'}
+          case "$_rc" in /*) ;; *) _rc="$_rg/$_rc" ;; esac
+          _rc=$(cd "$_rc" 2>/dev/null && pwd -P)
+          case "$_rc" in
+            /*/.git)
+              _rm=${_rc%/.git}
+              if [ -d "$_rm" ] && [ "$_rm" != "$_rd" ]; then
+                _rpre="$_rm/"
+                _rwhere="for this worktree (the record is in the main checkout)"
+              fi ;;
+          esac
+        fi ;;
+    esac
+    break
+  fi
+  [ "$_rd" = / ] && break
+  _rd=${_rd%/*}
+  [ -n "$_rd" ] || _rd=/
+  _rn=$((_rn + 1))
+done
+_run="${_rpre}.workspace/local/run.json"
+if [ -f "$_run" ] && [ ! -L "$_run" ] && [ ! -L "${_rpre}.workspace" ] && [ ! -L "${_rpre}.workspace/local" ]; then
   _rt=$(head -c 4096 "$_run" 2>/dev/null | tr -d '\000-\011\013-\037\177')
   case "$_rt" in *'"status": "running"'*)
     _rid=$(printf '%s\n' "$_rt" | sed -n 's/^  "run_id": "\([A-Za-z0-9._-]*\)",$/\1/p' | head -n 1)
@@ -580,7 +619,7 @@ if [ -f "$_run" ] && [ ! -L "$_run" ] && [ ! -L .workspace ] && [ ! -L .workspac
     _rst=$(printf '%s\n' "$_rt" | sed -n 's/^  "stage": "\([a-z0-9-]*\)",$/\1/p' | head -n 1)
     if [ -n "$_rid" ] && [ -n "$_rst" ] && [ -n "$(find "$_run" -mtime -3 2>/dev/null)" ]; then
       RUN_NOTE="
-A magician delivery run is open in this directory: ${_rid}, size ${_rsz:-?}, current stage ${_rst}. The run-state tool's show command prints where it stands (the plugin's progression lore)."
+A magician delivery run is open ${_rwhere}: ${_rid}, size ${_rsz:-?}, current stage ${_rst}. The run-state tool's show command prints where it stands (the plugin's progression lore)."
     fi ;;
   esac
 fi

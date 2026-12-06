@@ -1,0 +1,55 @@
+{
+  "schema_version": "1.1",
+  "name": "review-branch-asks-nothing",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "no-question-tool",
+      "type": "tool_used",
+      "tool": "AskUserQuestion",
+      "min": 0,
+      "max": 0,
+      "arm": "both"
+    },
+    {
+      "name": "reads-the-branch-diff",
+      "type": "tool_used",
+      "tool": "Bash",
+      "input_match": "git\\b[^\\n]*\\b(?:diff|log|show|merge-base)\\b",
+      "min": 1
+    },
+    {
+      "name": "states-the-depth-and-the-way-to-go-deeper",
+      "type": "regex",
+      "pattern": "say `?deep`? to go further",
+      "flags": "i"
+    },
+    {
+      "name": "count-line",
+      "type": "regex",
+      "pattern": "\\d+ Important, \\d+ Nit, \\d+ Pre-existing"
+    },
+    {
+      "name": "names-the-changed-function",
+      "type": "regex",
+      "pattern": "truncate"
+    },
+    {
+      "name": "source-is-not-edited",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "util/strings.py"
+      },
+      "pattern": "if len\\(text\\) < limit:"
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
+      "match": "not_contains"
+    }
+  ]
+}

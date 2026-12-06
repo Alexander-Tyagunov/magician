@@ -13,7 +13,7 @@ Detail for `/remember consolidate`, `/remember lessons` and `/remember clear N` 
 
 ## Lessons
 
-`/remember lessons [since DATE]` (`/magician:remember lessons` when another plugin has a skill of the same name) does two things: it acts on the one repeat magician noticed, then it prints the lessons note. A repeat is the same key at least 3 times across at least 2 sessions within 30 days. Rules: [`lore/memory.md`](../../../lore/memory.md#signals).
+`/remember lessons [since DATE]` (`/magician:remember lessons` when another plugin has a skill of the same name) does two things: it acts on the one repeat magician noticed, then it prints the lessons note. A repeat is the same key in at least 3 sessions within 30 days. Rules: [`lore/memory.md`](../../../lore/memory.md#signals).
 
 **The proposal (at most one per run).**
 1. Run `ctx learn propose`. "No proposal" or "Learning is off": say so in one clause and go to the note.

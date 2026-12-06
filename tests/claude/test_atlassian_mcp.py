@@ -724,7 +724,104 @@ class TestPluginShape(unittest.TestCase):
         self.assertTrue('"-H", "@-"' in src, "the auth header goes on stdin")
         found = re.search(r"(?s)# The switch below exists for tests.*?TEST_HTTP_SWITCH = \"" + SWITCH + "\"", src)
         self.assertTrue(found, "the test-only switch is documented where it is defined")
-        self.assertEqual(src.count("os.environ.get("), 2, "the six settings and the test switch, nothing else")
+        # 6.0 final (L8): one more read, of the proxy variables, for the request made without curl.
+        self.assertEqual(src.count("os.environ.get("), 3,
+                         "the six settings, the test switch and the proxy variables, nothing else")
+        self.assertTrue('PROXY_VARS = ("https_proxy", "HTTPS_PROXY")\nNO_PROXY_VARS = ("no_proxy", "NO_PROXY")\n' in src)
+        self.assertEqual(sorted(set(re.findall(r"_proxy_env\((\w+)\)", src))), ["NO_PROXY_VARS", "PROXY_VARS", "names"])
+
+
+class NativeFallbackProxyTests(unittest.TestCase):
+    """Final ledger L8 (H-J5): without curl, the standard-library request honours the proxy
+    variables as curl does: HTTPS_PROXY names the proxy, NO_PROXY exempts a host, and a request
+    to this computer never goes through one."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("atlassian_mcp_under_test", SERVER)
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)
+
+    def env(self, **values):
+        from unittest import mock
+        clean = {k: v for k, v in os.environ.items() if k.lower() not in
+                 ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "request_method")}
+        clean.update(values)
+        return mock.patch.dict(os.environ, clean, clear=True)
+
+    def test_proxy_selection_follows_the_environment(self) -> None:
+        pick = self.mod.proxy_for
+        with self.env():
+            self.assertIsNone(pick("https", "acme.atlassian.net"))
+        with self.env(HTTPS_PROXY="http://proxy.corp.example:3128"):
+            self.assertEqual(pick("https", "acme.atlassian.net"), ("proxy.corp.example", 3128, None))
+            self.assertIsNone(pick("http", "127.0.0.1"), "a request to this computer is never proxied")
+            self.assertIsNone(pick("https", "localhost"))
+        with self.env(https_proxy="http://proxy.corp.example"):
+            self.assertEqual(pick("https", "acme.atlassian.net"), ("proxy.corp.example", 80, None))
+        with self.env(HTTPS_PROXY="http://proxy.corp.example:3128", NO_PROXY="jira.corp.example,.internal.example"):
+            self.assertIsNone(pick("https", "jira.corp.example"))
+            self.assertIsNone(pick("https", "wiki.internal.example"))
+            self.assertEqual(pick("https", "acme.atlassian.net"), ("proxy.corp.example", 3128, None))
+        with self.env(HTTPS_PROXY="http://proxy.corp.example:3128", NO_PROXY="*"):
+            self.assertIsNone(pick("https", "acme.atlassian.net"))
+        with self.env(HTTP_PROXY="http://other.example:8080"):
+            self.assertIsNone(pick("https", "acme.atlassian.net"), "HTTP_PROXY is not used for an https request")
+
+    def test_proxy_credentials_become_a_header_and_never_reach_an_error(self) -> None:
+        with self.env(HTTPS_PROXY="http://us%65r:p%40ss@proxy.corp.example:3128"):
+            host, port, auth = self.mod.proxy_for("https", "acme.atlassian.net")
+        self.assertEqual((host, port), ("proxy.corp.example", 3128))
+        self.assertEqual(auth, "Basic " + base64.b64encode(b"user:p@ss").decode())
+        for bad in ("https://proxy.corp.example:3128", "socks5://proxy.corp.example:1080", "http://:3128", "nonsense"):
+            with self.env(HTTPS_PROXY=bad.replace("proxy.corp", "u:hidden-pw@proxy.corp")):
+                with self.assertRaises(self.mod.ToolError) as cm:
+                    self.mod.proxy_for("https", "acme.atlassian.net")
+            self.assertIn("HTTPS_PROXY", str(cm.exception))
+            self.assertIn("curl", str(cm.exception))
+            self.assertNotIn("hidden-pw", str(cm.exception))
+
+    def test_the_native_request_tunnels_through_the_proxy(self) -> None:
+        from unittest import mock
+        made = []
+
+        class FakeResponse:
+            status = 200
+
+            def read(self, n):
+                return b"{}"
+
+        class FakeConnection:
+            def __init__(self, host, port=None, **kw):
+                self.record = {"host": host, "port": port, "tunnel": None}
+                made.append(self.record)
+
+            def set_tunnel(self, host, port=None, headers=None):
+                self.record["tunnel"] = (host, port, dict(headers or {}))
+
+            def request(self, method, target, body=None, headers=None):
+                self.record["request"] = (method, target, dict(headers))
+
+            def getresponse(self):
+                return FakeResponse()
+
+            def close(self):
+                pass
+
+        with mock.patch.object(self.mod.http.client, "HTTPSConnection", FakeConnection):
+            with self.env(HTTPS_PROXY="http://u:pw@proxy.corp.example:3128"):
+                self.mod._native("GET", "https", "acme.atlassian.net", None, "/rest/api/3/myself", "Basic abc", None)
+            with self.env(HTTPS_PROXY="http://proxy.corp.example:3128", NO_PROXY="acme.atlassian.net"):
+                self.mod._native("GET", "https", "acme.atlassian.net", 8443, "/rest/api/3/myself", "Basic abc", None)
+        via, direct = made
+        self.assertEqual((via["host"], via["port"]), ("proxy.corp.example", 3128))
+        self.assertEqual(via["tunnel"], ("acme.atlassian.net", 443,
+                                         {"Proxy-Authorization": "Basic " + base64.b64encode(b"u:pw").decode()}))
+        self.assertEqual(via["request"][1], "/rest/api/3/myself")
+        self.assertEqual(via["request"][2]["Authorization"], "Basic abc")
+        self.assertNotIn("Proxy-Authorization", via["request"][2], "the site never sees the proxy credentials")
+        self.assertEqual((direct["host"], direct["port"], direct["tunnel"]), ("acme.atlassian.net", 8443, None))
 
 
 if __name__ == "__main__":

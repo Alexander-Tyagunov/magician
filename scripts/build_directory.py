@@ -424,6 +424,10 @@ FILE_RULES: dict[str, list[tuple]] = {
          "Then list the files that import the changed files (Grep on their uses): that list is the impact set."),
     ],
     "skills/critique/references/fix.md": [
+        ("sub", " After the full suite, record it: `evidence record --kind tests --cmd \"<suite command>\" --exit <code>` with the real "
+                "exit code (the full suite only, never one test; if `evidence` is not found, run it as "
+                "`${CLAUDE_PLUGIN_ROOT}/tools/evidence`). Then `/check` and `/land` reuse the row and do not run the suite again on this code.",
+         " Name the full-suite run and its commit in the reply, so `/check` and `/land` do not run it again on this code."),
         ("sentence", "A dispatched fix gets a self-contained task", ""),
         ("line", "**Parallel fixes.**",
          "**Fixes run in the main conversation.** This edition has no agent that edits code. Apply each fix yourself, one "

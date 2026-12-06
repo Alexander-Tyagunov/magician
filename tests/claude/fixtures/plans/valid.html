@@ -101,6 +101,7 @@ html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline
 .steptable td{font-size:13px;white-space:nowrap}
 .steptable td.t{font-size:14px;white-space:normal;overflow-wrap:anywhere}
 .steptable td.cv{white-space:normal}
+.steptable .narrow{display:none}
 .coverage .facts th,.coverage .facts td{vertical-align:top}
 .coverage .facts th{white-space:nowrap}
 .coverage .facts td{overflow-wrap:anywhere}
@@ -243,6 +244,8 @@ footer{margin-top:var(--s5);padding-top:var(--s3);border-top:1px solid var(--lin
 @media (pointer:coarse){.btn,.themepick select{min-height:44px;min-width:44px}.helper-scope label{min-height:44px}.steptable tbody tr{height:44px}.steptable tbody td{padding-top:var(--s3);padding-bottom:var(--s3)}}
 @media (min-width:1008px){html:not([data-view="present"]) #detail{position:sticky;top:var(--s3);max-height:calc(100vh - 24px);overflow:auto}}
 @media (max-width:719px){.steptable .opt{display:none}}
+@media (max-width:479px){.steptable .rk{display:none}.steptable .narrow{display:inline-block;font-size:12px;white-space:nowrap}.steptable th,.steptable td{padding:4px 6px}.steptable td.t{font-size:13px}.steptable th:first-child,.steptable td:first-child{padding-left:10px}.steptable th:last-child,.steptable td:last-child{padding-right:10px}}
+@media (max-width:479px) and (pointer:coarse){.steptable tbody td{padding-top:6px;padding-bottom:6px}}
 @media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.lcol,.rcol{display:contents}.steps{order:1}#detail{order:2}.coverage{order:3}.side{order:4}.map{order:5}.stepscroll{max-height:none}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.ring circle.arc{stroke-dasharray:160 0}}
 @media print{
@@ -602,8 +605,8 @@ function waveOf(id){const w=(PLAN.waves||[]).find(x=>(x.steps||[]).includes(id))
 function renderTable(){
   const t=$('#steptable'); const had=t.contains(document.activeElement);
   const row=(s,k)=>{const i=k+1, on=i===cur, lvl=s.risk.level||'low', rw=REVIEW_WORD[s.review.status]||['',s.review.status];
-    return '<tr data-i="'+i+'" data-step="'+esc(s.id)+'" aria-selected="'+on+'" tabindex="'+(on?0:-1)+'"><td class="mono">'+esc(s.id)+'</td><td class="t">'+esc(s.title)+'</td><td class="opt">'+esc(waveOf(s.id))+'</td><td class="opt">'+esc(s.kind)+'</td><td><span class="state '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span></td><td>'+(rw[0]?'<span class="state '+rw[0]+'">'+esc(rw[1])+'</span>':'<span class="dim">'+esc(rw[1])+'</span>')+'</td>'+(V2?'<td class="opt mono cv">'+(esc((s.covers||[]).join(', '))||'<span class="dim">none</span>')+'</td>':'')+'</tr>'};
-  t.innerHTML='<thead><tr><th scope="col">Step</th><th scope="col">Title</th><th scope="col" class="opt">Wave</th><th scope="col" class="opt">Kind</th><th scope="col">Risk</th><th scope="col">Review</th>'+(V2?'<th scope="col" class="opt">Covers</th>':'')+'</tr></thead>'
+    return '<tr data-i="'+i+'" data-step="'+esc(s.id)+'" aria-selected="'+on+'" tabindex="'+(on?0:-1)+'"><td class="mono">'+esc(s.id)+'</td><td class="t"><span class="ttl">'+esc(s.title)+'</span>'+(lvl==='low'?'':' <span class="narrow state '+(lvl==='high'?'stop':'warn')+'">'+esc(lvl)+' risk</span>')+'</td><td class="opt">'+esc(waveOf(s.id))+'</td><td class="opt">'+esc(s.kind)+'</td><td class="rk"><span class="state '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span></td><td>'+(rw[0]?'<span class="state '+rw[0]+'">'+esc(rw[1])+'</span>':'<span class="dim">'+esc(rw[1])+'</span>')+'</td>'+(V2?'<td class="opt mono cv">'+(esc((s.covers||[]).join(', '))||'<span class="dim">none</span>')+'</td>':'')+'</tr>'};
+  t.innerHTML='<thead><tr><th scope="col">Step</th><th scope="col">Title</th><th scope="col" class="opt">Wave</th><th scope="col" class="opt">Kind</th><th scope="col" class="rk">Risk</th><th scope="col">Review</th>'+(V2?'<th scope="col" class="opt">Covers</th>':'')+'</tr></thead>'
     +'<tbody><tr data-i="0" aria-selected="'+(cur===0)+'" tabindex="'+(cur===0?0:-1)+'"><td class="mono">0</td><td class="t" colspan="'+(V2?6:5)+'">Overview: what exists today and what this plan changes</td></tr></tbody>'
     +'<tbody id="steprows">'+steps.map(row).join('')+'</tbody>';
   const sel=t.querySelector('tr[aria-selected="true"]'); const sc=t.parentNode;
@@ -733,6 +736,18 @@ function renderSide(){
   sd.innerHTML=h||'<p class="dim">This plan has no figures to show.</p>';
 }
 
+const REQ_ID_RE=/^R[1-9]\d{0,3}(?:\.[1-9]\d{0,3})?$/;
+function reqCmp(a,b){const x=a.slice(1).split('.').map(Number),y=b.slice(1).split('.').map(Number); return (x[0]-y[0])||((x[1]||0)-(y[1]||0))}
+let coverSig0=null, coverShown=null;   /* the plan version and the deferred steps the stored table, and the shown one, were built for */
+function coverSig(){return PLAN.version+'|'+steps.filter(s=>s.review.status==='deferred').map(s=>s.id).join(',')}
+function coverRows(){
+  const tasks={},crit={},out={};
+  steps.forEach(s=>{const name=s.id+(s.review.status==='deferred'?' (deferred)':''); (Array.isArray(s.covers)?s.covers:[]).forEach(c=>{if(typeof c!=='string'||!REQ_ID_RE.test(c)) return; const rid=c.split('.')[0];
+    if(!tasks[rid]) tasks[rid]=[]; if(!tasks[rid].includes(name)) tasks[rid].push(name); if(c!==rid){if(!crit[rid]) crit[rid]={}; if(!crit[rid][c]) crit[rid][c]=[]; crit[rid][c].push(s.id)}})});
+  Object.keys(tasks).forEach(rid=>{out[rid]=[tasks[rid].join(', '),Object.keys(crit[rid]||{}).sort(reqCmp).map(c=>c+': '+crit[rid][c].join(', ')).join('; ')]});
+  (Array.isArray(PLAN.deferred_requirements)?PLAN.deferred_requirements:[]).forEach(d=>{if(d&&typeof d==='object'&&typeof d.id==='string'&&REQ_ID_RE.test(d.id)&&!out[d.id]) out[d.id]=['not planned: '+String(d.reason==null?'':d.reason).split(/\s+/).filter(Boolean).join(' '),'']});
+  return out;
+}
 /* Requirement coverage (schema /2 only): the slot below is empty for a /1 plan, so no panel is built. The table comes from the
    chart store; a row whose requirement has no step says so in words, because a colour alone does not reach every reader. */
 function renderCoverage(){
@@ -740,6 +755,13 @@ function renderCoverage(){
   let sec=$('#coverage'); if(!h){if(sec) sec.remove(); return}
   if(!sec){sec=document.createElement('section'); sec.className='card coverage'; sec.id='coverage'; sec.setAttribute('aria-label','Requirement coverage'); $('.lcol').insertBefore(sec,$('.side'))}
   sec.innerHTML=h; const tb=sec.querySelector('table'); if(!tb) return;
+  /* The stored table is the one rendered with the page. After a newer plan version landed, or a deferral changed here, the rows are
+     built again from the plan in the page (the same rule as coverage_rows in plan-render); a requirement the stored table knew
+     that no step covers any more keeps its row and says "no step". */
+  const sig=coverSig(); if(coverSig0===null) coverSig0=sig; coverShown=sig;
+  if(sig!==coverSig0){
+    const now=coverRows(); Array.from(tb.querySelectorAll('tbody th')).forEach(th=>{const r=th.textContent.trim(); if(!now[r]) now[r]=['no step','']});
+    tb.querySelector('tbody').innerHTML=Object.keys(now).sort(reqCmp).map(r=>'<tr><th scope="row">'+esc(r)+'</th><td>'+esc(now[r][0])+'</td><td>'+esc(now[r][1])+'</td></tr>').join('')}
   tb.insertAdjacentHTML('afterbegin','<thead><tr><th scope="col">Requirement</th><th scope="col">Steps</th><th scope="col">Criteria cited</th></tr></thead>');
   let open=0; const warn=m=>'<span class="state warn">Warning:</span> '+esc(m);
   sec.querySelectorAll('tbody tr').forEach(tr=>{const td=tr.querySelector('td'); if(!td) return; const t=td.textContent.trim(); const parts=t.split(', ');
@@ -755,7 +777,7 @@ function renderCoverage(){
 function dwellFor(i){ if(i===0) return 6000/speed; const s=items[i]; const words=((s.intent||'')+' '+(s.red.test||'')+' '+(s.green.sketch||'')+' '+s.verify.join(' ')).split(/\s+/).length; return Math.min(10,Math.max(4,4+0.5*words/40))*1000/speed }
 function nextPlayable(i){for(let k=i+1;k<n;k++){if(items[k].review&&items[k].review.status==='deferred') continue; return k} return i}
 function go(i){cur=Math.max(0,Math.min(n-1,i)); render(); if(playing) armDwell()}
-function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; renderHeader();renderTable();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
+function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; if(coverSig0!==null&&coverSig()!==coverShown) renderCoverage(); renderHeader();renderTable();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
 function armDwell(){clearTimeout(timer); cancelAnimationFrame(raf); dwellLen=dwellFor(cur); dwellStart=performance.now(); timer=setTimeout(()=>{const nx=nextPlayable(cur); if(nx>cur) go(nx); else setPlaying(false)},dwellLen); const b=document.querySelector('.tl[aria-current="step"] .bar'); if(b&&!reduced){(function tick(){const k=Math.min(1,(performance.now()-dwellStart)/dwellLen); b.style.width=(k*100)+'%'; if(k<1&&playing) raf=requestAnimationFrame(tick)})()}}
 /* Present mode: the stepped walkthrough (Play, Restart, Speed and the wave timeline) over the map and one step. Off by default. */
 function setPresent(on){presenting=!!on; if(presenting) root.dataset.view='present'; else {delete root.dataset.view; if(playing) setPlaying(false)} const b=$('#present'); b.setAttribute('aria-pressed',presenting); b.textContent=presenting?'Close presentation':'Present'}

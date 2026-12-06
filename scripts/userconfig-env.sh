@@ -15,6 +15,9 @@
 #     or holds a control character, its file is emptied, so a removed token does not linger.
 #   * When the "learning" option is false it adds MAGICIAN_LEARNING=off, so the ctx command writes
 #     no signal and proposes nothing in this session.
+#   * It adds MAGICIAN_SESSION_ID, the session id from the hook event, so the ctx command counts
+#     each session once even when two are open in one project. An id that is not a plain id
+#     (letters, digits, - and _, at most 128) is not written.
 #   * It never prints a value: stdout stays empty; stderr names a skipped option, never its value.
 #   * Values are single-quoted with embedded ' written as '\'' so the file never expands anything.
 #   * It only appends and never rewrites (SessionStart hooks run in parallel), and it skips lines
@@ -114,6 +117,14 @@ magician_bridge_userconfig() (
   case "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" in
     false|False|FALSE|0|no|off) emit "export MAGICIAN_LEARNING=off" ;;
   esac
+  # This session's id, from the hook event on stdin, so `ctx signal` counts two sessions that are
+  # open in one project as two. Written only when it is a plain id (letters, digits, - and _).
+  ev=""
+  [ -t 0 ] || IFS= read -r -d '' -t 2 ev
+  re_sid='"session_id"[[:space:]]*:[[:space:]]*"([A-Za-z0-9_-]{1,128})"'
+  if [[ $ev =~ $re_sid ]]; then
+    emit "export MAGICIAN_SESSION_ID=${BASH_REMATCH[1]}"
+  fi
   emit "export MAGICIAN_USERCONFIG_BRIDGE=1"
   exit 0
 )

@@ -12,7 +12,7 @@ review page continues the run, memory is recalled on demand, and a check runs on
 carries the flow, view, currency and distribution work that was prepared as 5.1.0, which was never
 tagged. Upgrade notes are in the README ("Upgrading to 6.0").
 
-**Evidence at release.** Offline gate (Linux, Claude Code 2.1.337): GO, 1,252 tests; strict validation of the core and both optional plugins; directory edition built and linted; browser spec 88 of 88.
+**Evidence at release.** Offline gate (Linux, Claude Code 2.1.337): GO, 1,426 tests; strict validation of the core and both optional plugins; directory edition built and linted; browser specs 175 of 175 (plan page 117, design page 58).
 
 The phase-1 numbers below were measured before the rename, on the 5.1.0 text with the 5.x skill names;
 the skills they name are given here by their 6.0 names. A/B, simulated (one blind run per arm, 5.0.0
@@ -224,8 +224,8 @@ and a project that magician worked in before shows one notice at its first 6.0 s
   the test fixture its text went from 5,087 to 2,559 characters. `/spec`, `/breakdown`, `/diagnose`
   and `/critique` recall before they decide. `learnings.jsonl` is kept and searched for this major.
 - Learning signals are fixed keys and counts, never prompt text: a correction kind, a review finding
-  class, a check command reduced to runner and task, a hashed obstacle key. When a key repeats 3 times
-  across 2 sessions, one passive line is added to a completion message; nothing is asked and nothing
+  class, a check command reduced to runner and task, a hashed obstacle key. When a key repeats in 3
+  sessions within 30 days, one passive line is added to a completion message; nothing is asked and nothing
   changes until `/remember lessons`. The `learning` option turns it off. An accepted rule is measured
   and has a removal path (`ctx learn revert`).
 
@@ -411,6 +411,19 @@ and a project that magician worked in before shows one notice at its first 6.0 s
 - Plugin `workflows/`; lens agents without `Bash`; skills served over MCP; `progress.json` and a native
   Task-tool mirror for `/build`; loosening the agents' memory write rules; a paid eval of the skills-only
   edition.
+- Writing the design artifacts before code on a medium UI feature (JR-2): the plan and the mockup still
+  come first, and a change to the order needs a paid A/B.
+- A "Design system" block in the `CLAUDE.md` that `/setup` writes (H-A1-4): it would grow a file that
+  every session loads, for a benefit no eval has measured.
+- A Quick review depth that delegates to Claude Code's `/code-review` (H-A2-2): the bundled command
+  differs by client version, so the depth stays inside `/critique`.
+- A notice when both the full and the directory edition are installed (H-D3): the two cannot see each
+  other from a skill, and a hook would be a second source of truth.
+- Learning from permission approvals, a "no effect" follow-up to an accepted rule, `paths` and `expires`
+  on memory pages, and a glossary page kind (H-M2): each needs a new stored field, and none has a
+  measured gain yet.
+- Two launch claims about Fable 5.2 are left out of the lore (H-C4): their source was unreachable
+  during this release, and a lore line must name a source it can be checked against.
 
 ## [5.0.0] — 2026-11-02
 

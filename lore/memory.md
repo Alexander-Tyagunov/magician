@@ -73,7 +73,7 @@ How a correction is recorded, step by step:
 
 ## One proposal
 
-- **Threshold.** The same key at least 3 times across at least 2 sessions within 30 days, with no closing ledger row. Every other file states this rule in the same words.
+- **Threshold.** The same key in at least 3 sessions within 30 days, with no closing ledger row. A key counts once per session, so more rows in one session change nothing. Every other file states this rule in the same words.
 - **One at a time.** `ctx learn propose` returns at most one proposal: corrections first, then findings, obstacles and verification commands, the highest count first.
 - **Passive.** The proposal is not a gate and not a question. `ctx learn line` prints the line, at most once per session, and the skill appends it unchanged as the last line of its Completion Signal. The skills that do this in a top-level interactive run are `/deliver`, `/build`, `/critique`, `/land`, `/tdd`, `/check` and `/diagnose`, so a small fix surfaces a proposal too. Session start shows the same counts and key once per key, as its second line. A dispatched, headless or parent-invoked run prints nothing.
 - **The line.** `ctx learn line` writes it from fixed values, always in the same wording; no skill words it. Example: ``Noticed 4× across 3 sessions: correction:tests-first. `/magician:remember lessons` shows a one-line rule to add.`` It prints nothing when no key is over the threshold, when this session already showed the line, or when every key over the threshold is quiet.

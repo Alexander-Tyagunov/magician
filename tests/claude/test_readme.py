@@ -212,7 +212,8 @@ class ReadmeStructureTests(unittest.TestCase):
         self.assertTrue(scripts, "no hook scripts found in hooks/hooks.json")
         for script in sorted(scripts):
             with self.subTest(script=script):
-                self.assertIn(f"`{script}`", self.md, f"hook script {script} missing from README")
+                # The per-hook table moved to PRIVACY.md (6.0); the README keeps a summary and links it.
+                self.assertIn(f"`{script}`", PRIVACY.read_text(encoding="utf-8"), f"hook script {script} missing from PRIVACY.md")
 
     def test_every_plugin_option_is_documented(self) -> None:
         options = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("userConfig", {})
@@ -387,7 +388,8 @@ class CurrencyTests(unittest.TestCase):
         self.assertNotIn("modules", json.loads(HOOKS_JSON.read_text(encoding="utf-8")))
 
     def test_seal_row_says_push_merge_and_staging_prompt(self) -> None:
-        table = section(self.readme, "How it works").split("### What skills run without asking", 1)[1]
+        # The per-skill grant table lives in SECURITY.md; the README links it.
+        table = section(self.security, "What skills run without asking")
         row = next(l for l in table.splitlines() if l.startswith("| `/land` |"))
         self.assertIn("not pre-approved", row)
         for command in ("git add -A", "git push -u origin HEAD", "gh pr merge"):

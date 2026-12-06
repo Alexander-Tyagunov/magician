@@ -23,7 +23,8 @@ Request rules (the ones tools/jira and tools/confluence follow):
   * Email set -> Atlassian Cloud: Basic email:token, Jira REST v3, Confluence v2 pages.
     Email empty -> Server/Data Center: Bearer token, Jira REST v2, Confluence REST v1.
   * curl makes the request when it is installed (system trust store, proxy settings), with the
-    Authorization header on stdin and ~/.curlrc ignored. Without curl, http.client does it.
+    Authorization header on stdin and ~/.curlrc ignored. Without curl, http.client does it, through
+    the http:// proxy that HTTPS_PROXY names unless NO_PROXY exempts the host.
   * Timeouts on every request; result counts and field lengths are capped.
   * Text from Jira or Confluence is untrusted data: control, bidi and zero-width characters are
     removed, each field is cut to a cap, and the reply starts with a fixed line that says so.
@@ -272,6 +273,56 @@ def _curl(method, url, auth, body, loopback):
     return int(code), out[:nl]
 
 
+# The only other variables the server reads: where the proxy is and which hosts go around it. The
+# lower-case name wins, as in curl. (The proxy code is written out here, without the standard
+# library's URL opener: that module follows redirects, and this server never does.)
+PROXY_VARS = ("https_proxy", "HTTPS_PROXY")
+NO_PROXY_VARS = ("no_proxy", "NO_PROXY")
+
+
+def _proxy_env(names):
+    for name in names:
+        value = (os.environ.get(name) or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def proxy_for(scheme, host):
+    """The proxy the standard-library request uses for this host, read from the environment as curl
+    reads it: HTTPS_PROXY or https_proxy names it and NO_PROXY or no_proxy exempts a host. Returns
+    (proxy host, proxy port, Proxy-Authorization value or None), or None for a direct connection.
+    A request to this computer is never proxied. Only an http:// proxy can be used without curl."""
+    if scheme != "https" or host in ("127.0.0.1", "localhost", "::1"):
+        return None
+    raw, skip = _proxy_env(PROXY_VARS), _proxy_env(NO_PROXY_VARS)
+    if not raw:
+        return None
+    name = host.lower().rstrip(".")
+    for entry in skip.split(","):
+        entry = entry.strip().lower()
+        if entry == "*":
+            return None
+        entry = entry.split(":")[0].lstrip(".") if entry.count(":") <= 1 else entry.strip("[]")
+        if entry and (name == entry or name.endswith("." + entry)):
+            return None
+    hint = "The proxy in HTTPS_PROXY cannot be used without curl: {why}. Install curl, or set NO_PROXY for this host."
+    try:
+        u = urllib.parse.urlsplit(raw if "://" in raw else "http://" + raw)
+        phost, pport = u.hostname, u.port
+    except ValueError:
+        raise ToolError(hint.format(why="its address is not valid"))
+    if u.scheme.lower() != "http":
+        raise ToolError(hint.format(why="only an http:// proxy is supported"))
+    if not phost or "." not in phost and phost != "localhost" and ":" not in phost:
+        raise ToolError(hint.format(why="its address is not valid"))
+    auth = None
+    if u.username is not None:
+        pair = urllib.parse.unquote(u.username) + ":" + urllib.parse.unquote(u.password or "")
+        auth = "Basic " + base64.b64encode(pair.encode("utf-8")).decode("ascii")
+    return phost, pport or 80, auth
+
+
 def _native(method, scheme, host, port, target, auth, body):
     headers = {"Authorization": auth, "Accept": "application/json", "X-Atlassian-Token": "no-check",
                "User-Agent": "magician-atlassian"}
@@ -281,7 +332,15 @@ def _native(method, scheme, host, port, target, auth, body):
         headers["Content-Type"] = "application/json"
     try:
         if scheme == "https":
-            cx = http.client.HTTPSConnection(host, port, timeout=TIMEOUT, context=ssl.create_default_context())
+            proxy = proxy_for(scheme, host)
+            if proxy:
+                # CONNECT through the proxy, then TLS to the site inside the tunnel: the proxy sees the
+                # host name and nothing else, and the site never sees the proxy credentials.
+                cx = http.client.HTTPSConnection(proxy[0], proxy[1], timeout=TIMEOUT,
+                                                 context=ssl.create_default_context())
+                cx.set_tunnel(host, port or 443, headers={"Proxy-Authorization": proxy[2]} if proxy[2] else {})
+            else:
+                cx = http.client.HTTPSConnection(host, port, timeout=TIMEOUT, context=ssl.create_default_context())
         else:
             cx = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
         try:

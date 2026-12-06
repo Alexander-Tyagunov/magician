@@ -181,5 +181,57 @@ class RenameHintTests(unittest.TestCase):
                 self.assertNotIn("renamed", self.hint(f"/{name} the reports page export"))
 
 
+# Every command and bundled skill name on Claude Code's commands reference (code.claude.com/docs/en/commands,
+# read 2026-12-06; the page names versions up to 2.1.334), aliases included. `/ship` also has the
+# sub-commands `/ship:review` and `/ship:steward`. A plugin skill is typed as `/magician:<name>` too,
+# so a clash does not hide it, but the short name would open the built-in: 6.0 keeps the two apart.
+BUILT_IN_COMMANDS = frozenset("""
+    access add-dir adddir advisor agents allowed-tools android app artifact-capabilities
+    artifact-diagramming artifacts auto-mode-setup autocompact autofix-pr background bashes batch bg branch
+    btw bug cd checkpoint checkup chrome claude-api claude-approvals claude-in-chrome clear code-review
+    color compact config context continue copy cost dataviz debug deep-research design design-login
+    design-sync desktop diff doctor effort exit export extra-usage fast feedback fewer-permission-prompts
+    focus fork goal heapdump help hooks ide import init insights install-github-app install-slack-app ios
+    keybindings list-agents login logout loop mcp memory mobile model motion new output-style passes peers
+    permissions plan plugin plugin-authoring powerup pr-comments privacy-settings proactive quit radio
+    rate-limit-options rc recap release-notes reload-plugins reload-skills remote-control remote-env rename
+    reset restart resume review rewind routines run run-skill-generator sandbox schedule scroll-speed
+    security-review settings setup-bedrock setup-vertex share ship simplify skill-doctor skills slides stats
+    status statusline steward stickers stop subtask tasks team-onboarding teleport terminal-setup theme tp
+    tui ultraplan ultrareview undo update update-config upgrade usage usage-credits verify vim voice
+    web-setup whiteboard workflow-authoring workflows
+""".split())
+
+
+class BuiltInNameTests(unittest.TestCase):
+    """Final ledger L12 (AP7): no skill folder has the name of a Claude Code command or bundled skill."""
+
+    def skill_names(self) -> list[str]:
+        core = [p.name for p in SKILLS.iterdir() if (p / "SKILL.md").is_file()]
+        extras = [p.parent.name for p in (ROOT / "extras").glob("*/skills/*/SKILL.md")]
+        return sorted(core + extras)
+
+    def test_the_list_is_the_documented_one(self) -> None:
+        self.assertEqual(len(BUILT_IN_COMMANDS), 149)
+        for name in ("ship", "review", "code-review", "security-review", "simplify", "verify", "plan", "memory", "status",
+                     "statusline", "deep-research", "setup-bedrock", "checkup", "loop", "init", "skills"):
+            self.assertIn(name, BUILT_IN_COMMANDS)
+        for name in BUILT_IN_COMMANDS:
+            self.assertRegex(name, r"^[a-z][a-z0-9-]*$")
+
+    def test_no_skill_folder_is_a_built_in_command_name(self) -> None:
+        names = self.skill_names()
+        self.assertGreaterEqual(len(names), len(EXPECTED_SKILLS))
+        self.assertEqual(sorted(set(names) & BUILT_IN_COMMANDS), [])
+
+    def test_the_names_6_0_moved_away_from_are_on_the_list(self) -> None:
+        """`ship` was the first choice for /land and `statusline` was a 5.x skill: both are built-ins, which is
+        why the release has `land` and `status-bar`. The check above would have caught either."""
+        self.assertIn("ship", BUILT_IN_COMMANDS)
+        self.assertEqual(RENAMED["statusline"], "status-bar")
+        self.assertEqual(RENAMED["seal"], "land")
+        self.assertEqual(sorted(set(RENAMED) & BUILT_IN_COMMANDS), ["statusline"])
+
+
 if __name__ == "__main__":
     unittest.main()

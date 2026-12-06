@@ -106,7 +106,7 @@ class _Sandbox(unittest.TestCase):
                **opts: str) -> subprocess.CompletedProcess:
         env = self.base_env(env_file, **(extra or {}))
         env.update({f"CLAUDE_PLUGIN_OPTION_{k.upper()}": v for k, v in opts.items()})
-        p = subprocess.run([_bash(), str(BRIDGE)], env=env, cwd=self.tmp,
+        p = subprocess.run([_bash(), str(BRIDGE)], env=env, cwd=self.tmp, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, timeout=10)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertEqual(p.stdout, "", "the bridge must never print to stdout")
@@ -318,7 +318,7 @@ class BridgeTests(_Sandbox):
         env = self.base_env()
         del env["CLAUDE_PLUGIN_DATA"]
         env["CLAUDE_PLUGIN_OPTION_JIRA_API_TOKEN"] = "tok-" + "nodata"
-        subprocess.run([_bash(), str(BRIDGE)], env=env, cwd=self.tmp, capture_output=True, timeout=10)
+        subprocess.run([_bash(), str(BRIDGE)], env=env, cwd=self.tmp, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         holders = [p for p in self.tmp.rglob("*") if p.is_file() and b"nodata" in p.read_bytes()]
         self.assertEqual(holders, [])
 
@@ -367,7 +367,7 @@ class BridgeTests(_Sandbox):
         self.env_file.unlink()
         env = self.base_env()
         del env["CLAUDE_PLUGIN_DATA"]
-        subprocess.run([_bash(), str(BRIDGE)], env=env, cwd=self.tmp, capture_output=True, timeout=10)
+        subprocess.run([_bash(), str(BRIDGE)], env=env, cwd=self.tmp, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
         self.assertFalse([line for line in self.lines() if line.startswith("export MAGICIAN_DATA=")])
 
 
@@ -612,6 +612,56 @@ class NeighbourContractTests(unittest.TestCase):
             with self.subTest(line=line[:60]):
                 self.assertIn("--name-only", line)
                 self.assertIsNone(re.search(r"(?<!\S)-p(?!\S)", line), "the scan prints diffs (-p)")
+
+
+class SessionIdBridgeTests(_Sandbox):
+    """6.0 final (L10): the bridge exports this session's id as MAGICIAN_SESSION_ID, so `ctx signal`
+    counts two sessions open in one project as two. The id comes from the hook event and is written
+    only when it is a plain id; it is not personal data and not a secret."""
+
+    def run_with_event(self, event: str) -> subprocess.CompletedProcess:
+        p = subprocess.run([_bash(), str(BRIDGE)], env=self.base_env(), cwd=self.tmp, input=event,
+                           capture_output=True, text=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout), (0, ""), p.stderr)
+        return p
+
+    def ids(self) -> list[str]:
+        return [l for l in self.lines() if l.startswith("export MAGICIAN_SESSION_ID=")]
+
+    def test_the_session_id_of_the_event_is_exported_once(self) -> None:
+        event = json.dumps({"session_id": "0b8f2c4e-1d2a-4c55-9e10-aa00bb11cc22", "hook_event_name": "SessionStart",
+                            "source": "startup", "cwd": str(self.tmp)})
+        self.run_with_event(event)
+        self.assertEqual(self.ids(), ["export MAGICIAN_SESSION_ID=0b8f2c4e-1d2a-4c55-9e10-aa00bb11cc22"])
+        self.run_with_event(event)                                   # resume or compact: the same id
+        self.assertEqual(len(self.ids()), 1, "a second run adds nothing")
+        self.assertEqual(self.lines()[-1], BRIDGE_LINE)
+        for shell in (_bash(), "/bin/sh"):
+            self.assertEqual(self.source_and_print(shell, "MAGICIAN_SESSION_ID"), b"0b8f2c4e-1d2a-4c55-9e10-aa00bb11cc22")
+
+    def test_a_new_session_in_the_same_file_wins(self) -> None:
+        self.run_with_event('{"session_id":"first-1"}')
+        self.run_with_event('{"session_id": "second-2", "source": "clear"}')
+        self.assertEqual(self.source_and_print(_bash(), "MAGICIAN_SESSION_ID"), b"second-2")
+
+    def test_an_id_that_is_not_a_plain_id_is_not_written(self) -> None:
+        canary = self.tmp / "CANARY"
+        for bad in ("", "a b", "x$(touch " + str(canary) + ")", "a;b", "../x", "'q'", "y" * 129, "caf\u00e9"):
+            with self.subTest(session_id=bad):
+                if self.env_file.exists():
+                    self.env_file.unlink()
+                self.run_with_event('{"session_id":"' + bad + '","hook_event_name":"SessionStart"}')
+                self.assertEqual(self.ids(), [])
+                self.assertIn(BRIDGE_LINE, self.lines())
+        self.assertFalse(canary.exists())
+
+    def test_no_event_on_stdin_writes_no_id_and_does_not_wait(self) -> None:
+        self.bridge()
+        self.assertEqual(self.ids(), [])
+        self.run_with_event("not json")
+        self.assertEqual(self.ids(), [])
+        text = BRIDGE.read_text(encoding="utf-8")
+        self.assertIn('[ -t 0 ] ||', text, "a terminal on stdin is never read")
 
 
 if __name__ == "__main__":

@@ -28,7 +28,7 @@ Triage order: **Critical** (fix now), **High** (fix before the PR), **Medium** (
 Per finding (Critical and High first):
 1. Understand the root cause, not just the symptom.
 2. Fix it (a direct edit, or `/tdd task <N>` when it maps to a plan task). Write a failing test first for a behavioral fix.
-3. Run the affected test, then the full suite. No regressions.
+3. Run the affected test, then the full suite. No regressions. After the full suite, record it: `evidence record --kind tests --cmd "<suite command>" --exit <code>` with the real exit code (the full suite only, never one test; if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`). Then `/check` and `/land` reuse the row and do not run the suite again on this code.
 4. Mark the row `fixed`.
 
 Fix inline for one or two findings in a small diff. A dispatched fix gets a self-contained task: the finding's `file:line`, the root cause, the intended behavior, and the ledger path ([`lore/subagent-context.md`](../../../lore/subagent-context.md)).

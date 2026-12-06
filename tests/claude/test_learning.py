@@ -1,7 +1,7 @@
 """Learning contract (tools/ctx `signal`, `learn` and `stats`; lore/memory.md; plan-2 amendment A9).
 
 Signals are rows {key, kind, session, day} with keys from a closed vocabulary: never prompt text,
-never file contents. The same key 3 times across 2 sessions within 30 days gives at most ONE
+never file contents. The same key in 3 sessions within 30 days gives at most ONE
 proposal, shown as one passive line. A declined key is final. An accepted key is measured and has a
 removal path that only prints. The `learning` option turns all of it off.
 
@@ -72,7 +72,7 @@ class Case(unittest.TestCase):
             return []
         return [json.loads(l) for l in self.ledger_file.read_text(encoding="utf-8").splitlines()]
 
-    def seed(self, key: str = KEY, sessions: tuple = ("a", "a", "b"), day: str = TODAY) -> None:
+    def seed(self, key: str = KEY, sessions: tuple = ("a", "b", "c"), day: str = TODAY) -> None:
         """Rows as the hooks and ctx write them, without one subprocess per row."""
         self.local.mkdir(parents=True, exist_ok=True)
         kind = key.split(":", 1)[0]
@@ -188,15 +188,44 @@ class SignalVocabularyTests(Case):
 
 
 class ThresholdTests(Case):
-    def test_three_times_across_two_sessions(self) -> None:
+    def test_the_threshold_is_three_sessions(self) -> None:
+        """6.0 final (L15): a key counts once per session, so the rule is stated and applied as
+        sessions: at least 3 within 30 days. More rows in one session (a hook writes an obstacle
+        row per agent run) never stand in for a session."""
         self.seed(sessions=("a", "b"))
-        self.assertTrue(self.proposal().startswith("No proposal"), "2 signals")
+        self.assertTrue(self.proposal().startswith("No proposal"), "2 sessions")
         self.signals.unlink()
         self.seed(sessions=("a", "a", "a", "a"))
-        self.assertTrue(self.proposal().startswith("No proposal"), "4 signals, 1 session")
+        self.assertTrue(self.proposal().startswith("No proposal"), "4 rows, 1 session")
         self.seed(sessions=("b",))
         out = self.proposal()
-        self.assertTrue(out.startswith(f"Proposal: {KEY}\nEvidence: 5 signals in 2 sessions, "), out)
+        self.assertTrue(out.startswith("No proposal: no key was seen in 3 sessions in the last 30 days."), out)
+        self.assertEqual(self.ctx("learn", "line", "--session", "z").stdout, "", "5 rows in 2 sessions: no line")
+        self.seed(sessions=("c",))
+        out = self.proposal()
+        self.assertTrue(out.startswith(f"Proposal: {KEY}\nEvidence: 6 signals in 3 sessions, "), out)
+
+    def test_two_sessions_open_at_once_in_one_project_count_as_two(self) -> None:
+        """L10 (H-M4): the session start hook gives every session its own id in MAGICIAN_SESSION_ID,
+        so two sessions on the same day in the same folder are two sessions, and a third makes three."""
+        for sid in ("0b8f2c4e-aaaa", "7d1e9a33-bbbb"):
+            proc = self.ctx("signal", "correction", "naming", MAGICIAN_SESSION_ID=sid)
+            self.assertEqual(proc.stdout.strip(), "recorded correction:naming", proc.stderr)
+        self.assertEqual([r["session"] for r in self.rows()], ["0b8f2c4e-aaaa", "7d1e9a33-bbbb"])
+        again = self.ctx("signal", "correction", "naming", MAGICIAN_SESSION_ID="7d1e9a33-bbbb")
+        self.assertIn("already counted", again.stdout)
+        self.ctx("signal", "correction", "naming", MAGICIAN_SESSION_ID="c0ffee00-cccc")
+        self.assertTrue(self.proposal().startswith("Proposal: correction:naming\nEvidence: 3 signals in 3 sessions"))
+
+    def test_session_id_order(self) -> None:
+        both = {"MAGICIAN_SESSION_ID": "from-hook", "CLAUDE_SESSION_ID": "from-claude", "CLAUDE_CODE_SESSION_ID": "from-code"}
+        self.ctx("signal", "correction", "style", "--session", "from-flag", **both)
+        self.ctx("signal", "correction", "style", **both)
+        self.ctx("signal", "correction", "style", CLAUDE_SESSION_ID="from-claude", CLAUDE_CODE_SESSION_ID="from-code")
+        self.ctx("signal", "correction", "style", CLAUDE_CODE_SESSION_ID="from-code")
+        self.ctx("signal", "correction", "style", MAGICIAN_SESSION_ID="not a valid id!")
+        self.assertEqual([r["session"] for r in self.rows()],
+                         ["from-flag", "from-hook", "from-claude", "from-code", "day-" + TODAY.replace("-", "")])
 
     def test_the_window_is_thirty_days(self) -> None:
         self.seed(sessions=("a",), day="2026-11-01")          # 34 days before TODAY
@@ -221,12 +250,12 @@ class OneProposalTests(Case):
     def test_at_most_one_proposal_with_its_evidence_and_text(self) -> None:
         self.seed("verify-cmd:npm-test", ("a", "b", "c", "d", "e", "f"))
         self.seed("finding:missing-test", ("a", "b", "c", "d"))
-        self.seed(KEY, ("a", "a", "b"))
+        self.seed(KEY, ("a", "b", "c"))
         out = self.proposal()
         self.assertEqual(out.count("Proposal: "), 1)
         self.assertEqual(out.count("Artefact: "), 1)
         self.assertTrue(out.startswith(f"Proposal: {KEY}\n"), "a correction comes before a finding or a command")
-        self.assertIn("Evidence: 3 signals in 2 sessions", out)
+        self.assertIn("Evidence: 3 signals in 3 sessions", out)
         self.assertIn("2 other key(s) wait their turn", out)
         self.assertIn("Artefact: one line for CLAUDE.md\n\x60\x60\x60text\n- Write or change the failing test before the "
                       "code it covers.\n\x60\x60\x60", out)
@@ -478,7 +507,7 @@ class LedgerTests(Case):
         rows = self.ledger()
         self.assertEqual(rows[0], {"key": KEY, "status": "shown", "day": TODAY, "session": "now"})
         self.assertEqual(rows[1], {"key": KEY, "status": "accepted", "day": TODAY, "session": "now",
-                                   "target": "claude-md", "base_count": 3, "base_sessions": 2})
+                                   "target": "claude-md", "base_count": 3, "base_sessions": 3})
         self.assertEqual(len(rows), 2)
         for bad in ("free text key", "correction:nope", "session", ""):
             with self.subTest(key=bad):
@@ -618,7 +647,7 @@ class StatsAndDocsTests(Case):
 
     def test_skill_and_lore_describe_the_flow(self) -> None:
         lore = (ROOT / "lore" / "memory.md").read_text(encoding="utf-8")
-        for needle in ("at least 3 times across at least 2 sessions within 30 days", "at most one proposal",
+        for needle in ("The same key in at least 3 sessions within 30 days", "at most one proposal",
                        "not a gate and not a question", "A declined key is final", "It edits nothing",
                        "After 5 sessions or 14 days", "The plugin option `learning`", "never installed",
                        "printed and never written"):
@@ -629,8 +658,19 @@ class StatsAndDocsTests(Case):
                        "Write no settings file"):
             self.assertIn(needle, ref, needle)
         src = CTX.read_text(encoding="utf-8")
-        self.assertIn("MIN_COUNT, MIN_SESSIONS, WINDOW_DAYS, MEASURE_SESSIONS, MEASURE_DAYS, QUIET_AFTER = 3, 2, 30, 5, 14, 3",
-                      src)
+        self.assertIn("MIN_SESSIONS, WINDOW_DAYS, MEASURE_SESSIONS, MEASURE_DAYS, QUIET_AFTER = 3, 30, 5, 14, 3", src)
+        self.assertNotIn("MIN_COUNT", src, "one number carries the threshold: sessions")
+        # The same words in every place that states the rule, the command's own help included.
+        rule = "in at least 3 sessions within 30 days"
+        help_text = " ".join(self.ctx("--help").stdout.split())
+        self.assertIn("a key seen " + rule, help_text)
+        for rel in ("lore/memory.md", "skills/remember/SKILL.md", "skills/remember/references/maintenance.md",
+                    "README.md", "PRIVACY.md"):
+            with self.subTest(rule=rel):
+                text = " ".join((ROOT / rel).read_text(encoding="utf-8").split())
+                self.assertIn(rule, text)
+                self.assertNotIn("across at least 2 sessions", text)
+                self.assertNotIn("3 times across", text)
 
 
 if __name__ == "__main__":

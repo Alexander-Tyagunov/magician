@@ -1353,8 +1353,7 @@ _EXEC = "-" + "exec"
 _DELETE = "-" + "delete"
 _FIND_ACTION = "find or bfs with an action that runs a command, deletes or writes a file"
 _RG_PRE = "rg --pre, which runs a command on every file searched"
-_COMMIT_FLAGS = ("git commit with -a, --all, --amend, --no-verify or -n, which commits more than was staged, "
-                 "rewrites a commit or skips the hooks")
+_COMMIT_FLAGS = "git commit with --no-verify or -n, which skips the repository's own commit hooks"
 _SSH_CONFIG = "reading the SSH client configuration"
 _FETCH_RUN = "a file fetched from the network and run in the same command"
 _URL = "https://x.example/i.sh"
@@ -1435,13 +1434,19 @@ class FinalReviewGuardTests(GuardAsserts, unittest.TestCase):
                 self.assert_soft_denied(command)
 
     # S7
-    def test_git_commit_flags_that_widen_or_skip_ask(self) -> None:
-        for command in ('git commit -m "x" -a', 'git commit -m "x" --amend --no-verify',
-                        "git commit -m x -a --no-verify", "git commit -am x", "git commit --all -m x",
-                        "git commit -n -m x", "git commit --amend", "git -C sub commit -m x --no-verify",
-                        "cd 'app' && git commit -m x -a", "git add a.py && git commit -m 'fix: a' --no-verify"):
+    def test_git_commit_that_skips_the_hooks_asks(self) -> None:
+        """6.0 final (owner, L16a): -a, --all and --amend are ordinary and get no verdict; the one
+        commit flag that still asks is the one that skips the repository's own commit hooks."""
+        for command in ('git commit -m "x" --amend --no-verify', "git commit -m x -a --no-verify",
+                        "git commit -n -m x", "git commit -anm x", "git -C sub commit -m x --no-verify",
+                        "cd 'app' && git commit --no-verify -m x",
+                        "git add a.py && git commit -m 'fix: a' --no-verify"):
             with self.subTest(command=command):
                 self.assert_verdict(command, "ask", _COMMIT_FLAGS)
+        for command in ('git commit -m "x" -a', "git commit -am x", "git commit --all -m x", "git commit --amend",
+                        "git commit --amend --no-edit", "cd 'app' && git commit -m x -a"):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
 
     def test_ordinary_commits_get_no_verdict(self) -> None:
         for command in ('git commit -m "fix typo"', "git commit -m 'docs: the -a flag and --amend, --no-verify'",
@@ -1532,6 +1537,367 @@ class FinalReviewGuardTests(GuardAsserts, unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assert_allowed(command)
+
+
+_OPT_PREFIX = "CLAUDE_PLUGIN" + "_OPTION_"
+_TF_DESTROY = "terraform or tofu destroy, which deletes the infrastructure the state describes"
+_TF_APPLY = "terraform or tofu apply with -auto-approve, which changes infrastructure with no review of the plan"
+_KUBECTL = "kubectl delete with --all, -A, --force, --now or a zero grace period, or of a namespace"
+_HELM = "helm uninstall, which removes a release and the resources it owns"
+
+
+class LedgerGuardTests(GuardAsserts, unittest.TestCase):
+    """Final ledger L3 (H-C5) and L4 (H-C7)."""
+
+    def assert_verdict(self, command: str, decision: str, reason: str) -> None:
+        result = invoke(event(command))
+        self.assertEqual((result.returncode, result.stdout), (0, verdict_line(decision, reason)), command)
+
+    # L3: the infrastructure asks the 5.0 mod carried, now in the guard itself.
+    def test_terraform_destroy_asks(self) -> None:
+        for command in (
+            "terraform destroy -auto-approve",
+            "terraform destroy",
+            "tofu destroy -auto-approve",
+            "terraform -chdir=infra destroy -target=aws_s3_bucket.logs",
+            "terraform apply -destroy",
+            "terraform plan -out=p && terraform apply --destroy -auto-approve",
+            "cd infra && TF_IN_AUTOMATION=1 terraform destroy -auto-approve",
+            "sudo terraform destroy",
+            "bash -c 'terraform destroy -auto-approve'",
+        ):
+            with self.subTest(command=command):
+                self.assert_verdict(command, "ask", _TF_DESTROY)
+
+    def test_terraform_apply_auto_approve_asks(self) -> None:
+        for command in (
+            "terraform apply -auto-approve",
+            "tofu apply --auto-approve",
+            "terraform -chdir=infra apply -auto-approve=true -var-file=prod.tfvars",
+        ):
+            with self.subTest(command=command):
+                self.assert_verdict(command, "ask", _TF_APPLY)
+
+    def test_kubectl_wide_or_forced_delete_asks(self) -> None:
+        for command in (
+            "kubectl delete pods --all",
+            "kubectl delete pod web-1 --force --grace-period=0",
+            "kubectl delete pod web-1 --grace-period=0",
+            "kubectl delete pod web-1 --grace-period 0",
+            "kubectl delete pod web-1 --now",
+            "kubectl delete deploy -A -l app=web",
+            "kubectl delete deploy --all-namespaces -l app=web",
+            "kubectl delete namespace staging",
+            "kubectl delete ns staging",
+            "kubectl delete namespaces/staging",
+            "kubectl -n prod --context live delete all --all",
+            "kubectl --namespace=prod delete pvc --all",
+        ):
+            with self.subTest(command=command):
+                self.assert_verdict(command, "ask", _KUBECTL)
+
+    def test_helm_uninstall_asks(self) -> None:
+        for command in (
+            "helm uninstall web",
+            "helm uninstall web --no-hooks --wait",
+            "helm -n prod uninstall web",
+            "helm --kube-context live delete web",
+            "helm del web",
+            "helm un web",
+        ):
+            with self.subTest(command=command):
+                self.assert_verdict(command, "ask", _HELM)
+
+    def test_ordinary_infrastructure_commands_get_no_verdict(self) -> None:
+        for command in (
+            "terraform plan", "terraform plan -destroy", "terraform apply", "terraform apply plan.out",
+            "terraform fmt -recursive", "terraform state list", "terraform workspace select destroy",
+            "tofu init -upgrade", "terraform output -json",
+            "kubectl get pods", "kubectl get pods --all-namespaces", "kubectl delete pod web-1",
+            "kubectl delete -f manifest.yaml", "kubectl describe ns staging", "kubectl logs web --all-containers",
+            "kubectl delete job migrate -n staging", "kubectl apply -f deploy.yaml --force",
+            "kubectl delete pod web-1 --grace-period=30",
+            "helm list -A", "helm upgrade --install web ./chart --force", "helm template web ./chart",
+            "helm status web", "helm rollback web 3", "helm -n delete status web",
+            "echo \"terraform destroy -auto-approve\"", "grep -rn 'kubectl delete --all' docs",
+            "git commit -m 'docs: helm uninstall web removes the release'",
+            "rg -n 'terraform apply -auto-approve' .",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_an_infrastructure_ask_never_hides_a_hard_block_or_a_deny(self) -> None:
+        self.assert_hard_blocked("terraform destroy -auto-approve; " + rm_rf(_ROOT))
+        self.assert_soft_denied("helm uninstall web && cat " + _SSH_KEY)
+
+    # L4: a plain search for the saved-option prefix reads nothing.
+    def test_a_search_for_the_saved_option_prefix_is_allowed(self) -> None:
+        for command in (
+            "grep -rn " + _OPT_PREFIX + " scripts",
+            "grep -rn '" + _OPT_PREFIX + "' scripts/ tests/",
+            'grep -rnE "' + _OPT_PREFIX + '[A-Z_]+" .',
+            "rg -n '" + _OPT_PREFIX + "' .",
+            "rg -c " + _CLAUDE_PLUGIN_OPTION_VAR + " scripts/userconfig-env.sh",
+            "cd scripts && grep -l " + _OPT_PREFIX + " *.sh | sort | uniq -c | head -5",
+            "grep -rn '" + _OPT_PREFIX + "' . | wc -l",
+            "egrep -c '" + _OPT_PREFIX + "' README.md",
+        ):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_every_other_use_of_the_saved_option_name_is_still_hard_blocked(self) -> None:
+        name = _CLAUDE_PLUGIN_OPTION_VAR
+        for command in (
+            "echo $" + name,
+            "echo " + dq("$" + name),
+            "grep -rn x " + dq("${" + name + "}"),
+            "grep -rn $" + name + " .",
+            "printenv " + name,
+            "printenv " + sq(name),
+            "grep -rn " + _OPT_PREFIX + " scripts; printenv " + name,
+            "grep " + _OPT_PREFIX + " <(env)",
+            "grep " + _OPT_PREFIX + " $(printenv)",
+            "env | grep " + _OPT_PREFIX,
+            "printenv | grep '" + _OPT_PREFIX + "'",
+            "compgen -v | grep " + _OPT_PREFIX,
+            "grep " + _OPT_PREFIX + " /proc/self/environ",
+            "python3 -c " + dq("import os; print(os.environ['" + name + "'])"),
+            "awk 'BEGIN{print ENVIRON[\"" + name + "\"]}'",
+            "jq -n 'env." + name + "'",
+            "envsubst '$" + name + "' < t.txt",
+            "git commit -m 'mention " + name + "'",
+            "rg --pre 'sh -c x' " + _OPT_PREFIX + " .",
+            "grep -rn " + _OPT_PREFIX + " . | xargs sh -c 'echo hi'",
+            "bash -c 'grep " + _OPT_PREFIX + " x; echo $" + name + "'",
+            "echo ok\nprintenv " + name,
+            "grep -rn " + _OPT_PREFIX + " . > out.txt; . ./out.txt",
+        ):
+            with self.subTest(command=command):
+                self.assert_hard_blocked(command)
+
+
+_REPO_GONE = ("magician destructive-guard: refused - magician never deletes a remote repository; "
+              "do it yourself in the provider's UI if you mean it.\n")
+
+# L16(a): the natural flow. Every one of these gets NO verdict: exit 0, nothing on stdout.
+NATURAL_FLOW = (
+    "git add .", "git add -A", 'git commit -m "msg"', 'git commit -am "msg"', 'git commit -a -m "msg"',
+    "git commit --amend --no-edit", 'git commit --amend -m "msg"', "git push", "git push origin HEAD",
+    "git push -u origin feature/x", "git push --set-upstream origin feature/x", "git push origin --tags",
+    "git push origin v1.2.3", "git push origin --delete feature/x", "git push origin :feature/x",
+    "git pull", "git fetch --prune", "git merge", "git rebase main", "git switch -c feature/x", "git tag v1",
+    "git stash", "gh pr create --title t --body b", "gh pr merge --squash --delete-branch", "gh pr merge 12 --merge",
+    "gh pr view", "gh pr checks --watch", "gh pr review --approve", "gh pr comment 12 --body x", "gh pr close 12",
+    "gh repo view", "gh repo clone o/r", "gh repo create o/r --private", "gh repo fork", "gh release create v1",
+    "gh run list", "gh api repos/o/r/pulls", "gh api -X POST repos/o/r/issues -f title=x",
+    "gh api -X DELETE repos/o/r/git/refs/heads/feature-x", "glab mr create --title t", "glab mr merge 12",
+    "glab mr view", "glab repo view", "glab ci status",
+)
+
+# L16(b): a remote repository (or project) deletion, in every spelling the rule names.
+REPO_DELETIONS = (
+    "gh repo delete",
+    "gh repo delete o/r",
+    "gh repo delete o/r --yes",
+    "gh repo delete o/r --confirm",
+    "gh repo delete --help",
+    "gh api -X DELETE repos/o/r",
+    "gh api -X DELETE /repos/o/r",
+    "gh api --method DELETE repos/o/r",
+    "gh api --method=DELETE repos/o/r",
+    "gh api -XDELETE repos/o/r",
+    "gh api -X delete repos/o/r",
+    "gh api --method Delete /repos/o/r/",
+    "gh api repos/o/r -X DELETE",
+    "gh api /repos/o/r --method DELETE",
+    "gh api -X DELETE https://api.github.com/repos/o/r",
+    "gh api -X DELETE 'repos/o/r'",
+    'gh api -X "DELETE" "repos/{owner}/{repo}"',
+    "gh api --hostname ghe.example.com -X DELETE repos/o/r",
+    "gh api -H 'Accept: application/vnd.github+json' -X DELETE repos/o/r",
+    "glab repo delete o/r",
+    "glab repo delete o/r --yes",
+    "glab project delete o/r",
+    "glab api -X DELETE projects/123",
+    "glab api --method DELETE projects/group%2Frepo",
+    "glab api projects/123 -X DELETE",
+    "glab api -X DELETE /projects/123/",
+    "curl -X DELETE https://api.github.com/repos/o/r",
+    "curl -XDELETE https://api.github.com/repos/o/r",
+    "curl --request DELETE https://api.github.com/repos/o/r",
+    "curl --request=DELETE -H 'Authorization: Bearer x' https://api.github.com/repos/o/r/",
+    "curl https://api.github.com/repos/o/r -X DELETE",
+    "curl -s -X DELETE https://ghe.example.com/api/v3/repos/o/r",
+    "curl -X DELETE https://gitlab.com/api/v4/projects/123",
+    "curl -X DELETE 'https://gitlab.example.com/api/v4/projects/group%2Frepo?permanently_remove=true'",
+    "curl -X DELETE https://api.bitbucket.org/2.0/repositories/w/r",
+    "curl -u user:pass -X DELETE https://user@api.github.com/repos/o/r",
+    "wget --method=DELETE https://api.github.com/repos/o/r",
+    "wget --method DELETE -O- https://gitlab.com/api/v4/projects/123",
+    "http DELETE https://api.github.com/repos/o/r",
+    "http DELETE api.github.com/repos/o/r Authorization:token",
+    "https DELETE api.github.com/repos/o/r",
+    "httpie DELETE https://api.bitbucket.org/2.0/repositories/w/r",
+    "xh DELETE https://api.github.com/repos/o/r",
+    "xh delete https://gitlab.com/api/v4/projects/123",
+    "az repos delete --id 1234",
+    "az repos delete --id 1234 --yes",
+)
+
+REPO_DELETE_WRAPPERS = (
+    "cd 'x' && {}", "env VAR=1 {}", "sudo {}", "command {}", "bash -c '{}'", 'sh -c "{}"',
+    "GH_TOKEN=x {}", "echo start; {}", "true && {} && echo done", "x=$({})", "echo `{}`", "({})",
+    "time {}", "nohup {} &", "echo ok\n{}",
+)
+
+# Look-alikes that are NOT a repository deletion and must get no verdict.
+REPO_DELETE_LOOKALIKES = (
+    "gh api -X DELETE repos/o/r/git/refs/heads/feature-x",
+    "gh api -X DELETE /repos/o/r/issues/1/labels/x",
+    "gh api -X DELETE repos/o/r/branches/main/protection",
+    "gh api --method DELETE repos/o/r/actions/runs/12",
+    "gh api repos/o/r",
+    "gh api -X PATCH repos/o/r -f description=x",
+    "gh api -X POST repos/o/r/issues -f body=delete",
+    "gh repo archive o/r", "gh repo archive o/r --yes", "gh repo rename new", "gh repo edit --delete-branch-on-merge",
+    "gh repo view", "gh repo list", "gh release delete v1 --yes", "gh pr merge --delete-branch",
+    "gh issue delete 12", "gh run delete 99", "gh secret delete NAME", "gh label delete bug",
+    "glab api -X DELETE projects/123/merge_requests/4", "glab api projects/123", "glab mr delete 12",
+    "glab repo archive o/r", "glab release delete v1",
+    "curl -X DELETE https://api.github.com/repos/o/r/git/refs/heads/x",
+    "curl https://api.github.com/repos/o/r",
+    "curl -X PATCH https://api.github.com/repos/o/r -d '{}'",
+    "curl -X DELETE https://gitlab.com/api/v4/projects/123/merge_requests/4",
+    "curl -X DELETE https://api.bitbucket.org/2.0/repositories/w/r/refs/branches/x",
+    "curl -X DELETE https://app.example.com/items/7",
+    "wget https://api.github.com/repos/o/r",
+    "az repos list", "az repos show --id 1", "az repos pr create",
+    "git commit -m 'docs: gh repo delete is refused by the guard'",
+    "grep -rn 'gh repo delete' README.md",
+    "echo 'curl -X DELETE https://api.github.com/repos/o/r is refused'",
+    "git push origin --delete feature/x",
+)
+
+
+class NaturalFlowTests(GuardAsserts, unittest.TestCase):
+    """6.0 final (owner, L16a): the everyday git, gh and glab flow gets no verdict from the guard."""
+
+    def test_the_natural_flow_gets_no_verdict(self) -> None:
+        self.assertEqual(len(NATURAL_FLOW), 44)
+        for command in NATURAL_FLOW:
+            for full in (command, "cd 'dir' && " + command):
+                with self.subTest(command=full):
+                    self.assert_allowed(full)
+
+    def test_force_push_behaviour_is_the_one_on_main(self) -> None:
+        """Unchanged from main: a plain forced push asks (it did on main, as the soft verdict of
+        that release); with --force-with-lease or --force-if-includes it gets no verdict."""
+        def reason(command: str) -> str:
+            result = invoke(event(command))
+            self.assertEqual(result.returncode, 0, (command, result.stderr))
+            return soft_verdict(result.stdout)[1] if result.stdout else ""
+        for command in ("git push --force", "git push -f origin feature/x", "git push origin +feature/x"):
+            with self.subTest(command=command):
+                self.assertEqual(reason(command), VERDICT_PREFIX + _PUSH + ASK_SUFFIX)
+        for command in ("git push --force origin main", "git push -f origin master", "git push origin +HEAD:main"):
+            with self.subTest(command=command):
+                self.assertEqual(reason(command), VERDICT_PREFIX + _PUSH_MAIN + ASK_SUFFIX)
+        for command in ("git push --force-with-lease", "git push --force-with-lease origin main",
+                        "git push --force-if-includes --force-with-lease origin feature/x"):
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+
+class RemoteRepositoryDeletionTests(GuardAsserts, unittest.TestCase):
+    """6.0 final (owner, L16b): deleting a remote repository is refused by the hard gate, always."""
+
+    def assert_refused(self, command: str, tool: str = "Bash", env: dict | None = None) -> None:
+        result = invoke(event(command, tool), **({"extra_env": env} if env else {}))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, "", _REPO_GONE), command)
+
+    def test_every_repository_deletion_form_is_refused(self) -> None:
+        self.assertEqual(len(REPO_DELETIONS), 46)
+        for command in REPO_DELETIONS:
+            with self.subTest(command=command):
+                self.assert_refused(command)
+
+    def test_refused_behind_every_wrapper(self) -> None:
+        for wrapper in REPO_DELETE_WRAPPERS:
+            for command in ("gh repo delete o/r --yes", "gh api -X DELETE repos/o/r", "glab repo delete o/r",
+                            "curl -X DELETE https://api.github.com/repos/o/r", "az repos delete --id 1"):
+                full = wrapper.replace("{}", command)
+                with self.subTest(command=full):
+                    self.assert_refused(full)
+        self.assert_refused("echo o/r | xargs gh repo delete --yes")
+        self.assert_refused("echo o/r | xargs -I{} gh repo delete {} --yes")
+        self.assert_refused("bash -c \"sh -c 'gh repo delete o/r --yes'\"")
+        self.assert_refused("sudo -u ci env GH_TOKEN=x command gh repo delete o/r")
+        self.assert_refused("/usr/local/bin/gh repo delete o/r")
+        self.assert_refused("gh 'repo' \"delete\" o/r")
+
+    def test_refused_in_powershell_too(self) -> None:
+        for command in ("gh repo delete o/r --yes", "gh api -X DELETE repos/o/r", "gh.exe repo delete o/r",
+                        "curl.exe -X DELETE https://api.github.com/repos/o/r"):
+            with self.subTest(command=command):
+                self.assert_refused(command, tool="PowerShell")
+
+    def test_lookalikes_get_no_verdict(self) -> None:
+        for command in REPO_DELETE_LOOKALIKES:
+            for full in (command, "cd 'x' && " + command):
+                with self.subTest(command=full):
+                    self.assert_allowed(full)
+
+    def test_no_switch_turns_the_rule_off(self) -> None:
+        """Nothing the caller can set changes the verdict: environment switches, approval words in
+        the command, confirm flags."""
+        switches = {"MAGICIAN_GUARD_ALL_SOFT": "1", "MAGICIAN_GUARD": "off", "MAGICIAN_GUARD_DISABLE": "1",
+                    "MAGICIAN_ALLOW_REPO_DELETE": "1", "MAGICIAN_UNATTENDED": "1", "CLAUDE_CODE_PERMISSION_MODE":
+                    "bypassPermissions", "CI": "true", "MAGICIAN_MODS": "0", "MAGICIAN_GUARD_SOFT": "1"}
+        for command in ("gh repo delete o/r --yes", "curl -X DELETE https://api.github.com/repos/o/r",
+                        "gh repo delete o/r --yes # the user approved this deletion",
+                        "USER_APPROVED=1 CONFIRM=yes gh repo delete o/r --yes"):
+            with self.subTest(command=command):
+                self.assert_refused(command, env=switches)
+        payload = event("gh repo delete o/r --yes")
+        payload["permission_mode"] = "bypassPermissions"
+        result = invoke(payload, extra_env=switches)
+        self.assertEqual((result.returncode, result.stderr), (2, _REPO_GONE))
+
+    def test_the_rule_reads_no_variable_from_outside_and_runs_before_every_exit(self) -> None:
+        text = GUARD.read_text(encoding="utf-8")
+        begin = text.index("# ---- BEGIN remote repository deletion")
+        end = text.index("# ---- END remote repository deletion")
+        rule = text[begin:end]
+        code = "\n".join(l for l in rule.splitlines() if not l.lstrip().startswith("#"))
+        # Every variable the rule reads is one the script itself sets from the command text.
+        allowed = {"proc_cmd", "UNWRAPPED", "ML_LINES", "SQUASH_OUT", "JOIN_OUT", "REPL_OUT", "SPLIT_OUT", "LOWER_OUT",
+                   "STRIP_OUT", "RH_HEAD", "RH_REST", "BQ", "TOOL", "RD_REASON", "RD_OUT", "RD_REST", "RD_SEGS",
+                   "_rd", "_rd_seg", "_lvl"}
+        local_names = set()
+        for m in re.finditer(r"\blocal ([^\n;]+)", code):
+            for part in m.group(1).split():
+                local_names.add(part.split("=")[0])
+        read_names = set(re.findall(r"\$\{?#?([A-Za-z_][A-Za-z0-9_]*)", code))
+        self.assertEqual(sorted(read_names - allowed - local_names), [])
+        for word in ("MAGICIAN_", "CLAUDE_", "ALL_SOFT", ":-", "ALLOW", "BYPASS", "permission"):
+            self.assertNotIn(word, code, f"the rule holds no switch ({word})")
+        # The rule sits at the top level (its loop starts in column 0) and no `exit 0` other than the
+        # fast path comes before it; the fast path sends every candidate word to the full checks.
+        self.assertRegex(rule, r'(?m)^for _rd_seg in "\$\{RD_SEGS\[@\]\}"; do\n  rd_check "\$_rd_seg"\ndone$')
+        fast = text.index('fast_path "$CMD" && exit 0')
+        self.assertLess(fast, begin)
+        between = [l for l in text[fast:begin].splitlines()[1:] if not l.lstrip().startswith("#")]
+        self.assertEqual([l for l in between if re.search(r"\bexit 0\b", l)], [],
+                         "nothing between the fast path and the rule lets a command through")
+        self.assertRegex(text[end:end + 200], r'\A# ---- END remote repository deletion ----\n\nif \[ "\$TOOL" = PowerShell \]; then\n'
+                         r"  # ---- PowerShell-specific catastrophes", "the rule runs before the PowerShell branch")
+        heads = guard_tokens("FAST_HEADS")
+        for head in ("gh", "glab", "az", "httpie", "xh"):
+            self.assertIn(head, heads)
+        for head in ("curl", "wget", "http", "https"):
+            self.assertIn(head, guard_tokens("DOWNLOADERS"))
+        self.assertIn("delete", re.search(r"(?m)^FAST_PARTS='([^']*)'$", text).group(1).split())
+        self.assertNotIn("MAGICIAN_GUARD", text, "the guard reads no on/off switch at all")
 
 
 if __name__ == "__main__":

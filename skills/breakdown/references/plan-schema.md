@@ -119,7 +119,9 @@ next `#` or `##` heading), the lines that start with an id after indentation and
 `(must)` or `(should)` after the id. A line that opens with `~~` before the id is a removed
 requirement: it stays in the spec, and no step may cover it.
 
-**`spec_sha256`.** Take the requirement lines only. Drop the indentation and the list marker.
+**`spec_sha256`.** Take the requirement lines only, each with its continuation lines: every non-blank line right
+under an id line, with no blank line between and not a heading, belongs to that requirement and is joined on with
+one space. So the hash changes when a continuation line is added, edited or removed. Drop the indentation and the list marker.
 Collapse every run of whitespace to one space and trim the ends. The lines are sorted by id in numeric order, a
 requirement before its criteria (`R1`, `R1.1`, `R1.2`, `R2`, …, `R10`). The lines are joined with one newline,
 encoded as UTF-8 and hashed with SHA-256. Nothing else in the spec enters the hash, so an edit to the

@@ -8,7 +8,7 @@ If you do not want an API token in a file or in the shell environment, install t
 
 | It does | Detail |
 |---|---|
-| Runs one process | `python3 server/atlassian_mcp.py`, started by Claude Code. Python 3 standard library only. It uses `curl` for the request when `curl` is installed. |
+| Runs one process | `python3 server/atlassian_mcp.py`, started by Claude Code. Python 3 standard library only. It uses `curl` for the request when `curl` is installed. Without `curl` it makes the request itself and honours `HTTPS_PROXY` and `NO_PROXY` (an `http://` proxy only). |
 | Reads | The six settings below, from its own process environment. No file, no repository content, no other environment variable. |
 | Sends | HTTPS requests to the Jira base URL and the Confluence base URL that you enter, and to no other host. Each request carries your token in the `Authorization` header. A read sends an issue key, a page id, or the JQL or CQL text. A write sends the comment text or the transition id. |
 | Writes | Nothing on disk. No cache, no log file. |

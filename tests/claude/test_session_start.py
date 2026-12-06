@@ -989,6 +989,50 @@ class OpenRunNoteTests(unittest.TestCase):
             self.assertNotIn("delivery run", _ctx(sb.out(proj, {"session_id": "r4", "source": "startup"})),
                              "a linked record is not read")
 
+    def test_a_run_started_in_the_main_checkout_is_named_inside_a_linked_worktree(self) -> None:
+        """Final ledger L14: run-state keeps one record, in the main checkout, and finds it from a
+        linked worktree. The hook does the same with bash only, so a session started in the worktree
+        (or in a folder inside it) still gets the open-run line."""
+        with tempfile.TemporaryDirectory() as tmp:
+            sb = Sandbox(tmp)
+            proj = sb.project("app", PY_FILES, git=True)
+            sb.git(proj, "add", "-A")
+            sb.git(proj, "commit", "-q", "-m", "init")
+            self._start(sb, proj)
+            wt = sb.base / "app-wt"
+            sb.git(proj, "worktree", "add", "-q", "-b", "feature/x", str(wt))
+            (wt / "src" / "deep").mkdir(parents=True)
+            self.assertFalse((wt / ".workspace").exists(), "the worktree holds no record of its own")
+            want = "A magician delivery run is open for this worktree (the record is in the main checkout): run-7f3a, size M, current stage spec."
+            for cwd in (wt, wt / "src" / "deep"):
+                with self.subTest(cwd=str(cwd.relative_to(sb.base))):
+                    ctx = _ctx(sb.out(cwd, {"session_id": "w1", "source": "startup"}))
+                    self.assertIn(want, ctx)
+                    self.assertLessEqual(len(ctx.encode("utf-8")), BUDGET)
+            # the tool agrees: the same record, read from the worktree
+            show = subprocess.run([sys.executable, str(self.RUN_STATE), "show"], cwd=str(wt), env=sb.env(),
+                                  capture_output=True, text=True, timeout=30)
+            self.assertIn("run-7f3a", show.stdout)
+            # the main checkout keeps its own wording
+            self.assertIn("A magician delivery run is open in this directory: run-7f3a",
+                          _ctx(sb.out(proj, {"session_id": "w2", "source": "startup"})))
+            # a linked .workspace in the main checkout is not followed from the worktree either
+            real = proj / ".workspace"
+            moved = sb.base / "moved-workspace"
+            shutil.move(str(real), str(moved))
+            os.symlink(moved, real)
+            self.assertNotIn("delivery run", _ctx(sb.out(wt, {"session_id": "w3", "source": "startup"})))
+
+    def test_a_worktree_git_file_that_points_nowhere_adds_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            sb = Sandbox(tmp)
+            for body in ("gitdir: /nonexistent/x/.git/worktrees/y\n", "not a git file\n", "gitdir: ../../../../../../etc\n", ""):
+                proj = sb.project("p" + str(abs(hash(body)) % 10000), PY_FILES)
+                (proj / ".git").write_text(body, encoding="utf-8")
+                proc = sb.run(proj, {"session_id": "w4", "source": "startup"})
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertNotIn("delivery run", proc.stdout)
+
     def _start_again(self, sb: "Sandbox", proj: Path) -> None:
         subprocess.run([sys.executable, str(self.RUN_STATE), "start", "--request", "x", "--size", "S",
                         "--stages", "tdd,check", "--id", "run-2", "--force"],

@@ -67,6 +67,7 @@ A skill is advisory: the model reads it and can still do otherwise. A policy tha
 | `CLAUDE.md` | `AGENTS.md`, read from the repository root down to the current folder. `/setup` can write one and import it from `CLAUDE.md`. |
 | `/skill` | `$skill` in Codex, `@skill` in ChatGPT. |
 | `/deep-research`, `/code-review`, `/simplify` | None: they are bundled Claude Code commands. Research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills. |
+| `/security-review` | None: it is a bundled Claude Code command. For a security check of a diff only, run the `guardian-lens` and `sentinel-lens` skills on the diff; `/security-scan` scans the whole repository. |
 | The HUD plugin (`magician-hud`) | None. It is a Claude Code mod and is not in the package. |
 | `wait-event`, `run-state`, `evidence`, `ctx recall` / `signal` / `learn` | The commands ship in `tools/` and run unchanged. Codex has no monitor, no background wake and no session hooks: run the `wait-event` reader in the foreground or answer in chat, run `run-state show` yourself after a restart, and expect learning proposals only from the signals a skill records. |
 | The Atlassian plugin (`magician-atlassian`) | None. It is a Claude Code plugin and is not in the package; the `jira` and `confluence` helpers are. |

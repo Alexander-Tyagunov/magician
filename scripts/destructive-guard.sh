@@ -587,7 +587,9 @@ line_texts() {
 # DOWNLOADERS word or base64 (the pipeline, substitution and soft download rules), a network word
 # (the trifecta), an environment-dump builtin, a PowerShell cmdlet fragment, a device or /etc path,
 # a secret-variable prefix, the indirect-expansion opener, rg's --pre option, a credential folder
-# name (the search-tool rules), or a { with an & (fork bombs). The text
+# name (the search-tool rules), a { with an & (fork bombs), an infrastructure or repository-host
+# command word (terraform, tofu, kubectl, helm, gh, glab, az, httpie, xh) or the word delete (the
+# repository-deletion rule reads every HTTP client and method spelling). The text
 # is matched the way the rules see it: folded to lowercase (PowerShell folds, and lowercase is the
 # wider net for Bash), with hyphens removed (resolve_head drops them, so r-m resolves to rm) and
 # quotes removed (strip_quotes does the same before a target is compared). A command word counts
@@ -595,8 +597,8 @@ line_texts() {
 # whitespace-separated word). Holding none of these, a command cannot match any rule, so it is
 # allowed at once; holding one, it goes through every check unchanged. test_guard_latency.py and
 # the parity corpus in test_destructive_guard.py hold this to the full checks' verdicts.
-FAST_HEADS="rm find bfs commit add dd mkfs wipefs blkdiscard shred sgdisk sfdisk diskutil chmod chown chgrp tee clean push reset truncate cat set env printenv export declare typeset compgen nc ncat ssh scp rsync base64"
-FAST_PARTS='removeitem formatvolume cleardisk removepartition resetphysicaldisk initializedisk claude_ /proc/ /sessionenv/ /etc/ /dev/sd /dev/nvme /dev/hd /dev/vd /dev/xvd /dev/mmcblk /dev/disk /dev/rdisk /dev/mapper/ /dev/loop ${! ssh/ .ssh aws/credentials .aws .config/gcloud/ .config/gcloud application_default_credentials.json .azure/ .azure accesstokens.json msal_token_cache /conn magician_data .env .token'
+FAST_HEADS="rm find bfs commit add dd mkfs wipefs blkdiscard shred sgdisk sfdisk diskutil chmod chown chgrp tee clean push reset truncate cat set env printenv export declare typeset compgen nc ncat ssh scp rsync base64 terraform tofu kubectl helm gh glab az httpie xh"
+FAST_PARTS='removeitem formatvolume cleardisk removepartition resetphysicaldisk initializedisk claude_ /proc/ /sessionenv/ /etc/ /dev/sd /dev/nvme /dev/hd /dev/vd /dev/xvd /dev/mmcblk /dev/disk /dev/rdisk /dev/mapper/ /dev/loop ${! ssh/ .ssh aws/credentials .aws .config/gcloud/ .config/gcloud application_default_credentials.json .azure/ .azure accesstokens.json msal_token_cache /conn magician_data .env .token delete'
 fast_path() {  # true when the command holds no candidate token
   local t re tok
   lower "$1"
@@ -801,6 +803,155 @@ if [ "$TOOL" = Bash ]; then
     check_lines "$_lvl"
   done
 fi
+
+# ---- BEGIN remote repository deletion: always refused, for Bash and PowerShell alike ----
+# Deleting a repository (or a GitLab project) on its host cannot be undone from here, so this rule
+# is part of the hard gate and nothing turns it off: it reads the command text and nothing else,
+# so no setting, variable, flag or approval can change the verdict. What it refuses, on the real command of a
+# statement (wrappers such as sudo, env, command, xargs and a `cd dir &&` are seen through, as are a
+# shell -c payload, a substitution and each line of a multi-line command):
+#   gh repo delete; glab repo delete and glab project delete; az repos delete (any arguments);
+#   gh api with the DELETE method on exactly repos/OWNER/REPO (with or without a host or /);
+#   glab api with the DELETE method on exactly projects/ID;
+#   curl, wget, http, https, httpie or xh with the DELETE method on api.github.com/repos/O/R,
+#   <host>/api/v3/repos/O/R, <host>/api/v4/projects/ID or <host>/2.0/repositories/W/R.
+# A deeper path (a branch ref, a label, a merge request) is a different resource and passes, and so
+# does gh repo archive. A statement is split on ; & | ( ) and the backquote wherever they stand, so
+# the same words after one of those inside a quoted message are refused too; a mention with none
+# of them before it (a commit message, a search pattern) passes.
+RD_REASON="magician never deletes a remote repository; do it yourself in the provider's UI if you mean it"
+rd_clean() {  # WORD -> RD_OUT: the scheme, the query, the fragment and trailing slashes dropped
+  RD_OUT=$1
+  case "$RD_OUT" in *'://'*) RD_OUT=${RD_OUT#*://} ;; esac
+  case "$RD_OUT" in *'?'*) split_on '?' "$RD_OUT"; RD_OUT=${SPLIT_OUT[0]} ;; esac
+  case "$RD_OUT" in *'#'*) split_on '#' "$RD_OUT"; RD_OUT=${SPLIT_OUT[0]} ;; esac
+  case "$RD_OUT" in *///) RD_OUT=${RD_OUT%///} ;; *//) RD_OUT=${RD_OUT%//} ;; */) RD_OUT=${RD_OUT%/} ;; esac
+}
+rd_segs() {  # PATH COUNT -> true when PATH is exactly COUNT (1 or 2) path segments, none empty
+  case "$1" in ''|/*|*/|*//*) return 1 ;; esac
+  if [ "$2" = 1 ]; then
+    case "$1" in */*) return 1 ;; esac
+    return 0
+  fi
+  case "$1" in */*/*) return 1 ;; */*) return 0 ;; esac
+  return 1
+}
+rd_after() {  # TEXT MARK COUNT -> true when what follows the first MARK in TEXT is COUNT segments
+  case "$1" in
+    *"$2"*) RD_REST=${1#*"$2"}; rd_segs "$RD_REST" "$3"; return ;;
+  esac
+  return 1
+}
+rd_check() {  # STATEMENT -> refuses a repository deletion; returns otherwise
+  local head w lw prev="" n0="" n1="" nn=0 del=0 bare=0 words
+  resolve_head "$1"
+  [ -n "$RH_HEAD" ] || return 0
+  lower "$RH_HEAD"
+  head=${LOWER_OUT%.exe}
+  case "$head" in
+    gh|glab|az|curl|wget|http|https|httpie|xh) ;;
+    *) return 0 ;;
+  esac
+  strip_quotes "$RH_REST"
+  words=$STRIP_OUT
+  for w in $words; do
+    lower "$w"
+    lw=$LOWER_OUT
+    case "$prev" in
+      -X|--request|--method) [ "$lw" = delete ] && del=1 ;;
+    esac
+    case "$lw" in
+      -xdelete|-x=delete|--request=delete|--method=delete) del=1 ;;
+      delete) bare=1 ;;
+    esac
+    case "$w" in
+      -*) ;;
+      *)
+        if [ "$nn" = 0 ]; then n0=$lw; elif [ "$nn" = 1 ]; then n1=$lw; fi
+        nn=$((nn + 1))
+        ;;
+    esac
+    case "$w" in
+      -X) prev=-X ;;
+      -x) prev=$lw; [ "$TOOL" = PowerShell ] && prev=-X ;;
+      *) prev=$lw ;;
+    esac
+  done
+  case "$head" in
+    gh)
+      [ "$n0" = repo ] && [ "$n1" = delete ] && block "$RD_REASON"
+      [ "$n0" = api ] && [ "$del" = 1 ] || return 0
+      for w in $words; do
+        [ "${#w}" -le 400 ] || continue
+        lower "$w"
+        rd_clean "$LOWER_OUT"
+        w=${RD_OUT#/}
+        case "$w" in
+          repos/*) rd_segs "${w#repos/}" 2 && block "$RD_REASON" ;;
+          *) rd_after "$w" /repos/ 2 && block "$RD_REASON" ;;
+        esac
+      done
+      ;;
+    glab)
+      case "$n0" in
+        repo|project) [ "$n1" = delete ] && block "$RD_REASON" ;;
+      esac
+      [ "$n0" = api ] && [ "$del" = 1 ] || return 0
+      for w in $words; do
+        [ "${#w}" -le 400 ] || continue
+        lower "$w"
+        rd_clean "$LOWER_OUT"
+        w=${RD_OUT#/}
+        case "$w" in
+          projects/*) rd_segs "${w#projects/}" 1 && block "$RD_REASON" ;;
+          *) rd_after "$w" /projects/ 1 && block "$RD_REASON" ;;
+        esac
+      done
+      ;;
+    az)
+      [ "$n0" = repos ] && [ "$n1" = delete ] && block "$RD_REASON"
+      ;;
+    *)
+      if [ "$del" = 0 ]; then
+        # HTTPie and xh take the method as a bare word.
+        case "$head" in
+          http|https|httpie|xh) [ "$bare" = 1 ] || return 0 ;;
+          *) return 0 ;;
+        esac
+      fi
+      for w in $words; do
+        [ "${#w}" -le 400 ] || continue
+        lower "$w"
+        rd_clean "$LOWER_OUT"
+        w=$RD_OUT
+        rd_after "$w" api.github.com/repos/ 2 && block "$RD_REASON"
+        rd_after "$w" /api/v3/repos/ 2 && block "$RD_REASON"
+        rd_after "$w" /api/v4/projects/ 1 && block "$RD_REASON"
+        rd_after "$w" /2.0/repositories/ 2 && block "$RD_REASON"
+      done
+      ;;
+  esac
+  return 0
+}
+_rd=$proc_cmd
+for _lvl in "${UNWRAPPED[@]}"; do
+  squash "$_lvl"
+  _rd="$_rd;$SQUASH_OUT"
+done
+if [ "${#ML_LINES[@]}" -gt 0 ]; then
+  split_join ';' "${ML_LINES[@]}"
+  _rd="$_rd;$JOIN_OUT"
+fi
+flat_split "$_rd"
+repl_char "$REPL_OUT" '(' ';'
+repl_char "$REPL_OUT" ')' ';'
+repl_char "$REPL_OUT" "$BQ" ';'
+split_on ';' "$REPL_OUT"
+RD_SEGS=("${SPLIT_OUT[@]}")
+for _rd_seg in "${RD_SEGS[@]}"; do
+  rd_check "$_rd_seg"
+done
+# ---- END remote repository deletion ----
 
 if [ "$TOOL" = PowerShell ]; then
   # ---- PowerShell-specific catastrophes (minimal parity with the reference implementation) ----
@@ -1255,14 +1406,7 @@ for _fb_text in "$whole_nq" "${UNWRAPPED_NQ[@]}"; do
 done
 
 # ---- userConfig secrets: block a Bash command that reads or dumps them ----
-# The option-variable rule is matched against proc_cmd (the raw, unescaped command, quotes
-# included) rather than a quote-blanked variant: whole_dq/whole_nq blank single- or double-quoted
-# spans, which would hide a quoted userConfig option name given to printenv. A quoted MENTION
-# (e.g. a commit message) is accepted as an over-block there, since that rule protects real secrets.
-case "$proc_cmd" in
-  *CLAUDE_PLUGIN_OPTION_*)
-    block "a command references a magician userConfig secret variable" ;;
-esac
+# (The option-variable rule itself sits below, after the statement lists it reads are built.)
 
 # NQ_SEGS: the statements of the command with every quoted span blanked, so a word inside a quoted
 # argument (a search pattern, a commit message) is never read as a command of its own. Built from
@@ -1289,6 +1433,36 @@ done
 flat_split "$_all_nq"
 split_on ';' "$REPL_OUT"
 NQ_SEGS=("${SPLIT_OUT[@]}")
+
+# The option-variable rule is matched against proc_cmd (the raw, unescaped command, quotes
+# included) rather than a quote-blanked variant: whole_dq/whole_nq blank single- or double-quoted
+# spans, which would hide a quoted userConfig option name given to printenv. A quoted MENTION
+# (e.g. a commit message) is accepted as an over-block there, since that rule protects real secrets.
+# One shape passes, because it can read no variable: a plain text search. Every real statement of
+# the command is grep, egrep, fgrep or rg (or cd, wc, sort, uniq, head, tail, cut, ls beside them),
+# nothing outside single quotes holds a dollar sign or a backquote (so nothing is expanded), no
+# statement reads from a file or a process (<), writes to a process (>( ), and rg has no --pre.
+# SEARCH_ONLY is the whole list; a command with any other word at the head of a statement is refused.
+SEARCH_ONLY="grep egrep fgrep rg cd wc sort uniq head tail cut ls"
+case "$proc_cmd" in
+  *CLAUDE_PLUGIN_OPTION_*)
+    _opt_ok=1
+    [ "$TOOL" = Bash ] || _opt_ok=0
+    case "$proc_cmd" in *'--pre'*) _opt_ok=0 ;; esac
+    case "$_all_nq" in *'<'*|*'>('*) _opt_ok=0 ;; esac
+    for _t in "${DQ_TEXTS[@]}"; do
+      case "$_t" in *'$'*|*"$BQ"*) _opt_ok=0 ;; esac
+    done
+    if [ "$_opt_ok" = 1 ]; then
+      for seg in "${NQ_SEGS[@]}"; do
+        resolve_head "$seg"
+        [ -n "$RH_HEAD" ] || continue
+        in_list "$RH_HEAD" "$SEARCH_ONLY" || { _opt_ok=0; break; }
+      done
+    fi
+    [ "$_opt_ok" = 1 ] || block "a command references a magician userConfig secret variable"
+    ;;
+esac
 
 # The session env file. Its name is spelled in two pieces (never contiguous in this file's own
 # source) so this script itself still passes the "only the env writers name the session env file"
@@ -1670,6 +1844,38 @@ FIND_ACT=0
 RG_PRE=0
 COMMIT_WIDE=0
 ADD_FORCE=0
+# Infrastructure commands with a wide blast radius: the last reason found asks.
+INFRA_SOFT=""
+TF_DESTROY="terraform or tofu destroy, which deletes the infrastructure the state describes"
+# The flag is spelled in two pieces: this file holds no word a hook would use to let a call through.
+TF_AA="-auto-appro"
+TF_AA="${TF_AA}ve"
+TF_APPLY="terraform or tofu apply with $TF_AA, which changes infrastructure with no review of the plan"
+KUBECTL_DELETE="kubectl delete with --all, -A, --force, --now or a zero grace period, or of a namespace"
+HELM_UNINSTALL="helm uninstall, which removes a release and the resources it owns"
+KUBECTL_VALUE_FLAGS="-n --namespace --context --kubeconfig --cluster --user --as --as-group --as-uid --token -s --server --request-timeout --cache-dir --certificate-authority --client-certificate --client-key --tls-server-name --profile --profile-output --log-flush-frequency -v --v --username --password"
+HELM_VALUE_FLAGS="-n --namespace --kube-context --kubeconfig --kube-apiserver --kube-as-user --kube-as-group --kube-ca-file --kube-token --kube-tls-server-name --registry-config --repository-cache --repository-config --burst-limit --qps"
+# sub_word WORDS "FLAGS THAT TAKE A VALUE" -> SUB_OUT is the first word that is neither a flag nor
+# the value of one of those flags (the subcommand, or the resource kind after it), SUB_REST the
+# words after it. A flag written --flag=value is one word and takes nothing.
+sub_word() {
+  local w skip=0 i=0 flags=$2
+  SUB_OUT=""
+  SUB_REST=""
+  for w in $1; do
+    i=$((i + 1))
+    if [ "$skip" = 1 ]; then skip=0; continue; fi
+    case "$w" in
+      -*=*) continue ;;
+      -*) in_list "$w" "$flags" && skip=1; continue ;;
+    esac
+    SUB_OUT=$w
+    set -- $1
+    shift "$i"
+    SUB_REST="$*"
+    return 0
+  done
+}
 for seg in "${NQ_SEGS[@]}"; do
   resolve_head "$seg"
   [ -n "$RH_HEAD" ] || continue
@@ -1699,7 +1905,7 @@ for seg in "${NQ_SEGS[@]}"; do
       fi
       case "$_w" in
         --) break ;;
-        --all|--amend|--no-verify) COMMIT_WIDE=1 ;;
+        --no-verify) COMMIT_WIDE=1 ;;
         --*) ;;
         -?*)
           # A short cluster, read letter by letter up to the first letter that takes a value
@@ -1707,7 +1913,7 @@ for seg in "${NQ_SEGS[@]}"; do
           _i=1
           while [ "$_i" -lt "${#_w}" ]; do
             case "${_w:_i:1}" in
-              a|n) COMMIT_WIDE=1 ;;
+              n) COMMIT_WIDE=1 ;;
               m|F|C|c|t)
                 [ $((_i + 1)) -eq "${#_w}" ] && _gskip=1
                 break ;;
@@ -1720,6 +1926,48 @@ for seg in "${NQ_SEGS[@]}"; do
     done
     continue
   fi
+  case "$RH_HEAD" in
+    terraform|tofu)
+      sub_word "$RH_REST" ""
+      if [ "$SUB_OUT" = destroy ]; then
+        INFRA_SOFT=$TF_DESTROY
+      elif [ "$SUB_OUT" = apply ]; then
+        for _w in $SUB_REST; do
+          case "$_w" in
+            -destroy|--destroy|-destroy=true|--destroy=true) INFRA_SOFT=$TF_DESTROY; break ;;
+            "$TF_AA"|"-$TF_AA"|"$TF_AA=true"|"-$TF_AA=true")
+              [ -n "$INFRA_SOFT" ] || INFRA_SOFT=$TF_APPLY ;;
+          esac
+        done
+      fi
+      continue
+      ;;
+    kubectl)
+      sub_word "$RH_REST" "$KUBECTL_VALUE_FLAGS"
+      [ "$SUB_OUT" = delete ] || continue
+      _kprev=""
+      for _w in $SUB_REST; do
+        case "$_w" in
+          --all|--all=true|--all-namespaces|--all-namespaces=true|-A|--force|--force=true|--now|--now=true|--grace-period=0)
+            INFRA_SOFT=$KUBECTL_DELETE ;;
+          0) [ "$_kprev" = --grace-period ] && INFRA_SOFT=$KUBECTL_DELETE ;;
+        esac
+        _kprev=$_w
+      done
+      sub_word "$SUB_REST" "$KUBECTL_VALUE_FLAGS -l --selector -f --filename -k --kustomize -o --output --field-selector --timeout --grace-period"
+      case ",${SUB_OUT%%/*}," in
+        *,ns,*|*,namespace,*|*,namespaces,*) INFRA_SOFT=$KUBECTL_DELETE ;;
+      esac
+      continue
+      ;;
+    helm)
+      sub_word "$RH_REST" "$HELM_VALUE_FLAGS"
+      case "$SUB_OUT" in
+        uninstall|delete|del|un) INFRA_SOFT=$HELM_UNINSTALL ;;
+      esac
+      continue
+      ;;
+  esac
   in_list "$RH_HEAD" "$SEARCHERS" || continue
   _isfind=0
   if [ "$RH_HEAD" = find ] || [ "$RH_HEAD" = bfs ]; then
@@ -1750,8 +1998,9 @@ done
 [ -n "$GIT_SOFT" ] && soft_ask "$GIT_SOFT"
 [ "$FIND_ACT" = 1 ] && soft_ask "find or bfs with an action that runs a command, deletes or writes a file"
 [ "$RG_PRE" = 1 ] && soft_ask "rg --pre, which runs a command on every file searched"
+[ -n "$INFRA_SOFT" ] && soft_ask "$INFRA_SOFT"
 [ "$ADD_FORCE" = 1 ] && soft_ask "git add with -f or --force, which stages files that git ignores"
-[ "$COMMIT_WIDE" = 1 ] && soft_ask "git commit with -a, --all, --amend, --no-verify or -n, which commits more than was staged, rewrites a commit or skips the hooks"
+[ "$COMMIT_WIDE" = 1 ] && soft_ask "git commit with --no-verify or -n, which skips the repository's own commit hooks"
 
 _priv=0
 case "$CMD_LC" in

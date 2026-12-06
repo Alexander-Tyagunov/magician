@@ -340,8 +340,13 @@ class LayoutSourceTests(unittest.TestCase):
         self.assertIn('<table class="steptable" id="steptable" role="grid" aria-labelledby="stepshead"></table>', main)
         self.assertRegex(SRC, r"\n\.main\{display:grid;grid-template-columns:minmax\(0,13fr\) minmax\(0,12fr\)")
         head = SRC.split("t.innerHTML='<thead><tr>")[1].split("</tr></thead>")[0]
-        self.assertEqual(re.findall(r'<th scope="col"(?: class="opt")?>(\w+)</th>', head),
+        self.assertEqual(re.findall(r'<th scope="col"(?: class="(?:opt|rk)")?>(\w+)</th>', head),
                          ["Step", "Title", "Wave", "Kind", "Risk", "Review", "Covers"])
+        # 6.0 final (L11): Wave, Kind and Covers go under 720 px, Risk under 480 px, where the title cell says it in words.
+        self.assertEqual(re.findall(r'<th scope="col" class="(\w+)">(\w+)</th>', head),
+                         [("opt", "Wave"), ("opt", "Kind"), ("rk", "Risk"), ("opt", "Covers")])
+        self.assertIn("@media (max-width:479px){.steptable .rk{display:none}.steptable .narrow{display:inline-block;", SRC)
+        self.assertIn("\n.steptable .narrow{display:none}\n", SRC)
         self.assertIn("""(V2?'<th scope="col" class="opt">Covers</th>':'')""", head, "the covers column is for /2 plans")
         self.assertIn("""aria-selected="'+on+'" tabindex="'+(on?0:-1)+'\"""", SRC, "one row is selected and is the one tab stop")
         self.assertIn('<tbody id="steprows">', SRC)
@@ -546,9 +551,236 @@ class LayoutBrowserTests(unittest.TestCase):
         lefts = page.evaluate("['.steps', '#detail', '.map'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().left))")
         self.assertEqual(len(set(lefts)), 1, "one column")
         heads = page.evaluate("Array.from(document.querySelectorAll('#steptable thead th')).filter(t => t.getClientRects().length).map(t => t.textContent)")
-        self.assertEqual(heads, ["Step", "Title", "Risk", "Review"])
+        self.assertEqual(heads, ["Step", "Title", "Review"], "under 480 px the Risk column folds into the title")
         self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"), 0)
         page.close()
+        page = self.open("v2", 600, 844)
+        heads = page.evaluate("Array.from(document.querySelectorAll('#steptable thead th')).filter(t => t.getClientRects().length).map(t => t.textContent)")
+        self.assertEqual(heads, ["Step", "Title", "Risk", "Review"])
+        page.close()
+
+    HEADS = "Array.from(document.querySelectorAll('#steptable thead th')).filter(t => t.getClientRects().length).map(t => t.textContent)"
+
+    def until(self, page, expr: str, want, ms: int = 8000):
+        """Poll `expr` until it equals `want` (the page's CSP forbids the eval that wait_for_function needs)."""
+        got = None
+        for _ in range(ms // 50):
+            got = page.evaluate(expr)
+            if got == want:
+                return got
+            page.wait_for_timeout(50)
+        self.fail(f"{expr} stayed {got!r}, wanted {want!r}")
+
+    # A stand-in for the artifact host's database: documents, snapshot listeners and an events list.
+    MOCK_DB = """
+      window.__mock = { docs: {}, subs: {}, events: [] };
+      function snap(path) { const d = window.__mock.docs[path]; return { id: path.split('/').pop(), exists: !!d, data: () => d, metadata: { fromCache: false, hasPendingWrites: false } }; }
+      window.__mock.write = (path, body) => { window.__mock.docs[path] = body; (window.__mock.subs[path] || []).forEach(fn => fn(snap(path))); };
+      const db = {
+        doc: (path) => ({ path, get: async () => snap(path), onSnapshot: (next) => { (window.__mock.subs[path] = window.__mock.subs[path] || []).push(next); setTimeout(() => next(snap(path)), 0); return () => {}; } }),
+        collection: (path) => ({ path, add: async (body) => { window.__mock.events.push(body); return { id: 'e' + window.__mock.events.length }; } }),
+      };
+      window.claude = { use: (name) => new Promise((resolve) => setTimeout(() => resolve(name === 'db' ? db : null), 20)) };
+    """
+
+    def test_under_480_the_step_table_is_three_columns_and_short(self) -> None:
+        """Final ledger L11 (H-V3): at 390 px a 12-step table was 992 px high (1,174 px on a touch
+        screen) before the detail. Under 480 px the Risk column folds into the title cell, which says
+        the risk in words when it is not low, and the rows are tighter."""
+        steps = json.loads(FIXTURE.read_text(encoding="utf-8"))["steps"]
+        for touch, limit in ((False, 13 * 58), (True, 13 * 66)):
+            with self.subTest(touch=touch):
+                ctx = self.browser.new_context(viewport={"width": 390, "height": 844}, has_touch=touch, is_mobile=touch)
+                page = ctx.new_page()
+                errors = []
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.goto(self.pages["v1"].as_uri())
+                page.wait_for_timeout(200)
+                self.assertEqual(page.evaluate(self.HEADS), ["Step", "Title", "Review"])
+                box = page.evaluate("(() => { const t = document.querySelector('#steptable').getBoundingClientRect(); "
+                                    "return [Math.round(t.height), document.documentElement.scrollWidth, Math.round(t.right)]; })()")
+                self.assertLessEqual(box[0], limit, f"the 12-step table is {box[0]} px high")
+                self.assertLessEqual(box[1], 390, "no sideways scroll")
+                self.assertLessEqual(box[2], 390)
+                shown = page.evaluate("Array.from(document.querySelectorAll('#steprows tr')).map(r => { const n = r.querySelector('td.t .narrow'); "
+                                      "return [r.dataset.step, n && n.getClientRects().length ? n.textContent.trim() : '']; })")
+                want = [[s["id"], "" if s["risk"]["level"] == "low" else s["risk"]["level"] + " risk"] for s in steps]
+                self.assertEqual(shown, want, "a risk that is not low is said in words in the title cell")
+                if touch:
+                    heights = page.evaluate("Array.from(document.querySelectorAll('#steptable tbody tr')).map(r => r.getBoundingClientRect().height)")
+                    self.assertGreaterEqual(min(heights), 44, "a row is still a 44 px touch target")
+                page.tap("#steprows tr[data-step='T3']") if touch else page.click("#steprows tr[data-step='T3']")
+                self.assertEqual(self.selected(page), ["T3"])
+                self.assertEqual(errors, [])
+                ctx.close()
+        page = self.open("v1", 1440, 900)
+        self.assertEqual(page.evaluate(self.HEADS), ["Step", "Title", "Wave", "Kind", "Risk", "Review"])
+        self.assertEqual(page.evaluate("Array.from(document.querySelectorAll('#steprows td.t .narrow')).filter(n => n.getClientRects().length).length"), 0,
+                         "the words in the title cell are for the narrow table only")
+        self.assertEqual(page.evaluate("document.querySelector(\"#steprows tr[data-step='T3'] td.t .ttl\").textContent"),
+                         next(s["title"] for s in steps if s["id"] == "T3"))
+        page.close()
+
+    def test_the_coverage_table_follows_a_hot_swap(self) -> None:
+        """Final ledger L11 (H-V3): after a new plan version lands in the open page, the Requirement
+        coverage panel is rebuilt from that plan. A requirement the page knew that no step covers
+        any more gets the warning row."""
+        out = Path(self.tmp.name) / "v2-artifact.html"
+        subprocess.run([sys.executable, str(TOOL), "html", str(V2), "--transport", "artifact", "-o", str(out)],
+                       check=True, capture_output=True, timeout=120)
+        page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+        self.errors = []
+        page.on("pageerror", lambda e: self.errors.append(str(e)))
+        page.add_init_script(self.MOCK_DB)
+        page.goto(out.as_uri())
+        self.until(page, "window.__magicianPage.link()", "artifact")
+        self.assertEqual(page.evaluate("Array.from(document.querySelectorAll('#coverage tbody tr')).map(r => r.cells[0].textContent)"),
+                         ["R1", "R2", "R3", "R5"])
+        plan = json.loads(V2.read_text(encoding="utf-8"))
+        plan["version"] = int(plan["version"]) + 1
+        by = {s["id"]: s for s in plan["steps"]}
+        by["T2"]["covers"] = []                       # R2 keeps T3 through R2.1
+        by["T3"]["covers"] = ["R1", "R2.1"]           # R3 loses its only step
+        by["T4"]["covers"] = ["R5.1"]                 # the deferred requirement gets a step
+        plan["deferred_requirements"] = []
+        page.evaluate("p => window.__mock.write('plan/current', p)", plan)
+        page.evaluate("v => window.__mock.write('state/current', { version: v, status: 'in_review', revising: null, changed: [], hint: '', notice: '', messages: [], steps: {} })", plan["version"])
+        self.until(page, "window.__magicianPage.version()", plan["version"])
+        rows = page.evaluate("Array.from(document.querySelectorAll('#coverage tbody tr')).map(r => [r.cells[0].textContent, r.dataset.cover, r.cells[1].textContent, r.cells[2].textContent])")
+        self.assertEqual([r[:2] for r in rows], [["R1", "yes"], ["R2", "yes"], ["R3", "none"], ["R5", "yes"]])
+        self.assertEqual(rows[0][2:], ["T1, T3", "R1.1: T1; R1.2: T1"])
+        self.assertEqual(rows[1][2:], ["T3", "R2.1: T3"])
+        self.assertTrue(rows[2][2].startswith("Warning: no step covers this requirement."), rows[2][2])
+        self.assertEqual(rows[3][2:], ["T4", "R5.1: T4"])
+        self.assertIn("1 of 4 requirements have no active step", page.text_content("#coveragenote"))
+        self.assertEqual(page.evaluate("document.querySelectorAll('#coverage thead tr').length"), 1)
+        self.assertEqual(page.text_content("#steprows tr[data-step='T4'] td:nth-child(7)"), "R5.1")
+        # a deferred step is named as such, as in the rendered table
+        page.click("#steprows tr[data-step='T4']")
+        self.assertEqual(self.selected(page), ["T4"])
+        page.click("#detailbody [data-act='defer']")
+        page.click("#sheet-ok")
+        page.wait_for_timeout(100)
+        r5 = page.evaluate("(() => { const r = Array.from(document.querySelectorAll('#coverage tbody tr')).find(x => x.cells[0].textContent === 'R5'); return [r.dataset.cover, r.cells[1].textContent]; })()")
+        self.assertEqual(r5[0], "deferred", r5)
+        self.assertIn("T4 (deferred)", r5[1])
+        self.assertIn("2 of 4 requirements have no active step", page.text_content("#coveragenote"))
+        page.click("#detailbody [data-act='defer']")           # take the deferral back
+        page.wait_for_timeout(100)
+        self.assertEqual(page.evaluate("Array.from(document.querySelectorAll('#coverage tbody tr')).map(r => r.dataset.cover)"),
+                         ["yes", "yes", "none", "yes"])
+        page.close()
+        self.assertEqual(self.errors, [])
+
+    def test_done_here_when_the_session_ends_after_the_approval(self) -> None:
+        """Final ledger L11 (H-V2): "Done here. You can close this tab." is shown when the page's
+        approval was accepted, the plan is approved and the session's stream ends; a stream that
+        drops before the approval says nothing."""
+        import http.server
+        import threading
+        html = subprocess.run([sys.executable, str(TOOL), "html", str(FIXTURE), "--transport", "local"],
+                              check=True, capture_output=True, text=True, timeout=120).stdout
+        if "<!DOCTYPE" not in html[:200].upper():
+            out = Path(self.tmp.name) / "local.html"
+            subprocess.run([sys.executable, str(TOOL), "html", str(FIXTURE), "--transport", "local", "-o", str(out)],
+                           check=True, capture_output=True, timeout=120)
+            html = out.read_text(encoding="utf-8")
+        live = '<script>window.__MAGICIAN_LIVE={"v":1,"base":"/p","gate":"plan","options":["approve","approve-stay"],"nonce":"n-1"};</script>\n'
+        page_html = html.replace("<script>", live + "<script>", 1)
+        box = {"posted": [], "outbox": [], "drop": 0, "streams": 0}
+
+        class Stub(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a) -> None:
+                pass
+
+            def _send(self, code: int, body: bytes, ctype: str) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:  # noqa: N802
+                path = self.path.split("?")[0]
+                if path == "/p/":
+                    self._send(200, page_html.encode("utf-8"), "text/html; charset=utf-8")
+                elif path == "/p/state":
+                    self._send(200, json.dumps(box.get("state") or {"version": 1, "status": "in_review", "gate": {"id": "plan", "state": "open"}}).encode(), "application/json")
+                elif path == "/p/events-stream":
+                    if box.get("gone"):
+                        self._send(404, b"{}", "application/json")
+                        return
+                    box["streams"] += 1
+                    gen, sent = box["drop"], len(box["outbox"])
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("Connection", "close")
+                    self.end_headers()
+                    self.wfile.write(b"retry: 100\n\n")
+                    self.wfile.flush()
+                    while box["drop"] == gen and not box.get("stop"):
+                        while sent < len(box["outbox"]):
+                            self.wfile.write(("data: " + json.dumps(box["outbox"][sent]) + "\n\n").encode())
+                            self.wfile.flush()
+                            sent += 1
+                        threading.Event().wait(0.05)
+                    self.close_connection = True
+                else:
+                    self._send(404, b"{}", "application/json")
+
+            def do_POST(self) -> None:  # noqa: N802
+                body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+                box["posted"].append(body)
+                self._send(200, json.dumps({"id": len(box["posted"])}).encode(), "application/json")
+
+        httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Stub)
+        httpd.daemon_threads = True
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        try:
+            page = self.browser.new_page(viewport={"width": 1280, "height": 800})
+            errors = []
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.goto(f"http://127.0.0.1:{httpd.server_address[1]}/p/")
+            self.until(page, "window.__magicianPage.link()", "local")
+            page.wait_for_timeout(300)
+            self.assertEqual(box["streams"], 1)
+            box["drop"] += 1                                    # the stream drops before any answer
+            page.wait_for_timeout(700)
+            self.assertGreaterEqual(box["streams"], 2, "the page connects again")
+            self.assertEqual(page.text_content("#sendnote"), "", "a dropped stream before the approval says nothing")
+            self.assertFalse(page.is_disabled("#approveplan"))
+            page.click("#approveplan")
+            if page.is_visible("#sheet"):
+                page.click("#sheet-ok")
+            self.until(page, "document.querySelector('#sendnote').textContent", "Sent to Claude, continuing")
+            sent = [b for b in box["posted"] if b.get("type") == "plan.approved"]
+            self.assertEqual(len(sent), 1)
+            self.assertEqual(sent[0].get("nonce"), "n-1")
+            page.wait_for_timeout(300)
+            self.assertEqual(page.text_content("#sendnote"), "Sent to Claude, continuing", "the stream is still open: not done yet")
+            box["state"] = {"version": 1, "status": "approved", "gate": {"id": "plan", "state": "resolved", "source": "page"}}
+            box["outbox"].append({"state": box["state"]})
+            self.until(page, "document.querySelector('#planstatus').textContent", "approved")
+            self.assertEqual(page.text_content("#sendnote"), "Sent to Claude, continuing")
+            streams = box["streams"]
+            box["gone"] = True                                  # the session ends: the companion stops
+            box["drop"] += 1
+            self.until(page, "document.querySelector('#sendnote').textContent", "Done here. You can close this tab.")
+            self.assertTrue(page.is_disabled("#approveplan"))
+            page.wait_for_timeout(600)
+            self.assertLessEqual(box["streams"], streams, "the page stops reconnecting after it said so")
+            self.assertEqual(page.text_content("#sendnote"), "Done here. You can close this tab.")
+            page.close()
+            self.assertEqual(errors, [])
+        finally:
+            box["stop"] = True
+            httpd.shutdown()
+            httpd.server_close()
 
 
 if __name__ == "__main__":

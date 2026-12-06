@@ -432,7 +432,7 @@ class FinalFixProseTests(unittest.TestCase):
         step3 = next(l for l in self.read("skills/remember/references/maintenance.md").splitlines() if l.startswith("3. Read the target first."))
         self.assertNotIn("run `ctx learn decline <key>`", step3)
         self.assertIn("Do not decline on your own judgement", step3)
-        threshold = "at least 3 times across at least 2 sessions within 30 days"
+        threshold = "in at least 3 sessions within 30 days"
         for rel in ("lore/memory.md", "skills/remember/SKILL.md", "skills/remember/references/maintenance.md"):
             with self.subTest(threshold=rel):
                 self.assertIn(threshold, self.read(rel))

@@ -43,7 +43,7 @@ every later step on that code. `evidence help` says exactly what it hashes.
 
 | Question | Rule |
 |---|---|
-| Who writes | Only `/check`, and the TDD loop's final full-suite run. Right after the command: `evidence record --kind <kind> --cmd "<exact command>" --exit <code>`, with the real exit code. Record the full run, never a subset. |
+| Who writes | Only `/check`, the TDD loop's final full-suite run, and the full-suite run of a `/critique` fix round. Right after the command: `evidence record --kind <kind> --cmd "<exact command>" --exit <code>`, with the real exit code. Record the full run, never a subset. |
 | Who trusts | `/build`, `/land`, `/deliver` and `/diagnose` run `evidence check` before a suite run. Exit 0: skip the run and name the reused row. Exit 1: run it. |
 | What counts | A passing row whose head and tree are the current ones, at most 24 hours old. A commit that holds exactly the checked content keeps the row. A failed run never counts. |
 | When to distrust | The head or the tree changed (the command says which). The row is older than 24 hours. The ship is High-tier. A dependency, a tool version, a service or an ignored file such as `.env` changed: the command does not see those. The user says so. Then run the check again (`/check --force`). |
