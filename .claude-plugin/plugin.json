@@ -1,6 +1,5 @@
 {
   "name": "magician",
-  "displayName": "Magician (skills edition)",
   "version": "6.0.0",
   "description": "Skills and read-only review agents for the software lifecycle in Claude Code: research, design, planning, test-first building, code review, security checks and release. Skills-only edition: no hooks and no bundled command-line tools.",
   "author": {
@@ -12,11 +11,6 @@
   "repository": "https://github.com/Alexander-Tyagunov/magician",
   "license": "MIT",
   "privacyPolicyUrl": "https://github.com/Alexander-Tyagunov/magician/blob/claude-directory/PRIVACY.md",
-  "supportUrl": "https://github.com/Alexander-Tyagunov/magician/issues",
-  "documentationUrl": "https://github.com/Alexander-Tyagunov/magician/blob/claude-directory/README.md",
-  "engines": {
-    "claude-code": ">=2.1.330"
-  },
   "keywords": [
     "sdlc",
     "agents",
@@ -27,5 +21,5 @@
     "skills",
     "code-review"
   ],
-  "icon": "./assets/icon.png"
+  "icon": "./.claude-plugin/icon.png"
 }

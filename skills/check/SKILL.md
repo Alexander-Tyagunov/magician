@@ -65,7 +65,7 @@ Run this section only when the change touches UI: a component, page, view, style
 2. With Playwright, open `http://localhost:<port>` and verify:
    - [ ] Golden path works end-to-end, edge cases are handled, no console errors
 3. **Evidence screenshots** (Playwright). Capture the golden path per theme and viewport into `.workspace/local/screens/<feature>/v<n>/<theme>-<viewport>.png` ([capture.md](../spec/references/capture.md)) and list the paths. When an approved `/spec` mockup exists, Read both PNG sets and compare the new capture with the design's screenshots, screen by screen. The mockup is the implementation target: an unexplained change fails the check; a deviation in the spec's `**Deviations:**` line is a note.
-4. **Without Playwright there is no browser check.** Request each changed route (`curl -sS -o /dev/null -w '%{http_code}' http://localhost:<port>/<route>`; it prompts) and read the dev server's output for errors. Report `UI: not verified in a browser (Playwright unavailable); <route> returned <status>, server log clean`. Never report "golden path ok" from this.
+4. **Without Playwright there is no browser check.** Request each changed route from the dev server (the call prompts), note the status and read the dev server's output for errors. Report `UI: not verified in a browser (Playwright unavailable); <route> returned <status>, server log clean`. Never report "golden path ok" from this.
 
 ## Obstacles
 

@@ -67,5 +67,5 @@ Adapt the text and the labels to what you found.
 ## Not questions
 
 - **A document the request names without a path.** Search the working directory for it first. Ask only when two files match, and name both.
-- **context7 is not installed.** Continue with the web, say so in the findings, and print the command once for the user to run: `claude mcp add --transport http context7 https://mcp.context7.com/mcp` (queries go to mcp.context7.com; it takes effect in a new session). Do not run it: it changes Claude Code's MCP configuration.
+- **context7 is not installed.** Continue with the web, say so in the findings, and point the user once to context7's own setup instructions for Claude Code (its queries go to context7's server; it takes effect in a new session). Do not add it yourself: that changes Claude Code's MCP configuration.
 - **What to do next.** One `Next:` line in the closing message, never a question.
