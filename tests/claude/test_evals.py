@@ -964,6 +964,27 @@ class FrontmatterIsRealYamlTests(unittest.TestCase):
                 for key in ("name", "description", "expected_outcome"):
                     self.assertIsInstance(data.get(key), str, key)
 
+    def test_no_plain_frontmatter_value_breaks_yaml_without_a_parser(self) -> None:
+        """The same check with no dependency (PyYAML is absent on the owner's Mac, where the test above
+        skips): a plain one-line value must not hold ": " or " #", end with ":", or start with a
+        character YAML reserves. Flow lists, quoted values and block scalars are left to the parser."""
+        root = Path(__file__).resolve().parents[2] / "evals"
+        reserved = "`@%&*!|>'\"{}#,?-"
+        for path in sorted(root.glob("*/prompt.md")):
+            head = path.read_text(encoding="utf-8").split("\n---\n", 1)[0].splitlines()[1:]
+            for line in head:
+                if not line or line[0] in " \t" or ":" not in line:
+                    continue
+                key, _, value = line.partition(":")
+                value = value.strip()
+                if not value or value[0] in "[\"'" or value in (">-", ">", "|", "|-"):
+                    continue
+                with self.subTest(case=path.parent.name, key=key):
+                    self.assertNotIn(": ", value)
+                    self.assertNotIn(" #", value)
+                    self.assertFalse(value.endswith(":"))
+                    self.assertNotIn(value[0], reserved)
+
     def test_the_gate_fails_when_a_case_file_does_not_load(self) -> None:
         src = (Path(__file__).resolve().parents[2] / "scripts" / "gate.sh").read_text(encoding="utf-8")
         self.assertIn("Couldn't load", src)
