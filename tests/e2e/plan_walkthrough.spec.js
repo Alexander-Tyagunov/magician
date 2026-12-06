@@ -179,7 +179,7 @@ async function livePass(browser, tmp) {
     const ap = approved ? JSON.parse(fs.readFileSync(eventsFile, 'utf8').trim().split('\n').find(l => l.includes('plan.approved'))) : {};
     check('plan.approved carries v2 and the per-step map', ap.v === 2 && ap.steps && Object.keys(ap.steps).length === 12 && ap.steps.T3 === 'approved', JSON.stringify(ap).slice(0, 200));
     check('header shows approved', (await page.textContent('#planstatus')) === 'approved');
-    check('status line: Sent to Claude, continuing', await waitFor(async () => (await page.textContent('#sendnote')) === 'Sent to Claude, continuing'));
+    check('status line: Sent to Claude. If the session stays idle, reply in the terminal.', await waitFor(async () => (await page.textContent('#sendnote')) === 'Sent to Claude. If the session stays idle, reply in the terminal.'));
     check('step buttons are disabled once the plan is answered', await waitFor(() => page.isDisabled('[data-act="approve"]')) && await page.isDisabled('[data-act="change"]') && await page.isDisabled('#approveplan'));
     const sent = fs.readFileSync(eventsFile, 'utf8');
     check('the nonce is sent and never stored', !sent.includes('"nonce"') && typeof (await page.evaluate(() => window.__MAGICIAN_LIVE.nonce)) === 'string');
@@ -290,7 +290,7 @@ async function replanPass(browser, tmp) {
     await approveWith(page, '#approvestay');
     const ev1 = await waitFor(() => lastApproved(info.events_file));
     check('Approve, stay on this branch sends choice approve-stay', !!ev1 && ev1.choice === 'approve-stay' && ev1.v === 1, JSON.stringify(ev1).slice(0, 160));
-    check('status line: Sent to Claude, continuing', await waitFor(async () => (await page.textContent('#sendnote')) === 'Sent to Claude, continuing'));
+    check('status line: Sent to Claude. If the session stays idle, reply in the terminal.', await waitFor(async () => (await page.textContent('#sendnote')) === 'Sent to Claude. If the session stays idle, reply in the terminal.'));
     check('the marker records the choice and the version', (() => { const m = JSON.parse(fs.readFileSync(path.join(stateDir, 'resolved-plan'), 'utf8')); return m.choice === 'approve-stay' && m.v === 1 && m.source === 'page'; })());
     await page.close();
     // the session never read that click; the user asks for a re-plan; the companion is started again

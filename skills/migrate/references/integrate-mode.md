@@ -3,7 +3,7 @@
 Change a comprehended feature **in place**: redesign it, **swap the 3rd-party behind it while
 preserving the exact UX**, or add a capability — then integrate it precisely into the existing
 processes. Read [comprehension.md](comprehension.md) (Phase A) and [delivery.md](delivery.md)
-(Phase C) first; this is the INTEGRATE-specific delta. Mental model: **transmute the substance,
+(Phase C) first; this is the INTEGRATE-specific delta. Mental model: **migrate the substance,
 conserve the essence** — the user shouldn't notice the machinery changed.
 
 ## B1 (INTEGRATE) — the variant, from the request

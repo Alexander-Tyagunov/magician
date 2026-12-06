@@ -11,7 +11,7 @@ Key API reminders: `meta` must be a pure literal; `agent(prompt, {label, phase, 
 
 **Return budgets.** Every `agent()` carries a `schema` whose strings have a `maxLength` (summary ≤ 1200 chars, evidence ≤ 2000, each finding ≤ 600) plus `files_changed[]` and `obstacles[]` (the 8 fields of [lore/obstacles.md](../../../lore/obstacles.md)), so the orchestrator receives distilled results, never raw logs; the runtime validates the JSON (`MAX_STRUCTURED_OUTPUT_RETRIES`). `label` names each agent in the run view; `stallMs` is its per-agent silence budget before a restart.
 
-**Fan-out and the prompt cache.** Siblings of a `parallel()` are held up to `CLAUDE_CODE_WORKFLOW_PREFIX_STAGGER_MS` (default 5000) so they read the first agent's cached prefix; keep the shared part of a prompt (conventions, repo pointers, the return contract) *first* and the per-unit part *last*, and leave the stagger at its default unless the siblings share no prefix. Effort: `medium` for implementation turns, `high` for check/review/security turns; on Bedrock/Vertex/gateways hold one level (an effort change drops the cache there).
+**Fan-out and the prompt cache.** Siblings of a `parallel()` are held for a short stagger (about 5 seconds by default) so they read the first agent's cached prefix; keep the shared part of a prompt (conventions, repo pointers, the return contract) *first* and the per-unit part *last*, and leave the stagger at its default unless the siblings share no prefix. Effort: `medium` for implementation turns, `high` for check/review/security turns; on Bedrock/Vertex/gateways hold one level (an effort change drops the cache there).
 
 ```javascript
 export const meta = {

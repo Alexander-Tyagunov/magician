@@ -347,7 +347,7 @@ is involved: a screen is model-written and sandboxed, so it cannot add a button.
 
 ## What the page says
 
-After a click the page disables its controls and shows "Sent to Claude, continuing"; it reloads by
+After a click the page disables its controls and shows "Sent to Claude. If the session stays idle, reply in the terminal."; it reloads by
 itself when the session writes the next screen or opens the next gate. After an answer in the
 terminal it shows "Answered in the terminal" with no click (a click that lost that race gets `409`
 and "Already answered in the terminal"). After `wait-event done` it shows "Done here. You can close

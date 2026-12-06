@@ -147,7 +147,7 @@ class DirectoryRules(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertNotIn(key, manifest)
         self.assertEqual(manifest["name"], "magician")
-        self.assertEqual(sorted(p.name for p in (OUT / ".claude-plugin").iterdir()), ["plugin.json"],
+        self.assertEqual(sorted(p.name for p in (OUT / ".claude-plugin").iterdir()), ["icon.png", "plugin.json"],
                          "no marketplace file: the directory lists the plugin itself")
 
     def test_rule_04_tool_grants_are_read_only_and_plain(self) -> None:
@@ -254,13 +254,14 @@ class DirectoryRules(unittest.TestCase):
         manifest = json.loads((OUT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         source = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         self.assertEqual(manifest["version"], source["version"], "the edition carries the core's version")
-        self.assertEqual(manifest["displayName"], "Magician (skills edition)")
+        # The directory refuses manifest fields outside its list from a non-Verified organization.
+        for key in ("displayName", "supportUrl", "documentationUrl", "engines"):
+            self.assertNotIn(key, manifest)
         self.assertEqual(manifest["license"], "MIT")
-        self.assertEqual(manifest["engines"], source["engines"])
         self.assertEqual(manifest["author"], source["author"])
         for key in ("description", "homepage", "repository", "keywords"):
             self.assertTrue(manifest.get(key), key)
-        for key in ("privacyPolicyUrl", "supportUrl", "documentationUrl"):
+        for key in ("privacyPolicyUrl",):
             with self.subTest(key=key):
                 self.assertTrue(manifest[key].startswith(source["repository"] + "/"))
         self.assertTrue(manifest["privacyPolicyUrl"].endswith("/blob/claude-directory/PRIVACY.md"),

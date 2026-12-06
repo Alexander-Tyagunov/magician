@@ -1,13 +1,13 @@
 {
-  "recorded_at": "2026-12-06T02:59:44Z",
+  "recorded_at": "2026-12-06T03:25:01Z",
   "offline_always_on_tokens": 1182,
   "offline_skill_body_tokens": {
     "breakdown": 1867,
     "build": 2941,
-    "check": 1483,
+    "check": 1475,
     "ci-pipeline": 1731,
     "confluence": 1542,
-    "critique": 1808,
+    "critique": 1807,
     "deliver": 1960,
     "diagnose": 1453,
     "jira": 1875,
@@ -59,5 +59,5 @@
     "agent:sentinel": 1200,
     "agent:gatekeeper": 990
   },
-  "ste_findings": 3245
+  "ste_findings": 3243
 }

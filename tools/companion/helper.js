@@ -240,14 +240,14 @@
       if (r.stale) { gateNote("This page is out of date. Reload it.", "warn"); return; }
       if (!r.ok) { gateFailed(); return; }
       gateSent = true;
-      gateNote(GATE.state === "paused" ? "Saved. Claude continues when the session is reopened." : "Sent to Claude, continuing", "ok");
+      gateNote(GATE.state === "paused" ? "Saved. Claude continues when the session is reopened." : "Sent to Claude. If the session stays idle, reply in the terminal.", "ok");
     }, gateFailed);
   }
   function gateChanged(next) {
     if (!next) { if (GATE) location.reload(); return; }
     if (GATE && GATE.id && next.id === GATE.id && next.state === "resolved") {
       gateEnable(false);
-      if (!gateSent) gateNote(next.source === "chat" ? "Answered in the terminal" : "Sent to Claude, continuing", next.source === "chat" ? undefined : "ok");
+      if (!gateSent) gateNote(next.source === "chat" ? "Answered in the terminal" : "Sent to Claude. If the session stays idle, reply in the terminal.", next.source === "chat" ? undefined : "ok");
       gateSent = true;
       return;
     }
@@ -275,7 +275,7 @@
     }
     if (GATE.state === "resolved") {
       gateSent = true; gateEnable(false);
-      gateNote(GATE.source === "chat" ? "Answered in the terminal" : "Sent to Claude, continuing", GATE.source === "chat" ? undefined : "ok");
+      gateNote(GATE.source === "chat" ? "Answered in the terminal" : "Sent to Claude. If the session stays idle, reply in the terminal.", GATE.source === "chat" ? undefined : "ok");
       return;
     }
     if (!GATE.nonce) { gateEnable(false); gateNote("Open this page in its own tab to answer.", "warn"); return; }

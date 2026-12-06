@@ -385,7 +385,7 @@ class LayoutSourceTests(unittest.TestCase):
 
     def test_post_click_status_text(self) -> None:
         self.assertIn('<p class="sendnote state" id="sendnote" role="status" aria-live="polite"></p>', SRC)
-        self.assertIn("sendNote('Sent to Claude, continuing','ok')", SRC)
+        self.assertIn("sendNote('Sent to Claude. If the session stays idle, reply in the terminal.','ok')", SRC)
         self.assertIn("src==='chat'?'Already answered in the terminal':'Already answered'", SRC)
         self.assertIn("if(r.status===409)", SRC)
         self.assertIn("'This page is out of date. Reload it.'", SRC)
@@ -757,16 +757,16 @@ class LayoutBrowserTests(unittest.TestCase):
             page.click("#approveplan")
             if page.is_visible("#sheet"):
                 page.click("#sheet-ok")
-            self.until(page, "document.querySelector('#sendnote').textContent", "Sent to Claude, continuing")
+            self.until(page, "document.querySelector('#sendnote').textContent", "Sent to Claude. If the session stays idle, reply in the terminal.")
             sent = [b for b in box["posted"] if b.get("type") == "plan.approved"]
             self.assertEqual(len(sent), 1)
             self.assertEqual(sent[0].get("nonce"), "n-1")
             page.wait_for_timeout(300)
-            self.assertEqual(page.text_content("#sendnote"), "Sent to Claude, continuing", "the stream is still open: not done yet")
+            self.assertEqual(page.text_content("#sendnote"), "Sent to Claude. If the session stays idle, reply in the terminal.", "the stream is still open: not done yet")
             box["state"] = {"version": 1, "status": "approved", "gate": {"id": "plan", "state": "resolved", "source": "page"}}
             box["outbox"].append({"state": box["state"]})
             self.until(page, "document.querySelector('#planstatus').textContent", "approved")
-            self.assertEqual(page.text_content("#sendnote"), "Sent to Claude, continuing")
+            self.assertEqual(page.text_content("#sendnote"), "Sent to Claude. If the session stays idle, reply in the terminal.")
             streams = box["streams"]
             box["gone"] = True                                  # the session ends: the companion stops
             box["drop"] += 1

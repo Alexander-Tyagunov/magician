@@ -295,6 +295,9 @@ and a project that magician worked in before shows one notice at its first 6.0 s
 - **Probes P1 to P4 are open:** whether a finished background command wakes a session (P1), the same
   through `Monitor` (P2), the Atlassian server start with unset options (P3), and one hand-run of an
   M UI feature with only clicks (P4).
+- **Bash 3.2, macOS and Git Bash.** The offline gate ran on macOS (bash 3.2) at commits b84b431 and
+  9f747b7, where every hook and guard test passed; it was not re-run there on the final commit, CI runs
+  on Ubuntu only, and nothing was run under Git Bash on Windows.
 - **The background-command wake path is unproven.** The loop text prefers `Monitor` and falls back to
   the chat answer, so a failed wake costs a typed reply, not a stuck run.
 - The evidence reuse count and the session-start character count are from fixtures and from reading

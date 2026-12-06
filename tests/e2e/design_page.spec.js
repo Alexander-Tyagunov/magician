@@ -114,7 +114,7 @@ async function designPass(browser, tmp) {
     check('the screen cannot answer the gate or read the nonce', (probe.post === 'blocked' || probe.post === 403) && probe.readPage !== 'leaked', JSON.stringify(probe));
     check('no decision event before the button is pressed', !events(state).some(e => e.type === 'decision'));
     await page.click('#__vc_gate_ok');
-    check('the page says Sent to Claude, continuing', !!(await waitFor(async () => (await text(page, '#__vc_gate_note')) === 'Sent to Claude, continuing')), await text(page, '#__vc_gate_note'));
+    check('the page says Sent to Claude. If the session stays idle, reply in the terminal.', !!(await waitFor(async () => (await text(page, '#__vc_gate_note')) === 'Sent to Claude. If the session stays idle, reply in the terminal.')), await text(page, '#__vc_gate_note'));
     check('every gate control is disabled after the answer', (await page.isDisabled('#__vc_gate_ok')) && (await page.isDisabled('#__vc_gate_send')) && (await page.isDisabled('#__vc_gate_text')));
     const ev = JSON.parse(wait(state, '--gate', 'brief', '--timeout', '3'));
     check('wait-event returns the choice made on the page', ev.type === 'decision' && ev.choice === 'buffer' && ev.text === 'Buffer' && ev.source === 'page', JSON.stringify(ev));
@@ -149,7 +149,7 @@ async function designPass(browser, tmp) {
     check('wait-event returns the feedback text', fb.type === 'feedback' && fb.text === 'make the table denser' && fb.source === 'page', JSON.stringify(fb));
     check('the gate is still open after feedback', JSON.parse(wait('status', state, '--gate', 'mockup')).state !== 'resolved');
     await page.click('#__vc_gate_ok');
-    check('Approve: the page says Sent to Claude, continuing', !!(await waitFor(async () => (await text(page, '#__vc_gate_note')) === 'Sent to Claude, continuing')), await text(page, '#__vc_gate_note'));
+    check('Approve: the page says Sent to Claude. If the session stays idle, reply in the terminal.', !!(await waitFor(async () => (await text(page, '#__vc_gate_note')) === 'Sent to Claude. If the session stays idle, reply in the terminal.')), await text(page, '#__vc_gate_note'));
     const ap = JSON.parse(wait(state, '--gate', 'mockup', '--type', 'approve', '--timeout', '3'));
     check('wait-event returns the approval from the page', ap.type === 'approve' && ap.source === 'page', JSON.stringify(ap));
     check('controls disabled after Approve', (await page.isDisabled('#__vc_gate_ok')) && (await page.isDisabled('#__vc_gate_send')));

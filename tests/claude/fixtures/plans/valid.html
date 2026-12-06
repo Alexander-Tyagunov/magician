@@ -824,14 +824,14 @@ function sendLocal(ev,body){
   fetch(liveUrl('events'),{method:'POST',headers:{'content-type':'application/json'},body}).then(r=>{
     if(r.status===409) return r.json().then(j=>j&&j.source,()=>null).then(src=>{const m=src==='chat'?'Already answered in the terminal':'Already answered'; sendNote(m); toast(m); link.sentFinal=false; link.gateClosed=true; if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. '+ev.type+' was not recorded, and the controls are read-only.'); startPolling(0)});
     if(r.status===403){const m='This page is out of date. Reload it.'; sendNote(m); toast(m); helperSay('sys',m+' '+ev.type+' was not recorded.'); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); render(); return}
-    if(SENT_TYPES.includes(ev.type)&&r.ok){sendNote('Sent to Claude, continuing','ok'); if(ev.type==='plan.approved'||ev.type==='plan.rejected'){link.answered=true; render()}}
+    if(SENT_TYPES.includes(ev.type)&&r.ok){sendNote('Sent to Claude. If the session stays idle, reply in the terminal.','ok'); if(ev.type==='plan.approved'||ev.type==='plan.rejected'){link.answered=true; render()}}
     if(!r.ok){helperSay('sys','The companion refused '+ev.type+' ('+r.status+')'); toast('The companion refused the event ('+r.status+')'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()} startPolling(0); return}
     return r.json().then(j=>{if(j&&j.id!=null) ev.server_id=j.id},()=>{}).then(()=>{if(REVISING_TYPES.includes(ev.type)) startPolling(2000)});
   },()=>{helperSay('sys','Could not reach the companion — reply in chat instead'); toast('Could not reach the companion — reply in chat instead'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function sendArtifact(ev){
   const doc=Object.assign({},ev);
-  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id; if(SENT_TYPES.includes(ev.type)) sendNote('Sent to Claude, continuing','ok')},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
+  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id; if(SENT_TYPES.includes(ev.type)) sendNote('Sent to Claude. If the session stays idle, reply in the terminal.','ok')},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function dbError(e,what){
   const code=e&&typeof e.code==='string'?e.code:'unavailable';

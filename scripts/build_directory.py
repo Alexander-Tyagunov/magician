@@ -9,7 +9,7 @@ Markdown, text, JSON, YAML and raster images: no hooks, monitors, mods, scripts 
 commands, and no tool grant beyond Read, Grep, Glob and LS. The full plugin cannot meet that, so
 this script writes a skills-only edition to DIR (default dist/directory/magician):
 
-  .claude-plugin/plugin.json   name, displayName, version, description, links, engines; nothing that runs
+  .claude-plugin/plugin.json   name, version, description, links, icon; nothing that runs
   skills/<name>/...            the skills in SKILLS: frontmatter reduced to ALLOWED_KEYS, tool-dependent
                                passages cut and replaced by the degrade text (FILE_RULES, GLOBAL_RULES)
   agents/<name>.md             the read-only review lenses in AGENTS, tools: Read, Grep, Glob
@@ -1160,7 +1160,6 @@ def edition_manifest() -> dict:
                      "workspace", "mobile", "gamedev"}
     manifest = {
         "name": src["name"],
-        "displayName": "Magician (skills edition)",
         "version": src["version"],
         "description": ("Skills and read-only review agents for the software lifecycle in Claude Code: research, design, "
                         "planning, test-first building, code review, security checks and release. Skills-only edition: "
@@ -1170,9 +1169,6 @@ def edition_manifest() -> dict:
         "repository": repo,
         "license": src["license"],
         "privacyPolicyUrl": f"{branch}/PRIVACY.md",
-        "supportUrl": src.get("supportUrl", f"{repo}/issues"),
-        "documentationUrl": f"{branch}/README.md",
-        "engines": src["engines"],
         "keywords": [k for k in src.get("keywords", []) if k not in dropped_words] + ["skills", "code-review"],
     }
     return manifest
@@ -1218,8 +1214,8 @@ def build(out: Path) -> dict:
     icon = ROOT / "assets" / "icon.png"
     manifest = edition_manifest()
     if icon.is_file():
-        manifest["icon"] = "./assets/icon.png"
-        written["assets/icon.png"] = icon.read_bytes()
+        manifest["icon"] = "./.claude-plugin/icon.png"
+        written[".claude-plugin/icon.png"] = icon.read_bytes()
     written[OUTPUT_MARKER] = (json.dumps(manifest, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
     written["README.md"] = normalize(README_TEXT).encode("utf-8")
     written["PRIVACY.md"] = normalize(PRIVACY_TEXT).encode("utf-8")
@@ -1307,7 +1303,7 @@ def lint(out: Path) -> list[str]:
         if key in manifest:
             problems.append(f"{OUTPUT_MARKER}: `{key}` must not be declared")
     # rule 9: listing fields, README, LICENSE
-    for key in ("name", "version", "description", "license", "privacyPolicyUrl", "supportUrl", "engines"):
+    for key in ("name", "version", "description", "license", "privacyPolicyUrl"):
         if not manifest.get(key):
             problems.append(f"{OUTPUT_MARKER}: `{key}` is missing")
     if "icon" in manifest and not (out / manifest["icon"]).is_file():

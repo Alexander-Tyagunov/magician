@@ -351,7 +351,7 @@ class DesignLoopTests(unittest.TestCase):
         gate = self.s.gate_in_page()
         self.assertEqual((gate["state"], gate["source"]), ("resolved", "chat"))
         helper = (COMPANION / "helper.js").read_text(encoding="utf-8")
-        for words in ('"Already answered in the terminal"', '"Sent to Claude, continuing"', '"Done here. You can close this tab."'):
+        for words in ('"Already answered in the terminal"', '"Sent to Claude. If the session stays idle, reply in the terminal."', '"Done here. You can close this tab."'):
             self.assertTrue(words in helper, words)
 
     def test_click_wins_and_the_terminal_answer_gets_exit_4(self) -> None:

@@ -14,7 +14,7 @@ identical and lints both pages).
 ```
 Header    title; one sentence: "Plan version 1, 7 steps in 3 waves, 3 can run in parallel, about
           2.3 hours. Review state: in review; 7 pending."; one status line after a click that the
-          session acts on ("Sent to Claude, continuing")
+          session acts on ("Sent to Claude. If the session stays idle, reply in the terminal.")
           [Ask Claude] [Show plan document] [Reject plan] [Approve plan]
 Controls  [Previous] [Next]  Step i / n, T<id> <layer>      [Present] [Expand all steps] [Keys and theme]
 Steps     left column: a table with one row per step (id, title, wave, kind, risk, review state, and

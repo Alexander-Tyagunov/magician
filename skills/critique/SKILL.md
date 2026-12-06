@@ -51,7 +51,7 @@ Derive the depth from the size and the risk tier. Do not ask:
 - **Deep:** a High-tier change at any size.
 - **Exhaustive:** only when the request names it.
 
-A depth the request names wins. State the result in one clause: "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)." Matrix: [depth-and-research.md](references/depth-and-research.md). Depth alone never calls for `/research`: invoke it first only when the change is on unfamiliar ground or names a library decision.
+A depth the request names wins. The report opens with it: "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)." Matrix: [depth-and-research.md](references/depth-and-research.md). Depth alone never calls for `/research`: invoke it first only when the change is on unfamiliar ground or names a library decision.
 
 ## Phase 2 — Multi-lens review
 

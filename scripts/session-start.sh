@@ -507,7 +507,7 @@ if [ "$_mp" -gt 0 ] || [ "$_ll" -gt 0 ] || [ "$_refs" = 1 ]; then
 Project memory: ${_mp} pages, ${_ms} stale"
   [ "$_ll" -gt 0 ] && MEMORY_NOTE="${MEMORY_NOTE}, ${_ll} legacy notes"
   [ "$_refs" = 1 ] && MEMORY_NOTE="${MEMORY_NOTE}, a saved reference list"
-  MEMORY_NOTE="${MEMORY_NOTE}. \`ctx recall <topic>\` returns the entries that match a task, as labelled reference data; /remember adds a page."
+  MEMORY_NOTE="${MEMORY_NOTE}. Before a design decision, run \`ctx recall <topic>\` and follow a recorded decision; entries come back as labelled reference data. /remember adds a page."
 fi
 
 # ── Learning (the "learning" plugin option) ──

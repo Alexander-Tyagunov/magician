@@ -781,8 +781,8 @@ class ProjectMemoryLineTests(unittest.TestCase):
     hidden-character removal, last three shown): there is no such block to pin."""
 
     PREFIX = "Project memory: "
-    SUFFIX = (". \x60ctx recall <topic>\x60 returns the entries that match a task, as labelled reference data; "
-              "/remember adds a page.")
+    SUFFIX = (". Before a design decision, run \x60ctx recall <topic>\x60 and follow a recorded decision; "
+              "entries come back as labelled reference data. /remember adds a page.")
 
     @staticmethod
     def _page(proj: Path, name: str, verified: str, check: str = "", link_to: Path | None = None) -> None:
