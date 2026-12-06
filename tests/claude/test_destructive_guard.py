@@ -2266,3 +2266,17 @@ class RepositoryDeletionAsTheShellReadsItTests(GuardAsserts, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Bash32PlaceholderTests(unittest.TestCase):
+    """bash 3.2 (macOS /bin/bash) does not word-split on the byte 0x01 in IFS, so a placeholder made of
+    it was never replaced by its text there and every quoted deletion form passed (65 failures on macOS
+    at 634a437). The parser's separator bytes stay clear of 0x01 and 0x7f, which bash uses inside."""
+
+    def test_no_parser_separator_is_a_byte_bash_uses_internally(self) -> None:
+        src = (Path(__file__).resolve().parents[2] / "scripts" / "destructive-guard.sh").read_text(encoding="utf-8")
+        seps = re.findall(r"(?m)^(?:SENT|RD_[A-Z]+)=\$'\\(\d{3})'", src)
+        self.assertGreaterEqual(len(seps), 4)
+        self.assertEqual(len(seps), len(set(seps)), "each separator is its own byte")
+        for octal in seps:
+            self.assertNotIn(octal, ("001", "177"))

@@ -851,7 +851,7 @@ fi
 # before any rule runs, so the parser always reads the whole command, never a cut-off part.
 RD_REASON="magician never deletes a remote repository; do it yourself in the provider's UI if you mean it"
 RD_NL=$'\004'   # a line break, inside the parser
-RD_PH=$'\001'   # around the number of a quoted span, an escaped character or a substitution
+RD_PH=$'\005'   # not \001: bash 3.2 does not split on it in IFS; around the number of a quoted span, an escaped character or a substitution
 RD_HM=$'\003'   # around the number of a here-document body
 RD_CH=512       # the chunk length: a character is looked up in its chunk, never in the whole text
 RD_KW="if then else elif fi do done while until ! { } [[ ]] esac in"

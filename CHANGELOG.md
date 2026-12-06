@@ -296,8 +296,10 @@ and a project that magician worked in before shows one notice at its first 6.0 s
   through `Monitor` (P2), the Atlassian server start with unset options (P3), and one hand-run of an
   M UI feature with only clicks (P4).
 - **Bash 3.2, macOS and Git Bash.** The offline gate ran on macOS (bash 3.2) at commits b84b431 and
-  9f747b7, where every hook and guard test passed; it was not re-run there on the final commit, CI runs
-  on Ubuntu only, and nothing was run under Git Bash on Windows.
+  9f747b7, where every hook and guard test passed; at 634a437 it found that the guard let quoted
+  repository-deletion forms pass under bash 3.2 (a placeholder byte bash 3.2 does not split on); the byte
+  was changed and a test pins it, but the macOS re-run of that fix is the owner's check. CI runs on
+  Ubuntu only, and nothing was run under Git Bash on Windows.
 - **The background-command wake path is unproven.** The loop text prefers `Monitor` and falls back to
   the chat answer, so a failed wake costs a typed reply, not a stuck run.
 - The evidence reuse count and the session-start character count are from fixtures and from reading
