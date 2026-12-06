@@ -66,7 +66,7 @@ For each gate:
    `--kind decision` is for a screen with `data-choice` options; `--kind approve` is for a mockup.
 
    With no parent skill, add `--then plan` when you open the decision gate. The page then shows a second button, **Send choice and plan the tasks**, and its event carries `"then":"plan"`: on that event finish the mockup step (UI work) and the close, then invoke `/breakdown` in the same turn. Under a parent skill, leave the flag out. A typed answer that asks for the plan too takes the same flag: `… resolve <state-dir> --gate brief --choice b --then plan`.
-2. Print one line and the Assumptions list, then wait: `Choose on the page, or answer here: <url-base>/v<n>/`.
+2. Print one line, the Requirements block and the Assumptions list, then wait: `Choose on the page, or answer here: <url-base>/v<n>/`.
 3. Wait as "How the session waits" says, and end the turn.
 4. On the event, go on in the same turn ([lore/progression.md](../../../lore/progression.md)). The page shows "Sent to Claude, continuing" and loads the next screen by itself when you write it. After the last gate run `${CLAUDE_PLUGIN_ROOT}/tools/companion/wait-event done <state-dir>`; the page then says the tab can be closed.
 

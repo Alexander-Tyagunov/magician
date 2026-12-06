@@ -133,11 +133,12 @@ class TestChangelogAndReadmeLedgerItems(unittest.TestCase):
             self.assertRegex(line[:400], r"because|would|needs|differs|cannot|source|still|unreachable|measured",
                              f"{ref} has no reason")
 
-    def test_the_evidence_paragraph_keeps_placeholders_for_the_planner(self) -> None:
+    def test_the_evidence_paragraph_states_measured_numbers(self) -> None:
+        """A released entry reports what was measured: no unfilled placeholder is left in it."""
         para = next(l for l in read("CHANGELOG.md").splitlines() if l.startswith("**Evidence at release.**"))
-        self.assertIn("__TESTS__", para)
-        self.assertIn("__E2E__", para)
-        self.assertNotRegex(para, r"\b\d,\d{3} tests|\b\d+ of \d+\b")
+        self.assertNotRegex(para, r"__[A-Z0-9]+__")
+        self.assertRegex(para, r"\b\d,\d{3} tests")
+        self.assertRegex(para, r"\b\d+ of \d+\b")
 
     def test_the_readme_has_the_directory_edition_runbook_and_does_not_say_listed(self) -> None:
         readme = read("README.md")
