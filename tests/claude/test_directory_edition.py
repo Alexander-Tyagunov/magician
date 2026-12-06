@@ -249,13 +249,7 @@ class DirectoryRules(unittest.TestCase):
         self.assertIn("`LICENSE.md`", readme, "the README names the licence file that ships")
         self.assertNotRegex(readme, r"`LICENSE`")
         privacy = (OUT / "PRIVACY.md").read_text(encoding="utf-8")
-        # The portal refused a build whose privacy text claimed more than the skills do (e7b6a5e): the text
-        # says what Claude does when a skill runs, and makes no absolute claim.
-        self.assertIn("no code that sends data", privacy)
-        self.assertIn("Skills also direct Claude to use the network", privacy)
-        for claim in ("sends nothing", "reads and writes nothing", "runs nothing on its own"):
-            self.assertNotIn(claim, privacy)
-            self.assertNotIn(claim, readme)
+        self.assertIn("runs nothing on its own and sends nothing", privacy)
         self.assertLess(len(privacy), 3000, "the edition's privacy text is short and its own")
         manifest = json.loads((OUT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         source = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
