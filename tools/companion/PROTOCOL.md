@@ -62,7 +62,7 @@ The start command prints one JSON object (also kept as `<state>/server.json`):
 without an open event stream. Node ≥ 18, no dependencies.
 
 The server writes `<state_dir>/events.jsonl`, `<state_dir>/gate.json`
-(`{"id":"plan","kind":"plan","status":"open","v":<plan.version>}`) and, once per plan version,
+(`{"id":"plan","kind":"plan","status":"open","v":<plan.version>,"options":[<the --options list>]}`) and, once per plan version,
 `<state_dir>/resolved-plan` when the plan is approved or rejected on the page. Nothing else:
 `state.json` is written by Claude and only read here; `server.json`, `server.pid`, `server.log`
 (the server's stderr) and a `.gitignore` are written by `vc-start.sh`; `cursor` and `cursor.lock`
@@ -202,7 +202,7 @@ text for the session is in `skills/breakdown/references/live-loop.md` and
 
 | file | written by | content |
 |---|---|---|
-| `gate.json` | `wait-event open` / `pause` / `done` (design), the server (plan) | `{"id","kind","title","status"}`: `kind` is `decision`, `approve` or `plan`; `status` is `open`, `paused` or `done`. Optional: `"then":"plan"` (design, the second button), `"v"` (plan, the plan version). One open gate at a time. No nonce |
+| `gate.json` | `wait-event open` / `pause` / `done` (design), the server (plan) | `{"id","kind","title","status"}`: `kind` is `decision`, `approve` or `plan`; `status` is `open`, `paused` or `done`. Optional: `"then":"plan"` (design, the second button), `"v"` (plan, the plan version), `"options"` (plan, the approve buttons of the page). One open gate at a time. No nonce |
 | `events.jsonl` | the server | one line per page event, append-only |
 | `resolved-<gate>` | the server on `decision`, `approve`, `plan.approved`, `plan.rejected`; or `wait-event resolve` | `{"gate","type","choice","source":"page"\|"chat","event_id","ts"}`, plus `"then":"plan"` and, for the plan gate, `"v"`. Created exclusively (hard link of a finished temp file, `O_EXCL` as the fallback): whoever creates it first wins |
 | `cursor`, `cursor.lock` | every reader | the ids of the events already printed, one per line; changed only while holding the lock (exclusive creation; a lock older than 5 s is stale) |
@@ -229,7 +229,7 @@ wait-event --help
 | gate | `--choice` |
 |---|---|
 | approve gate (a mockup: `--kind approve`) | `approve`, `reject` or `change` (a change request typed in the terminal; put its words in `--text`). Each closes the gate; after `change` or `reject` the next screen gets a new gate id |
-| plan gate (`--gate plan`) | `approve`, `approve-stay`, `approve-build` or `reject` (the same words the page's buttons send) |
+| plan gate (`--gate plan`) | `approve`, `approve-stay`, `approve-build` or `reject` (the same words the page's buttons send); when the gate record names the page's `options`, only those approve buttons and `reject` |
 | decision gate (`--kind decision`) | the key of the chosen option (its `data-choice` value) |
 
 Another word at an approve or plan gate is a usage error (exit `2`, the allowed words on stderr).

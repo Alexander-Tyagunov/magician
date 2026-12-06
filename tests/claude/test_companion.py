@@ -635,7 +635,8 @@ class StartStopScriptTests(unittest.TestCase):
                 self.assertEqual(json.loads((state_dir / "server.json").read_text(encoding="utf-8")), info)
                 self.assertEqual((state_dir / "server.pid").read_text().strip(), str(info["pid"]))
                 self.assertEqual((state_dir / ".gitignore").read_text(), "*\n")
-                self.assertEqual(json.loads((state_dir / "gate.json").read_text()), {"id": "plan", "kind": "plan", "status": "open", "v": 1},
+                self.assertEqual(json.loads((state_dir / "gate.json").read_text()), {"id": "plan", "kind": "plan", "status": "open", "v": 1,
+                                                                             "options": ["approve", "approve-stay"]},
                                  "plan mode has the one gate `plan`; wait-event and gate-watch.sh find it by this record; v is the plan version")
                 self.assertTrue((state_dir / "gate.json").read_text().startswith('{"id":"plan",'), "gate-watch.sh reads this shape")
                 # S5: the records hold the URL token, the log holds typed text: owner only
@@ -774,7 +775,8 @@ class PlanVersionGateTests(unittest.TestCase):
         self.assertEqual(f.replan(), 2)
         f.start()
         self.assertFalse((f.state / "resolved-plan").exists(), "the v1 rejection is history")
-        self.assertEqual(json.loads((f.state / "gate.json").read_text()), {"id": "plan", "kind": "plan", "status": "open", "v": 2})
+        self.assertEqual(json.loads((f.state / "gate.json").read_text()),
+                         {"id": "plan", "kind": "plan", "status": "open", "v": 2, "options": ["approve", "approve-stay"]})
         self.assertEqual([p.name for p in sorted((f.state / "history").iterdir()) if (p / "resolved-plan").is_file()][0][:3], "v1-")
         rd = f.reader()
         self.assertEqual(rd.returncode, 3, "the reader waits for v2 (timeout), it is not answered at once: " + rd.stderr)
@@ -863,6 +865,19 @@ class PlanApproveChoiceTests(unittest.TestCase):
         line = json.loads(f.reader().stdout.splitlines()[-1])
         self.assertEqual((line["gate"], line["type"], line["choice"], line["source"]), ("plan", "plan.approved", "approve-stay", "page"))
         self.assertEqual(f.state_json()["gate"], {"state": "resolved", "source": "page", "choice": "approve-stay", "v": 1})
+
+    def test_a_terminal_answer_is_held_to_the_buttons_of_the_page(self) -> None:
+        """6.0 re-check N10: the plan gate record carries the --options in force, so wait-event
+        refuses a typed approve-stay on a page started without that button, as a click is refused."""
+        f = self.f
+        f.start("--options", "approve-build,approve")
+        self.assertEqual(json.loads((f.state / "gate.json").read_text())["options"], ["approve-build", "approve"])
+        r = _wait_event("resolve", str(f.state), "--gate", "plan", "--choice", "approve-stay")
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("approve-build, approve, reject", r.stderr)
+        self.assertFalse((f.state / "resolved-plan").exists())
+        r = _wait_event("resolve", str(f.state), "--gate", "plan", "--choice", "approve-build")
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_options_for_a_standalone_run_put_approve_and_build_first(self) -> None:
         f = self.f

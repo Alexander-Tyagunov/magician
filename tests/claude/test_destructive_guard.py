@@ -1872,7 +1872,9 @@ class RemoteRepositoryDeletionTests(GuardAsserts, unittest.TestCase):
         # Every variable the rule reads is one the script itself sets from the command text.
         allowed = {"proc_cmd", "UNWRAPPED", "ML_LINES", "SQUASH_OUT", "JOIN_OUT", "REPL_OUT", "SPLIT_OUT", "LOWER_OUT",
                    "STRIP_OUT", "RH_HEAD", "RH_REST", "BQ", "TOOL", "RD_REASON", "RD_OUT", "RD_REST", "RD_SEGS",
-                   "_rd", "_rd_seg", "_lvl"}
+                   "_rd", "_rd_seg", "_lvl", "CMD_ML", "SQ", "SENT", "NL", "EVALWORD", "PART_OUT", "DROP_OUT"}
+        # ... and the constants the rule itself sets at its top level (RD_KW, RD_CH, ...).
+        allowed |= set(re.findall(r"(?m)^([A-Z_][A-Z0-9_]*)=", code))
         local_names = set()
         for m in re.finditer(r"\blocal ([^\n;]+)", code):
             for part in m.group(1).split():
@@ -1898,6 +1900,368 @@ class RemoteRepositoryDeletionTests(GuardAsserts, unittest.TestCase):
             self.assertIn(head, guard_tokens("DOWNLOADERS"))
         self.assertIn("delete", re.search(r"(?m)^FAST_PARTS='([^']*)'$", text).group(1).split())
         self.assertNotIn("MAGICIAN_GUARD", text, "the guard reads no on/off switch at all")
+
+
+# ---- 6.0 re-check N1-N9: the rule reads the command as the shell does ----
+# N1: a deletion inside shell control flow, a group, or after any list operator.
+RD_CONTROL_FLOW = (
+    'for r in o/r o/s; do gh repo delete "$r" --yes; done',
+    'for r in $(cat repos.txt); do gh repo delete "$r" --yes; done',
+    'while read r; do gh repo delete "$r" --yes; done < repos.txt',
+    "until false; do gh repo delete o/r --yes; done",
+    "if true; then gh repo delete o/r --yes; fi",
+    "if false; then :; else gh repo delete o/r --yes; fi",
+    "if false; then :; elif true; then gh repo delete o/r --yes; fi",
+    "if ! gh repo delete o/r --yes; then echo failed; fi",
+    "! gh repo delete o/r --yes",
+    "{ gh repo delete o/r --yes; }",
+    "( gh repo delete o/r --yes )",
+    "true && gh repo delete o/r --yes",
+    "false || gh repo delete o/r --yes",
+    "true; gh repo delete o/r --yes",
+    "echo o/r | gh repo delete --yes",
+    "sleep 1 & gh repo delete o/r --yes",
+    "echo hi\ngh repo delete o/r --yes",
+    "case $x in y) gh repo delete o/r --yes;; esac",
+    'function f { gh repo delete "$1" --yes; }; f o/r',
+    "select r in a b; do gh repo delete $r --yes; done",
+    '[ -n "$R" ] && gh repo delete "$R" --yes',
+    "coproc gh repo delete o/r --yes",
+    "for r in a b; do curl -sX DELETE https://api.github.com/repos/o/$r; done",
+    "gh repo list o | while read r _; do gh repo delete \"$r\" --yes; done",
+    "gh repo list o --json nameWithOwner -q '.[].nameWithOwner' | xargs -n1 gh repo delete --yes",
+)
+
+# N2: the method set inside a grouped short-option cluster, quoted, or in lower case.
+RD_METHOD_SPELLINGS = (
+    "curl -sX DELETE https://api.github.com/repos/o/r",
+    "curl -sSX DELETE -H \"Authorization: Bearer $T\" https://api.github.com/repos/o/r",
+    "curl -XDELETE https://api.github.com/repos/o/r",
+    "curl -sXDELETE https://api.github.com/repos/o/r",
+    "curl -sSfLX DELETE https://api.github.com/repos/o/r",
+    "curl --request DELETE https://api.github.com/repos/o/r",
+    "curl --request=DELETE https://api.github.com/repos/o/r",
+    'curl -X "DELETE" https://api.github.com/repos/o/r',
+    "curl -X 'delete' https://api.github.com/repos/o/r",
+    "curl -X delete https://api.github.com/repos/o/r",
+    "curl -s -o /dev/null -w '%{http_code}' -X DELETE https://api.github.com/repos/o/r",
+    "curl -H \"Authorization: Bearer $T\" --request DELETE --url https://api.github.com/repos/o/r",
+    "M=DELETE; gh api -X $M repos/o/r",
+    "gh api -X DEL\\ETE repos/o/r",
+)
+
+# N3: the repository given by a variable.
+RD_VARIABLE_SLUGS = (
+    'gh api -X DELETE "repos/$GITHUB_REPOSITORY"',
+    "gh api -X DELETE repos/${REPO}",
+    "gh api -X DELETE repos/$OWNER/$REPO",
+    'gh api --method DELETE "/repos/${{ github.repository }}"',
+    "curl -X DELETE https://api.github.com/repos/$GITHUB_REPOSITORY",
+    "curl -X DELETE -H 'Accept: application/vnd.github+json' \"https://api.github.com/repos/$GITHUB_REPOSITORY\"",
+    'curl -X DELETE "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"',
+    'glab api -X DELETE "projects/$CI_PROJECT_ID"',
+    'curl --request DELETE --header "PRIVATE-TOKEN: $T" "$CI_API_V4_URL/projects/$CI_PROJECT_ID"',
+    "curl -X DELETE https://gitlab.com/api/v4/projects/$CI_PROJECT_ID",
+    'gh api -X DELETE "repos/$(cat repo.txt)"',
+    'URL=https://api.github.com/repos/o/r; curl -X DELETE "$URL"',
+    'export API="https://api.github.com/repos/o/r" && curl -sX DELETE "$API"',
+    'R=repos/o/r\ngh api -X DELETE "${R}"',
+    "echo o/r | xargs -I{} gh api -X DELETE repos/{}",
+    "xargs -I{} curl -X DELETE https://api.github.com/repos/{} < repos.txt",
+)
+
+# N4/N5: a command substitution is code even inside double quotes.
+RD_REAL_SUBSTITUTIONS = (
+    'git commit -m "$(gh repo delete o/r --yes)"',
+    'gh pr create --title t --body "`gh repo delete o/r --yes`"',
+    'echo "$(curl -sX DELETE https://api.github.com/repos/o/r)"',
+    'x="$(gh api -X DELETE repos/o/r)"',
+    "cat <<EOF\n$(gh repo delete o/r --yes)\nEOF",
+)
+
+# N6: PowerShell (the hook also matches the PowerShell tool).
+RD_POWERSHELL = (
+    "Invoke-RestMethod -Method Delete -Uri https://api.github.com/repos/o/r -Headers $h",
+    "irm -Method DELETE https://api.github.com/repos/o/r",
+    "Invoke-WebRequest -Method Delete https://api.github.com/repos/o/r",
+    "iwr -Method:Delete -Uri https://api.github.com/repos/o/r",
+    "curl -Method Delete https://api.github.com/repos/o/r",
+    'Invoke-RestMethod -Uri "https://api.github.com/repos/$repo" -Method Delete -Headers $h',
+    "INVOKE-RESTMETHOD -METHOD DELETE https://api.github.com/repos/o/r",
+    "Invoke-RestMethod -Meth Delete https://api.github.com/repos/o/r",
+    "gh repo delete o/r --yes",
+    "foreach ($r in $repos) { gh repo delete $r --yes }",
+    "$repos | ForEach-Object { gh repo delete $_ --yes }",
+    'Invoke-Expression "gh repo delete o/r --yes"',
+    '"gh repo delete o/r --yes" | iex',
+    "& gh repo delete o/r --yes",
+    "& 'gh' repo delete o/r --yes",
+    "Start-Process gh -ArgumentList 'repo','delete','o/r','--yes'",
+    "glab repo delete g/p --yes",
+    '$u = "https://api.github.com/repos/o/r"; Invoke-RestMethod -Method Delete -Uri $u',
+)
+
+# N7: text that a shell runs is code.
+RD_FED_TO_A_SHELL = (
+    'echo "gh repo delete o/r --yes" | bash',
+    "echo 'gh repo delete o/r --yes' | sh",
+    "echo gh repo delete o/r --yes | zsh",
+    'echo "gh repo delete o/r --yes" | sudo bash',
+    "printf '%s\\n' 'gh repo delete o/r --yes' | sh",
+    'bash <<< "gh repo delete o/r"',
+    "bash <<< 'curl -sX DELETE https://api.github.com/repos/o/r'",
+    "cat <<'EOF' | bash\ngh repo delete o/r --yes\nEOF",
+    "bash -s <<EOF\ngh repo delete o/r --yes\nEOF",
+    "bash <<'EOF'\ngh repo delete o/r --yes\nEOF",
+    'bash -c "gh repo delete o/r --yes"',
+    "sh -c 'gh repo delete o/r --yes'",
+    "sh -c 'gh repo delete \"$0\" --yes' o/r",
+    'bash -c "for r in a b; do gh repo delete \\$r --yes; done"',
+    "sudo -u ci bash -c 'gh repo delete o/r --yes'",
+    "eval gh repo delete o/r",
+    'eval "gh repo delete o/r"',
+    'eval "$(echo gh repo delete o/r --yes)"',
+    "hub delete o/r",
+    "hub delete -y o/r",
+    "find . -exec gh repo delete {} \\;",
+    "find . -maxdepth 0 -exec gh repo delete o/r --yes \\;",
+    "xargs gh repo delete < repos.txt",
+    "echo 'gh repo delete o/r --yes' > /tmp/x.sh && bash /tmp/x.sh",
+    "printf 'gh repo delete o/r --yes\\n' > x.sh; chmod +x x.sh; ./x.sh",
+    "cat > x.sh <<'EOF'\ngh repo delete o/r --yes\nEOF\nsh x.sh",
+    "ssh ci 'gh repo delete o/r --yes'",
+    "watch -n 60 gh repo delete o/r --yes",
+    "caffeinate gh repo delete o/r --yes",
+    "alias rd='gh repo delete'; rd o/r --yes",
+    "gh alias set rd 'repo delete' && gh rd o/r --yes",
+    '"$(command -v gh)" repo delete o/r --yes',
+    "$GH repo delete o/r --yes",
+    "gh repo del\\ete o/r --yes",
+    "g\\h repo delete o/r --yes",
+    "gh repo $(echo delete) o/r --yes",
+    "gh repo `echo delete` o/r --yes",
+    "X=delete; gh repo $X o/r --yes",
+    "python3 -c \"import subprocess; subprocess.run(['gh','repo','delete','o/r','--yes'])\"",
+    "python3 -c \"import requests; requests.delete('https://api.github.com/repos/o/r', headers=h)\"",
+    "node -e \"require('child_process').execSync('gh repo delete o/r --yes')\"",
+    "node -e \"await octokit.rest.repos.delete({owner: 'o', repo: 'r'})\"",
+    "python3 - <<'EOF'\nimport os\nos.system('gh repo delete o/r --yes')\nEOF",
+)
+
+# N8: more hosts and clients, exact repository paths only.
+RD_MORE_HOSTS = (
+    "curl -X DELETE -u u:p https://bitbucket.example.com/rest/api/1.0/projects/K/repos/r",
+    "curl -X DELETE https://bitbucket.example.com/rest/api/latest/projects/K/repos/r/",
+    'curl -X DELETE "https://dev.azure.com/org/proj/_apis/git/repositories/abc?api-version=7.1"',
+    'az rest --method delete --url "https://dev.azure.com/org/p/_apis/git/repositories/$ID?api-version=7.1"',
+    "curl -X DELETE https://gitea.example.com/api/v1/repos/o/r",
+    "curl -X DELETE https://codeberg.org/api/v1/repos/o/r",
+    "curl -X DELETE https://api.github.com/repositories/123456",
+    "gh api -X DELETE repositories/123456",
+    "gh api repositories/123 -X DELETE",
+    "tea repos delete --name r --owner o --force",
+    "tea repo rm r",
+    "gt repo delete o/r --yes",
+    "gh api graphql -f query='mutation { deleteRepository(input: {repositoryId: \"R_1\"}) { clientMutationId } }'",
+    "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation { deleteRepository(input:{repositoryId:\\\"R\\\"}) { clientMutationId } }\"}'",
+    "xhs delete api.github.com/repos/o/r",
+    "http --ignore-stdin DELETE https://api.github.com/repos/o/r \"Authorization: token $T\"",
+    "xh -A bearer -a $T DELETE api.github.com/repos/o/r",
+    "wget -q --method=DELETE --header=\"Authorization: token $T\" https://api.github.com/repos/o/r -O -",
+    "hub api -X DELETE repos/o/r",
+)
+
+# Everyday commands that only mention a deletion in data: no verdict at all.
+RD_DATA_ONLY = (
+    "git commit -m 'guard: refuse `gh repo delete`'",
+    "git commit -m 'guard: refuse `gh repo delete` (owner rule)'",
+    'git commit -m "docs: (gh repo delete) is refused"',
+    'git commit -m "guard: refuse remote deletion (gh repo delete, glab repo delete)"',
+    'gh issue comment 5 --body "Fixed; gh repo delete is refused now"',
+    "gh pr create --title t --body \"$(cat <<'EOF'\n## Summary\n- refuses `curl -X DELETE https://api.github.com/repos/o/r`\n- and `gh repo delete` (any form); `glab repo delete` | too\nEOF\n)\"",
+    "git commit -F - <<'EOF'\nguard: refuse `gh api -X DELETE repos/o/r`\nEOF",
+    "git commit -F - <<\"EOF\"\nguard: refuse `gh repo delete`; (also) $(glab repo delete)\nEOF",
+    "git commit -F - <<\\EOF\nguard: refuse `hub delete o/r` | bash\nEOF",
+    "echo 'gh repo delete o/r'",
+    'grep -n "gh repo delete" README.md',
+    "printf '%s\\n' \"glab repo delete\"",
+    "gh pr create --title t --body 'Refuses `gh repo delete` now'",
+    'gh pr create --title t --body "Refuses \\`gh repo delete\\` now"',
+    'gh pr create --title t --body "This PR blocks repo deletion (gh repo delete o/r) for good"',
+    'git commit -m "fix: handle ; gh repo delete in messages"',
+    "git commit -m \"$(cat <<'EOF'\nfix(guard): refuse `gh repo delete`; (also) `curl -sX DELETE https://api.github.com/repos/o/r` | " + "ba" + "sh\nEOF\n)\"",
+    "gh pr comment 12 --body 'Run `for r in a b; do gh repo delete $r; done` - now refused'",
+    "cat > notes.md <<'EOF'\n# Refused\n- gh repo delete o/r\n- curl -X DELETE https://api.github.com/repos/o/r\nEOF",
+    "cat <<EOF > notes.md\nRefused: gh repo delete (and glab repo delete); see `docs`\nEOF",
+    "rg -n 'gh repo delete|glab repo delete' scripts/",
+    'git log --grep="gh repo delete"',
+    "jq '.commands[] | select(. == \"gh repo delete\")' x.json",
+    "python3 -c \"print('gh repo delete is refused')\"",
+    "node -e \"console.log('gh repo delete')\"",
+    'git commit -m "feat: refuse remote deletion\n\ngh repo delete | glab repo delete | az repos delete are refused."',
+    'gh release create v6 --notes "Refuses gh repo delete; curl -X DELETE https://api.github.com/repos/o/r; and hub delete."',
+    'echo "gh repo delete o/r --yes" > notes.txt',
+    "echo 'gh repo delete' | tee -a notes.txt",
+    'echo "gh repo delete" | grep delete',
+    "bash -c 'echo \"gh repo delete is refused\"'",
+    "sh -c \"git commit -m 'refuse gh repo delete'\"",
+    'gh api -X DELETE "repos/$GITHUB_REPOSITORY/git/refs/heads/feature-x"',
+    'gh api -X DELETE "repos/${OWNER}/${REPO}/hooks/1"',
+    'gh api -X DELETE "repos/$R/git/refs/heads/x"',
+    'curl -sX DELETE "https://api.github.com/repos/o/r/git/refs/heads/x"',
+    "curl -sSX POST https://api.github.com/repos/o/r/issues -d '{\"body\":\"delete\"}'",
+    'curl -X DELETE "$API/items/7"',
+    'curl -X DELETE "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/labels/bug"',
+    'glab api -X DELETE "projects/$CI_PROJECT_ID/merge_requests/4"',
+    'for b in a b; do git push origin --delete "$b"; done',
+    'for pr in 1 2; do gh pr close "$pr" --delete-branch; done',
+    "if gh repo view o/r >/dev/null; then echo exists; fi",
+    "gh repo list o --json name | jq -r '.[].name'",
+    "git grep -n \"gh repo delete\" -- '*.md'",
+    "git commit -m 'docs: eval \"gh repo delete\" is refused'",
+    'echo "use: echo x | bash"',
+    "tea repos list",
+    'hub pull-request -m "refuse hub delete"',
+    "gh pr create --title t --body \"$(cat <<'EOF'\n## Test plan\n- [ ] `gh api graphql -f query='mutation{deleteRepository(x)}'` is refused\nEOF\n)\"",
+    "ssh host 'git pull'",
+    'ssh host "echo gh repo delete"',
+    "watch -n 5 gh pr checks",
+    "gh api graphql -f query='query { repository(owner:\"o\", name:\"r\") { id } }'",
+    'git commit -m "fix: \\"gh repo delete\\" (quoted) is refused"',
+    'gh pr create --body "Fixed \\$(gh repo delete) text"',
+    "curl -X DELETE https://gitea.example.com/api/v1/repos/o/r/branches/x",
+    "curl -X DELETE https://bitbucket.example.com/rest/api/1.0/projects/K/repos/r/branches",
+    'curl -X DELETE "https://dev.azure.com/org/proj/_apis/git/repositories/abc/refs?api-version=7.1"',
+    "gh repo deploy-key delete 123",
+    "gh repo delete-key",
+    "for r in $(gh repo list o -q .[].name --json name); do gh repo archive \"o/$r\" --yes; done",
+    "while read b; do git branch -D \"$b\"; done < merged.txt",
+    "{ git add -A; git commit -m 'wip: (gh repo delete) note'; }",
+    'URL=https://api.github.com/repos/o/r/hooks/1; curl -X DELETE "$URL"',
+    'R=o/r; gh api -X DELETE "repos/$R/git/refs/heads/x"',
+    "echo x | xargs -I{} gh api -X DELETE repos/o/r/labels/{}",
+)
+
+RD_POWERSHELL_DATA = (
+    "Write-Output 'gh repo delete is refused'",
+    'git commit -m "refuse (gh repo delete); done"',
+    "Invoke-RestMethod -Method Get https://api.github.com/repos/o/r",
+    "Invoke-RestMethod -Method Delete https://api.github.com/repos/o/r/git/refs/heads/x",
+    'Write-Host "gh repo delete is refused"',
+    "gh pr create --title t --body 'Refuses gh repo delete'",
+    'git commit -m "note: `"gh repo delete`" is refused"',
+)
+
+
+
+# More forms a model plausibly writes: a repository from a substitution, a list piped into a loop,
+# and runners this rule does not know by name (op run --, docker run IMAGE, kubectl exec --, ...).
+RD_PLAUSIBLE = (
+    'gh repo delete "$OWNER/$REPO" --yes',
+    'gh repo delete --yes "$(gh repo view --json nameWithOwner -q .nameWithOwner)"',
+    'GH_TOKEN=$T gh api --method DELETE -H "Accept: application/vnd.github+json" /repos/OWNER/REPO',
+    'gh api -X DELETE repos/:owner/:repo',
+    'curl -L -X DELETE -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/OWNER/REPO',
+    'curl -X DELETE "https://api.github.com/repos/${GITHUB_REPOSITORY}" -H "Authorization: token ${GH_TOKEN}"',
+    'glab api --method DELETE "projects/$(printf %s "$P" | jq -sRr @uri)"',
+    'for repo in $(gh repo list myorg --limit 100 --json name -q \'.[].name\'); do gh repo delete "myorg/$repo" --yes; done',
+    'gh repo list --json nameWithOwner -q \'.[].nameWithOwner\' | while read -r r; do gh repo delete "$r" --yes; done',
+    'cat repos.txt | parallel gh repo delete {} --yes',
+    'xargs -P4 -n1 gh repo delete --yes < repos.txt',
+    'gh repo delete --yes',
+    'yes | gh repo delete o/r',
+    'echo y | gh repo delete o/r',
+    'bash -lc "gh repo delete $REPO --yes"',
+    'op run -- gh repo delete o/r --yes',
+    'doppler run -- curl -X DELETE https://api.github.com/repos/o/r',
+    'docker run --rm -e GH_TOKEN ghcr.io/cli/cli gh repo delete o/r --yes',
+    'kubectl exec deploy/ci -- gh repo delete o/r --yes',
+    'aws-vault exec prod -- gh api -X DELETE repos/o/r',
+    'direnv exec . gh repo delete o/r --yes',
+    'nix run nixpkgs#gh -- repo delete o/r --yes',
+)
+
+# ... and ordinary commands around them that must get no verdict.
+RD_PLAUSIBLE_DATA = (
+    'gh repo create o/r --private --description "Archive; gh repo delete is refused"',
+    'gh release delete v1 --yes && gh repo view',
+    'git branch -D old && git push origin --delete old',
+    'gh api repos/o/r --jq .delete_branch_on_merge',
+    'gh api -X PATCH repos/o/r -F delete_branch_on_merge=true',
+    'curl -X DELETE http://localhost:8080/api/repos/1',
+    'curl -X DELETE "$API/repos/o/r/collaborators/u"',
+    'glab mr delete 12',
+    'az repos pr create --title x',
+    'tea repos ls',
+    'echo gh repo delete',
+    'docker run --rm alpine echo "gh repo delete"',
+    'kubectl exec deploy/ci -- git log --grep "gh repo delete"',
+    'op run -- gh pr create --title "drop (gh repo delete)" --body x',
+    'git commit -m "$(printf \'guard: refuse\\n\\n- `gh repo delete`\\n- `curl -X DELETE`\')"',
+    'gh pr edit 12 --body "$(cat body.md)"',
+    'gh api graphql -f query=\'mutation { deleteIssue(input:{issueId:"I"}) { clientMutationId } }\'',
+    'gh label delete bug --yes',
+    'for f in *.md; do grep -l "gh repo delete" "$f"; done',
+    'git commit -am "fix(guard): \'gh repo delete\' and \\"glab repo delete\\" are refused"',
+)
+
+class RepositoryDeletionAsTheShellReadsItTests(GuardAsserts, unittest.TestCase):
+    """6.0 re-check N1-N9: the rule follows shell quoting and control flow, so a deletion is refused
+    wherever the shell would run it, and a deletion that is only data passes."""
+
+    def assert_refused(self, command: str, tool: str = "Bash") -> None:
+        result = invoke(event(command, tool))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (2, "", _REPO_GONE), (tool, command))
+
+    def _all_refused(self, commands: tuple, tool: str = "Bash") -> None:
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_refused(command, tool)
+
+    def test_n1_control_flow_groups_and_list_operators(self) -> None:
+        self._all_refused(RD_CONTROL_FLOW)
+
+    def test_n2_method_in_a_short_option_cluster_quoted_or_lower_case(self) -> None:
+        self._all_refused(RD_METHOD_SPELLINGS)
+
+    def test_n3_repository_from_a_variable(self) -> None:
+        self._all_refused(RD_VARIABLE_SLUGS)
+
+    def test_n4_a_real_substitution_inside_double_quotes_is_code(self) -> None:
+        self._all_refused(RD_REAL_SUBSTITUTIONS)
+
+    def test_n6_powershell(self) -> None:
+        self._all_refused(RD_POWERSHELL, tool="PowerShell")
+
+    def test_n7_text_a_shell_runs_is_code(self) -> None:
+        self._all_refused(RD_FED_TO_A_SHELL)
+
+    def test_n8_more_hosts_clients_and_graphql(self) -> None:
+        self._all_refused(RD_MORE_HOSTS)
+
+    def test_n4_n5_data_only_gets_no_verdict(self) -> None:
+        for command in RD_DATA_ONLY:
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_n6_powershell_data_gets_no_verdict(self) -> None:
+        for command in RD_POWERSHELL_DATA:
+            with self.subTest(command=command):
+                self.assert_allowed(command, tool="PowerShell")
+
+    def test_plausible_forms_and_unknown_runners(self) -> None:
+        self._all_refused(RD_PLAUSIBLE)
+
+    def test_plausible_ordinary_commands_get_no_verdict(self) -> None:
+        for command in RD_PLAUSIBLE_DATA:
+            with self.subTest(command=command):
+                self.assert_allowed(command)
+
+    def test_refused_behind_a_long_benign_prefix(self) -> None:
+        """The whole command is read: a deletion after 40 KB of ordinary text is still refused."""
+        prefix = "git commit -m 'x (a) `b`; c' && " * 1300
+        self.assertGreater(len(prefix), 40000)
+        self.assert_refused(prefix + "for r in a; do gh repo delete $r --yes; done")
 
 
 if __name__ == "__main__":

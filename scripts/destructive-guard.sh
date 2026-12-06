@@ -411,8 +411,13 @@ quote_read() {
     *"$SQ"*|*'"'*) ;;
     *) QUOTE_OUT=$1; return 0 ;;
   esac
-  local text=$1 mode=$2 IFS="'\"\\" parts out held n i=0 pos=0 state=0 esc=0 f d
+  local text=$1 mode=$2 IFS="'\"\\" parts out held n i=0 pos=0 state=0 esc=0 f d chunks
   parts=($1$SENT)
+  # Each delimiter is read from a 512-byte chunk of TEXT: an expansion of all of TEXT costs time in
+  # proportion to its length, so reading it once per delimiter made this quadratic.
+  chunks=()
+  for (( i = 0; i < ${#text}; i += 512 )); do chunks[${#chunks[@]}]=${text:i:512}; done
+  i=0
   n=${#parts[@]}
   out=()
   held=()
@@ -428,7 +433,7 @@ quote_read() {
     i=$((i + 1))
     [ "$i" -lt "$n" ] || break
     pos=$((pos + ${#f}))
-    d=${text:pos:1}
+    d=${chunks[pos / 512]:pos % 512:1}
     pos=$((pos + 1))
     if [ "$esc" = 1 ]; then
       esc=0
@@ -807,147 +812,1052 @@ fi
 # ---- BEGIN remote repository deletion: always refused, for Bash and PowerShell alike ----
 # Deleting a repository (or a GitLab project) on its host cannot be undone from here, so this rule
 # is part of the hard gate and nothing turns it off: it reads the command text and nothing else,
-# so no setting, variable, flag or approval can change the verdict. What it refuses, on the real command of a
-# statement (wrappers such as sudo, env, command, xargs and a `cd dir &&` are seen through, as are a
-# shell -c payload, a substitution and each line of a multi-line command):
-#   gh repo delete; glab repo delete and glab project delete; az repos delete (any arguments);
-#   gh api with the DELETE method on exactly repos/OWNER/REPO (with or without a host or /);
-#   glab api with the DELETE method on exactly projects/ID;
-#   curl, wget, http, https, httpie or xh with the DELETE method on api.github.com/repos/O/R,
-#   <host>/api/v3/repos/O/R, <host>/api/v4/projects/ID or <host>/2.0/repositories/W/R.
-# A deeper path (a branch ref, a label, a merge request) is a different resource and passes, and so
-# does gh repo archive. A statement is split on ; & | ( ) and the backquote wherever they stand, so
-# the same words after one of those inside a quoted message are refused too; a mention with none
-# of them before it (a commit message, a search pattern) passes.
+# so no setting, variable, flag or approval can change the verdict. What it refuses:
+#   gh repo delete; glab repo|project delete; az repos delete; hub delete; tea repo(s) delete|rm;
+#   gt, fj and berg repo delete (any arguments; a subcommand only known when the command runs,
+#   such as gh repo "$X", counts as delete);
+#   gh api or hub api with the DELETE method on exactly repos/OWNER/REPO or repositories/ID, glab
+#   api with DELETE on exactly projects/ID (with or without a host or /);
+#   curl, wget, http, https, httpie, xh, xhs, curlie, az rest and the PowerShell Invoke-RestMethod,
+#   Invoke-WebRequest, irm and iwr with DELETE on exactly api.github.com/repos/O/R or
+#   /repositories/ID, <host>/api/v3/repos/O/R, <host>/api/v4/projects/ID, <host>/2.0/repositories/W/R
+#   (Bitbucket Cloud), <host>/rest/api/1.0|latest/projects/K/repos/R (Bitbucket Data Center),
+#   <host>/api/v1/repos/O/R (Gitea, Forgejo), <host>/_apis/git/repositories/ID (Azure DevOps);
+#   a host given by a variable ($GITHUB_API_URL/repos/O/R, $CI_API_V4_URL/projects/ID) counts too;
+#   a deleteRepository GraphQL mutation sent by any of these.
+# The method may be spelled -X DELETE, -XDELETE, -sX DELETE, -sXDELETE, --request[=]DELETE,
+# --method[=]DELETE, -Method[:]Delete, quoted, in any letter case, or given by a variable. One path
+# segment that starts with $ after repos/ is a whole OWNER/REPO slug (repos/$GITHUB_REPOSITORY); a
+# literal segment after it (repos/$R/git/refs/heads/x) is a deeper resource and passes, as do a
+# branch ref, a label, a merge request and gh repo archive.
+#
+# Data and code. The command is read the way the shell reads it, in one pass over the pieces between the characters that matter (no per-character
+# loop in bash, one process): text inside single quotes, the body of a quoted here-document
+# (<<'EOF', <<"EOF", <<\EOF) and text inside double quotes is data, except a $( ) or backquote
+# substitution inside double quotes or an unquoted here-document, which is code. A command is
+# found after ; & && | || a line break, ( ) { }, a substitution, and the keywords if then else elif
+# do while until ! and the like, behind wrappers (sudo, env, command, exec, nohup, time, timeout,
+# nice, xargs, caffeinate, watch, parallel, ...), a variable or a substitution in the command word,
+# and assignments. Data becomes code, and is read again the same way, only where a shell runs it:
+# the argument of sh|bash|zsh|... -c, of eval or Invoke-Expression, of an alias, of ssh, watch,
+# su -c, env -S, cmd /c, pwsh -Command, Start-Process and gh alias set; a here-string or a here-
+# document given to a shell; the output of echo/printf (or a lone quoted string in PowerShell) piped
+# into a shell, iex or a pipeline of cat/tee ending in one; a file written by echo/printf/cat in
+# the same command line that the command line then runs (bash f, sh f, ./f, source f); the words
+# after find -exec/-execdir/-ok and fd -x. Text given to python, node, ruby, perl, php, deno or bun
+# (-c, -e, a here-document, a pipe) is read loosely: it is refused when it runs a process that
+# deletes as above, or names DELETE together with one of the repository URLs above.
+# A command over MAX_CMD bytes never gets here: the size limit above refuses it with a deny verdict
+# before any rule runs, so the parser always reads the whole command, never a cut-off part.
 RD_REASON="magician never deletes a remote repository; do it yourself in the provider's UI if you mean it"
-rd_clean() {  # WORD -> RD_OUT: the scheme, the query, the fragment and trailing slashes dropped
-  RD_OUT=$1
-  case "$RD_OUT" in *'://'*) RD_OUT=${RD_OUT#*://} ;; esac
-  case "$RD_OUT" in *'?'*) split_on '?' "$RD_OUT"; RD_OUT=${SPLIT_OUT[0]} ;; esac
-  case "$RD_OUT" in *'#'*) split_on '#' "$RD_OUT"; RD_OUT=${SPLIT_OUT[0]} ;; esac
-  case "$RD_OUT" in *///) RD_OUT=${RD_OUT%///} ;; *//) RD_OUT=${RD_OUT%//} ;; */) RD_OUT=${RD_OUT%/} ;; esac
+RD_NL=$'\004'   # a line break, inside the parser
+RD_PH=$'\001'   # around the number of a quoted span, an escaped character or a substitution
+RD_HM=$'\003'   # around the number of a here-document body
+RD_CH=512       # the chunk length: a character is looked up in its chunk, never in the whole text
+RD_KW="if then else elif fi do done while until ! { } [[ ]] esac in"
+RD_KW="$RD_KW co""proc"   # the bash 4 keyword, spelled in two pieces
+RD_WR="timeout gtimeout sudo doas env nohup nice ionice command builtin exec time setsid stdbuf xargs chrt taskset caffeinate unbuffer wsl noglob nocorrect parallel"
+RD_WV="sudo/-u sudo/-g sudo/-C sudo/-D sudo/-h sudo/-p sudo/-r sudo/-t sudo/-U sudo/--user sudo/--group doas/-u doas/-C timeout/-s timeout/-k timeout/--signal timeout/--kill-after gtimeout/-s gtimeout/-k nice/-n env/-u env/-C env/--unset env/--chdir ionice/-c ionice/-n ionice/-p chrt/-p taskset/-p stdbuf/-i stdbuf/-o stdbuf/-e xargs/-n xargs/-I xargs/-P xargs/-L xargs/-d xargs/-s xargs/-E xargs/-a xargs/--max-args xargs/--max-procs xargs/--arg-file xargs/--delimiter exec/-a caffeinate/-t caffeinate/-w parallel/-j parallel/-S wsl/-d wsl/-u wsl/--distribution wsl/--user wsl/--cd"
+RD_SHELLS="sh bash zsh ksh dash fish ash mksh yash rbash"
+RD_INTERP="python tsx python2 python3 node nodejs ruby perl php deno bun"
+RD_HTTP="curl http wget https httpie xh xhs curlie invokerestmethod invokewebrequest irm iwr"
+RD_ECHO="echo printf print writeoutput write"
+RD_FORGE="gh hub glab tea gt fj berg az"
+
+rd_refuse() { RD_SEGS=("refuse $1"); }
+
+# rd_enqueue TEXT MODE DEPTH -> TEXT is read again later as code of MODE (sh, ps), as text whose
+# substitutions are code (dq, dqps), or loosely (loose).
+rd_enqueue() {
+  [ -n "$1" ] || return 0
+  QT[${#QT[@]}]=$1; QM[${#QM[@]}]=$2; QD[${#QD[@]}]=$3
 }
-rd_segs() {  # PATH COUNT -> true when PATH is exactly COUNT (1 or 2) path segments, none empty
-  case "$1" in ''|/*|*/|*//*) return 1 ;; esac
-  if [ "$2" = 1 ]; then
-    case "$1" in */*) return 1 ;; esac
-    return 0
-  fi
-  case "$1" in */*/*) return 1 ;; */*) return 0 ;; esac
-  return 1
+
+# rd_data VALUE -> RD_C: a placeholder for VALUE in the code view.
+rd_data() {
+  RDD[RDN]=$1
+  RD_C="$RD_PH$RDN$RD_PH"
+  RDN=$((RDN + 1))
 }
-rd_after() {  # TEXT MARK COUNT -> true when what follows the first MARK in TEXT is COUNT segments
-  case "$1" in
-    *"$2"*) RD_REST=${1#*"$2"}; rd_segs "$RD_REST" "$3"; return ;;
-  esac
-  return 1
+
+# rd_span POS LEN -> RD_C: LEN characters of the text from POS, from its chunks.
+rd_span() {
+  local p=$1 l=$2 c o take out=""
+  while [ "$l" -gt 0 ]; do
+    c=$((p / RD_CH)); o=$((p % RD_CH)); take=$((RD_CH - o))
+    [ "$take" -gt "$l" ] && take=$l
+    out=$out${RDK[c]:o:take}
+    p=$((p + take)); l=$((l - take))
+  done
+  RD_C=$out
 }
-rd_check() {  # STATEMENT -> refuses a repository deletion; returns otherwise
-  local head w lw prev="" n0="" n1="" nn=0 del=0 bare=0 words
-  resolve_head "$1"
-  [ -n "$RH_HEAD" ] || return 0
-  lower "$RH_HEAD"
-  head=${LOWER_OUT%.exe}
-  case "$head" in
-    gh|glab|az|curl|wget|http|https|httpie|xh) ;;
-    *) return 0 ;;
-  esac
-  strip_quotes "$RH_REST"
-  words=$STRIP_OUT
-  for w in $words; do
-    lower "$w"
-    lw=$LOWER_OUT
-    case "$prev" in
-      -X|--request|--method) [ "$lw" = delete ] && del=1 ;;
+
+# rd_lex TEXT MODE KIND DEPTH -> reads TEXT as the shell does (KIND T: code; Q: data whose
+# substitutions are code). TEXT is split once on the characters that matter, and each delimiter is
+# read from a 512-byte chunk (an expansion of the whole text costs time in proportion to its
+# length). Code is kept as it stands; a quoted span (taken from the text by position), an escaped
+# character and a substitution become placeholders. Each substitution has its own list of pieces
+# and goes to rd_stmts when it closes; the code view of the whole text goes there at the end.
+rd_lex() {
+  local text=$1 mode=$2 dep=$4 IFS n i f d fl fpos dpos pos=0 np=0 ct=0 st="" esc=0 escd=0 skipto=-1
+  local pc pd="" lp="" nc nc2 v k qs=0 j cv
+  local RDK RDF RDDL P CK CS CP CN ARCH NA=0 HQD HQQ HQX HQDASH nhq=0 hqi=0 hbody=0 lstart=0 hsub=0 hsq=""
+  repl_char "$text" "$NL" "$RD_NL"; text=$REPL_OUT
+  RDK=()
+  for (( i = 0; i < ${#text}; i += RD_CH )); do RDK[${#RDK[@]}]=${text:i:RD_CH}; done
+  if [ "$mode" = ps ]; then IFS="$SQ\"$BQ()#$RD_NL"; else IFS="$SQ\"\\$BQ()#<$RD_NL"; fi
+  RDF=($text$SENT)
+  IFS=$' \t\n'
+  text=""
+  n=${#RDF[@]}
+  RDF[n-1]=${RDF[n-1]%"$SENT"}
+  RDDL=()
+  for f in "${RDF[@]}"; do
+    pos=$((pos + ${#f}))
+    RDDL[${#RDDL[@]}]=${RDK[pos / RD_CH]:pos % RD_CH:1}
+    pos=$((pos + 1))
+  done
+  CK=("$3"); CS=(0); CP=(0); CN=(0); ARCH=()
+  P=()
+  pos=0; i=0
+  for f in "${RDF[@]}"; do
+    d=${RDDL[i]}; i=$((i + 1))
+    fl=${#f}; fpos=$pos; dpos=$((pos + fl)); pos=$((dpos + 1))
+    if [ "$skipto" -ge 0 ]; then
+      [ "$dpos" -lt "$skipto" ] && continue
+      [ "$fpos" -lt "$skipto" ] && f=${f:skipto-fpos}
+      skipto=-1; pd=""
+    fi
+    if [ "$esc" = 1 ]; then
+      esc=0
+      if [ -n "$f" ]; then rd_esc "${f:0:1}"; f=${f:1}; [ -n "$f" ] || escd=1; else rd_esc "$d"; pd=_; continue; fi
+    fi
+    if [ -z "$st" ] && [ -n "$f" ]; then
+      case "${CK[ct]}" in T|S|B) P[np]=$f; np=$((np + 1)); lp=$f ;; esac
+    fi
+    [ -n "$d" ] || break
+    # the characters around the delimiter
+    if [ -n "$f" ]; then pc=${f:${#f}-1}; elif [ "$escd" = 1 ]; then pc=_; else pc=$pd; fi
+    escd=0; pd=$d
+    nc=""
+    case "$d$mode" in
+      "\\"*|'<'*|'#'*|*ps) nc=${RDK[(dpos + 1) / RD_CH]:(dpos + 1) % RD_CH:1} ;;
+      "$RD_NL"*) [ "$st" = hs ] && nc=${RDK[(dpos + 1) / RD_CH]:(dpos + 1) % RD_CH:1} ;;
     esac
-    case "$lw" in
-      -xdelete|-x=delete|--request=delete|--method=delete) del=1 ;;
-      delete) bare=1 ;;
-    esac
-    case "$w" in
-      -*) ;;
-      *)
-        if [ "$nn" = 0 ]; then n0=$lw; elif [ "$nn" = 1 ]; then n1=$lw; fi
-        nn=$((nn + 1))
+    case "$st" in
+      cm)
+        [ "$d" = "$RD_NL" ] || continue
+        st=""
+        ;;
+      bc)
+        [ "$d" = "#" ] && [ "$nc" = ">" ] && { st=""; skipto=$((dpos + 2)); }
+        continue
+        ;;
+      hs)
+        if [ "$d" = "$RD_NL" ] && [ "$nc" = "$hsq" ] && [ "${RDK[(dpos + 2) / RD_CH]:(dpos + 2) % RD_CH:1}" = "@" ]; then
+          rd_span "$hbody" $((dpos - hbody)); v=$RD_C
+          [ "$hsq" = '"' ] && rd_enqueue "$v" dqps "$dep"
+          rd_data "$v"; rd_put "$RD_C"
+          st=""; skipto=$((dpos + 3))
+        fi
+        continue
+        ;;
+      hd)
+        case "$d" in
+          "$BQ") hsub=1 ;;
+          "(") [ "$pc" = '$' ] && hsub=1 ;;
+          "$RD_NL") rd_hdline "$dpos" ;;
+        esac
+        continue
+        ;;
+      sq|ansi)
+        if [ "$d" = "$SQ" ]; then
+          if [ "$mode" = ps ] && [ "$nc" = "$SQ" ]; then skipto=$((dpos + 2)); continue; fi
+          rd_close_quote "$st"; st=""; continue
+        fi
+        [ "$st" = ansi ] && [ "$d" = "\\" ] && esc=1
+        continue
         ;;
     esac
-    case "$w" in
-      -X) prev=-X ;;
-      -x) prev=$lw; [ "$TOOL" = PowerShell ] && prev=-X ;;
-      *) prev=$lw ;;
+    case "${CK[ct]}" in
+      D|Q)
+        case "$d" in
+          '"')
+            if [ "${CK[ct]}" = Q ]; then :
+            elif [ "$mode" = ps ] && [ "$nc" = '"' ]; then skipto=$((dpos + 2))
+            else qs=${CS[ct]}; ct=$((ct - 1)); rd_close_quote dq; fi
+            ;;
+          "\\") case "$nc" in '$'|"$BQ"|'"'|"\\"|"$RD_NL") esc=1 ;; esac ;;
+          "$BQ") if [ "$mode" = ps ]; then esc=1; else rd_push B; fi ;;
+          "(") [ "$pc" = '$' ] && rd_push S ;;
+        esac
+        ;;
+      *)
+        case "$d" in
+          "$SQ"|'"')
+            if [ "$mode" = ps ] && [ "$pc" = "@" ] && { [ "$nc" = "$RD_NL" ] || [ "$nc" = $'\r' ]; }; then
+              rd_strip; st=hs; hsq=$d; hbody=$((dpos + 2)); [ "$nc" = $'\r' ] && hbody=$((dpos + 3))
+            elif [ "$d" = "$SQ" ]; then
+              qs=$dpos; st=sq
+              [ "$mode" != ps ] && [ "$pc" = '$' ] && { rd_strip; st=ansi; }
+            else
+              [ "$mode" != ps ] && [ "$pc" = '$' ] && rd_strip
+              ct=$((ct + 1)); CK[ct]=D; CS[ct]=$dpos; CP[ct]=0
+            fi
+            ;;
+          "\\") esc=1 ;;
+          "$BQ")
+            if [ "$mode" = ps ]; then esc=1
+            elif [ "${CK[ct]}" = B ]; then rd_close_sub
+            else rd_push B; fi
+            ;;
+          "(")
+            case "$pc" in
+              '$') rd_strip; rd_push S ;;
+              '<'|'>') rd_push S ;;
+              *) rd_put "("; CP[ct]=$((CP[ct] + 1)) ;;
+            esac
+            ;;
+          ")")
+            if [ "${CK[ct]}" = S ] && [ "${CP[ct]}" = 0 ]; then rd_close_sub
+            else
+              [ "${CP[ct]}" -gt 0 ] && CP[ct]=$((CP[ct] - 1))
+              rd_put ")"
+            fi
+            ;;
+          "#")
+            if [ "$mode" = ps ] && [ "$pc" = "<" ]; then rd_strip; st=bc
+            else
+              case "$pc" in
+                ''|' '|$'\t'|';'|'&'|'|'|'('|')'|'{'|'}'|"$RD_NL") st=cm ;;
+                *) rd_put "#" ;;
+              esac
+            fi
+            ;;
+          "<")
+            nc2=${RDK[(dpos + 2) / RD_CH]:(dpos + 2) % RD_CH:1}
+            if [ "$nc" = "<" ] && [ "$nc2" != "<" ] && [ "$pc" != "<" ]; then rd_hdop "$dpos"
+            else rd_put "<"; fi
+            ;;
+          "$RD_NL")
+            rd_put "$RD_NL"
+            if [ "$hqi" -lt "$nhq" ]; then st=hd; hbody=$pos; lstart=$pos; hsub=0; fi
+            ;;
+        esac
+        ;;
     esac
   done
-  case "$head" in
-    gh)
-      [ "$n0" = repo ] && [ "$n1" = delete ] && block "$RD_REASON"
-      [ "$n0" = api ] && [ "$del" = 1 ] || return 0
-      for w in $words; do
-        [ "${#w}" -le 400 ] || continue
-        lower "$w"
-        rd_clean "$LOWER_OUT"
-        w=${RD_OUT#/}
-        case "$w" in
-          repos/*) rd_segs "${w#repos/}" 2 && block "$RD_REASON" ;;
-          *) rd_after "$w" /repos/ 2 && block "$RD_REASON" ;;
-        esac
-      done
-      ;;
-    glab)
-      case "$n0" in
-        repo|project) [ "$n1" = delete ] && block "$RD_REASON" ;;
+  # The end of the text: an unclosed here-document runs to the end, an unclosed quote stays as
+  # code (so it hides nothing), an unclosed substitution is read as it stands.
+  [ "$st" = hd ] && rd_hdline "$dpos" end
+  case "$st" in sq|ansi) rd_span "$qs" $((dpos - qs)); rd_put "$RD_C" ;; esac
+  while [ "$ct" -gt 0 ]; do
+    case "${CK[ct]}" in
+      S|B) rd_close_sub ;;
+      D) rd_span "${CS[ct]}" $((dpos - CS[ct])); ct=$((ct - 1)); rd_put "$RD_C" ;;
+      *) ct=$((ct - 1)) ;;
+    esac
+  done
+  if [ "${CK[0]}" = T ]; then
+    rd_text
+    rd_stmts "$RD_C" "$mode" "$dep"
+  fi
+}
+rd_put() { P[np]=$1; np=$((np + 1)); lp=$1; }
+rd_strip() { [ "$np" -gt 0 ] && { lp=${lp%?}; P[np-1]=$lp; }; }
+# rd_push KIND -> a substitution opens: the pieces so far are joined and put aside (ARCH, counted
+# in CN for their context), and the substitution starts a list of its own. Only the last pieces are
+# ever joined, so a long command with many substitutions stays linear.
+rd_push() {
+  [ "$ct" -lt 40 ] || return 0
+  local IFS= k=$ct
+  # The pieces belong to the nearest context that is code (a double-quoted span keeps none).
+  while [ "$k" -gt 0 ]; do case "${CK[k]}" in T|S|B) break ;; esac; k=$((k - 1)); done
+  case "${CK[k]}" in T|S|B) ARCH[NA]="${P[*]}"; NA=$((NA + 1)); CN[k]=$((CN[k] + 1)) ;; esac
+  ct=$((ct + 1)); CK[ct]=$1; CS[ct]=0; CP[ct]=0; CN[ct]=0
+  P=(); np=0; lp=""
+}
+# rd_text -> RD_C: the code of the innermost context, its pieces put aside included; they are removed.
+rd_text() {
+  local IFS= x out=""
+  for (( x = NA - CN[ct]; x < NA; x++ )); do out=$out${ARCH[x]}; unset "ARCH[x]"; done
+  NA=$((NA - CN[ct])); CN[ct]=0
+  RD_C=$out"${P[*]}"
+  P=(); np=0; lp=""
+}
+rd_esc() {   # CHAR -> the character after an escape: in code, a placeholder; elsewhere kept in the span
+  [ -z "$st" ] || return 0
+  [ "$1" = "$RD_NL" ] && return 0
+  case "${CK[ct]}" in
+    T|S|B) rd_data "$1"; rd_put "$RD_C" ;;
+  esac
+}
+# rd_close_quote KIND -> the span from the opening quote at qs to the delimiter at dpos is data.
+rd_close_quote() {
+  local v
+  rd_span $((qs + 1)) $((dpos - qs - 1)); v=$RD_C
+  if [ "$1" = dq ]; then
+    if [ "$mode" = ps ]; then drop_char "$v" "$BQ"; v=$DROP_OUT
+    else case "$v" in *"\\"*) unescape "$v" dq; v=$REPL_OUT ;; esac; fi
+  fi
+  rd_data "$v"; rd_put "$RD_C"
+}
+rd_close_sub() {
+  local v
+  rd_text
+  ct=$((ct - 1))
+  rd_stmts "$RD_C" "$mode" "$dep"
+  case "${CK[ct]}" in D|Q) return 0 ;; esac
+  v=$RD_SUBDATA
+  [ -n "$v" ] || v='$'_
+  rd_data "$v"; RDSPLIT[RDN-1]=1; rd_put "$RD_C"
+}
+# rd_hdop POS -> a here-document operator at POS: reads its delimiter word, leaves a marker in the
+# code view and skips the word.
+rd_hdop() {
+  local p=$(( $1 + 2 )) s j c q=0 dash=0 dl=""
+  rd_span "$p" 300; s=$RD_C
+  j=0
+  [ "${s:0:1}" = "-" ] && { dash=1; j=1; }
+  while :; do c=${s:j:1}; [ "$c" = " " ] || [ "$c" = $'\t' ] || break; j=$((j + 1)); done
+  while [ "$j" -lt "${#s}" ]; do
+    c=${s:j:1}
+    case "$c" in
+      ' '|$'\t'|"$RD_NL"|';'|'&'|'|'|'<'|'>'|'('|')') break ;;
+      "$SQ"|'"')
+        q=1; j=$((j + 1))
+        while [ "$j" -lt "${#s}" ] && [ "${s:j:1}" != "$c" ]; do dl=$dl${s:j:1}; j=$((j + 1)); done
+        j=$((j + 1)); continue ;;
+      "\\") q=1; dl=$dl${s:j+1:1}; j=$((j + 2)); continue ;;
+    esac
+    dl=$dl$c; j=$((j + 1))
+  done
+  rd_data ""
+  HQD[nhq]=$dl; HQQ[nhq]=$q; HQDASH[nhq]=$dash; HQX[nhq]=$((RDN - 1)); nhq=$((nhq + 1))
+  rd_put " $RD_HM$((RDN - 1))$RD_HM "
+  skipto=$((p + j))
+}
+# rd_hdline POS [end] -> a line of a here-document body ends at POS: on its delimiter, the body
+# is stored and the next one (or the code) begins.
+rd_hdline() {
+  local e=$1 l line dl=${HQD[hqi]} k
+  l=$((e - lstart))
+  if [ "$2" != end ] || [ "$l" -gt 0 ]; then
+    if [ "$l" -ge "${#dl}" ] && [ "$l" -le $(( ${#dl} + 40 )) ]; then
+      rd_span "$lstart" "$l"; line=$RD_C
+      [ "${HQDASH[hqi]}" = 1 ] && while :; do case "$line" in ' '*|$'\t'*) line=${line:1} ;; *) break ;; esac; done
+      line=${line%$'\r'}
+      if [ "$line" = "$dl" ]; then
+        k=${HQX[hqi]}
+        if [ "$lstart" -gt "$hbody" ]; then rd_span "$hbody" $((lstart - 1 - hbody)); RDD[k]=$RD_C; fi
+        RDHQ[k]=${HQQ[hqi]}
+        [ "${HQQ[hqi]}" = 0 ] && [ "$hsub" = 1 ] && rd_enqueue "${RDD[k]}" dq "$dep"
+        hqi=$((hqi + 1)); hsub=0
+        if [ "$hqi" -lt "$nhq" ]; then hbody=$((e + 1)); lstart=$((e + 1)); else st=""; fi
+        return 0
+      fi
+    fi
+  fi
+  lstart=$((e + 1))
+  if [ "$2" = end ]; then
+    k=${HQX[hqi]}
+    rd_span "$hbody" $((e - hbody)); RDD[k]=$RD_C; RDHQ[k]=${HQQ[hqi]}
+    [ "${HQQ[hqi]}" = 0 ] && [ "$hsub" = 1 ] && rd_enqueue "${RDD[k]}" dq "$dep"
+  fi
+}
+
+# rd_stmts CODEVIEW MODE DEPTH -> every command of a code view, with what each pipes into the
+# next; RD_SUBDATA is what the view prints when it is one echo or printf (for $(echo x)).
+rd_stmts() {
+  local cv=$1 mode=$2 dep=$3 IFS pf k seg sub piped=0 nextpiped=0 sts j nst=0 onlydata=1 ldata=""
+  local pdata="" phd="" a b
+  RD_SUBDATA=""
+  [ "$RD_STOP" = 1 ] && return 0
+  IFS='|'; pf=($cv$SENT); IFS=$' \t\n'
+  k=${#pf[@]}; pf[k-1]=${pf[k-1]%"$SENT"}
+  for (( k = 0; k < ${#pf[@]}; k++ )); do
+    seg=${pf[k]}
+    if [ -z "$seg" ] && [ "$k" -gt 0 ]; then nextpiped=0; continue; fi
+    piped=$nextpiped
+    case "$seg" in '&'*) seg=${seg:1} ;; esac
+    if [ "$mode" = ps ]; then IFS=";$RD_NL(){}"; else IFS=";$RD_NL()"; fi
+    sub=($seg$SENT); IFS=$' \t\n'
+    j=${#sub[@]}; sub[j-1]=${sub[j-1]%"$SENT"}
+    sts=()
+    for (( j = 0; j < ${#sub[@]}; j++ )); do
+      case "${sub[j]}" in
+        *'&'*) rd_amp "${sub[j]}" ;;
+        *) sts[${#sts[@]}]=${sub[j]} ;;
       esac
-      [ "$n0" = api ] && [ "$del" = 1 ] || return 0
-      for w in $words; do
-        [ "${#w}" -le 400 ] || continue
-        lower "$w"
-        rd_clean "$LOWER_OUT"
-        w=${RD_OUT#/}
-        case "$w" in
-          projects/*) rd_segs "${w#projects/}" 1 && block "$RD_REASON" ;;
-          *) rd_after "$w" /projects/ 1 && block "$RD_REASON" ;;
-        esac
-      done
-      ;;
-    az)
-      [ "$n0" = repos ] && [ "$n1" = delete ] && block "$RD_REASON"
-      ;;
-    *)
-      if [ "$del" = 0 ]; then
-        # HTTPie and xh take the method as a bare word.
-        case "$head" in
-          http|https|httpie|xh) [ "$bare" = 1 ] || return 0 ;;
-          *) return 0 ;;
+    done
+    for (( j = 0; j < ${#sts[@]}; j++ )); do
+      case "${sts[j]}" in *[!\ ]*) ;; *) [ "$j" -eq 0 ] && piped=0; continue ;; esac
+      [ "$j" -eq 0 ] && [ "$piped" = 1 ] && [ -n "$pdata$phd" ] || piped=0
+      # A command that names no deletion, no tea, no $ and no redirection, and that neither reads
+      # piped text nor could run a file written earlier, can delete nothing: it is passed over.
+      if [ "$piped" = 0 ] && [ "${#RDFK[@]}" = 0 ]; then
+        rd_resolve "${sts[j]}"
+        case "$RD_C" in
+          *delete*|*tea*|*"$RD_HM"*|*'<'*) ;;
+          *'$'*|*=*) case "$RD_C" in *repo*|*project*|*_apis*) ;; *) nst=$((nst + 1)); onlydata=0; pdata=""; phd=""; continue ;; esac ;;
+          *) nst=$((nst + 1)); onlydata=0; pdata=""; phd=""; continue ;;
         esac
       fi
-      for w in $words; do
-        [ "${#w}" -le 400 ] || continue
-        lower "$w"
-        rd_clean "$LOWER_OUT"
-        w=$RD_OUT
-        rd_after "$w" api.github.com/repos/ 2 && block "$RD_REASON"
-        rd_after "$w" /api/v3/repos/ 2 && block "$RD_REASON"
-        rd_after "$w" /api/v4/projects/ 1 && block "$RD_REASON"
-        rd_after "$w" /2.0/repositories/ 2 && block "$RD_REASON"
+      # The work budget: past it, the rest of the command gets the coarse check (rd_coarse).
+      RD_WORK=$((RD_WORK + 1))
+      if [ "$RD_WORK" -gt "$RD_BUDGET" ]; then rd_coarse; return 0; fi
+      if [ "$piped" = 1 ]; then rd_stmt "${sts[j]}" 1 "$pdata" "$phd"
+      else rd_stmt "${sts[j]}" 0 "" ""; fi
+      [ "${#RD_SEGS[@]}" -gt 0 ] && return 0
+      nst=$((nst + 1))
+      if [ "$RS_HAVEDATA" = 1 ]; then ldata=$RS_DATA; else onlydata=0; fi
+      a=$RS_DATA; b=$RS_HDS
+      if [ "$RS_HAVEDATA" != 1 ]; then
+        case "$RS_KIND" in pass|tee) [ "$j" -eq 0 ] && [ "$piped" = 1 ] && a=$pdata ;; *) a="" ;; esac
+      fi
+      pdata=$a; phd=$b
+      piped=0
+    done
+    nextpiped=1
+  done
+  [ "$nst" = 1 ] && [ "$onlydata" = 1 ] && RD_SUBDATA=$ldata
+  case "$RD_SUBDATA" in *[!\ ]*) ;; *) RD_SUBDATA="" ;; esac
+  return 0
+}
+# rd_amp TEXT -> splits TEXT at & and &&, but not at the & of a redirection (>&2, &>f, 2>&-).
+rd_amp() {
+  local IFS='&' parts p cur="" x
+  parts=($1$SENT); IFS=$' \t\n'
+  x=${#parts[@]}; parts[x-1]=${parts[x-1]%"$SENT"}
+  for (( x = 0; x < ${#parts[@]}; x++ )); do
+    p=${parts[x]}
+    if [ "$x" -gt 0 ]; then
+      case "$cur" in
+        *'>'|*'<') cur="$cur&$p"; continue ;;
+      esac
+      case "$p" in
+        '>'*) cur="$cur&$p"; continue ;;
+      esac
+      sts[${#sts[@]}]=$cur
+    fi
+    cur=$p
+  done
+  sts[${#sts[@]}]=$cur
+}
+
+# rd_stmt TEXT PIPED PIPEDATA PIPEHEREDOCS -> one command: its words, redirections and the text
+# that reaches it on standard input; sets RS_KIND, RS_DATA, RS_HAVEDATA and RS_HDS.
+rd_stmt() {
+  local IFS=$' \t' raw w RV RQ nv=0 rout="" rapp=0 rin="" hs="" hds="" pend="" x op pre tgt k kind
+  RS_HDS=""
+  raw=($1)
+  IFS=$' \t\n'
+  for w in "${raw[@]}"; do
+    if [ -n "$pend" ]; then
+      case "$pend" in out|app) rout=$w ;; in) rin=$w ;; hs) hs=$w ;; esac
+      pend=""; continue
+    fi
+    case "$w" in
+      *'<'*|*'>'*)
+        pre=${w%%[<>]*}; x=${w#"$pre"}
+        op=${x%%[!<>&|]*}; tgt=${x#"$op"}
+        case "$pre" in ''|*[!0-9]*) [ -n "$pre" ] && [ "$pre" != "&" ] && rd_word "$pre" ;; esac
+        case "$op" in
+          '<<<'*) [ -n "$tgt" ] && hs=$tgt || pend=hs ;;
+          *'&') ;;
+          '>>'*) rapp=1; [ -n "$tgt" ] && rout=$tgt || pend=app ;;
+          *'>'*) [ -n "$tgt" ] && rout=$tgt || pend=out ;;
+          *) [ -n "$tgt" ] && rin=$tgt || pend=in ;;
+        esac
+        ;;
+      "$RD_HM"*"$RD_HM") hds="$hds ${w//$RD_HM/}" ;;
+      '&') ;;
+      *) rd_word "$w" ;;
+    esac
+  done
+  RS_KIND=""; RS_DATA=""; RS_HAVEDATA=0; RS_SCRIPT=""; RS_SKIND=""
+  [ "$nv" -gt 0 ] && rd_checkv 0 $((nv - 1))
+  [ "${#RD_SEGS[@]}" -gt 0 ] && return 0
+  kind=$RS_KIND
+  [ -n "$hs" ] && { rd_resolve "$hs"; rd_stdin "$kind" "$RD_C"; }
+  [ -n "$rout" ] && { rd_resolve "$rout"; rout=$RD_C; }
+  for k in $hds; do
+    case "$kind" in shell|psshell|interp) rd_stdin "$kind" "${RDD[k]}" ;; esac
+    [ -n "$rout" ] && rd_file_add "$rout" "${RDD[k]}" 0
+  done
+  if [ "$2" = 1 ]; then
+    rd_stdin "$kind" "$3"
+    case "$kind" in shell|psshell|interp) for k in $4; do rd_stdin "$kind" "${RDD[k]}"; done ;; esac
+    if [ "$kind" = tee ]; then
+      for (( k = 1; k < nv; k++ )); do case "${RV[k]}" in -*) ;; *) rd_file_add "${RV[k]}" "$3" 1 ;; esac; done
+    fi
+  fi
+  if [ -n "$rin" ]; then rd_resolve "$rin"; rd_file_get "$RD_C" && rd_stdin "$kind" "$RD_C"; fi
+  [ -n "$rout" ] && [ "$RS_HAVEDATA" = 1 ] && rd_file_add "$rout" "$RS_DATA" "$rapp"
+  if [ -n "$RS_SCRIPT" ] && [ "${#RDFK[@]}" -gt 0 ] && rd_file_get "$RS_SCRIPT"; then
+    case "$RS_SKIND" in
+      interp) rd_loose "$RD_C" ;;
+      ps) rd_enqueue "$RD_C" ps $((dep + 1)) ;;
+      *) rd_enqueue "$RD_C" sh $((dep + 1)) ;;
+    esac
+  fi
+  RS_KIND=$kind
+  RS_HDS=$hds
+}
+rd_word() {   # RAW -> the next word of the command, its placeholders resolved; an unquoted
+              # substitution that stands alone is split into words, as the shell splits it
+  local x
+  case "$1" in
+    "$RD_PH"*"$RD_PH")
+      x=${1#"$RD_PH"}; x=${x%"$RD_PH"}
+      case "$x" in
+        *[!0-9]*) ;;
+        *) if [ "${RDSPLIT[x]}" = 1 ]; then for x in ${RDD[x]}; do RV[nv]=$x; RQ[nv]=1; nv=$((nv + 1)); done; return 0; fi ;;
+      esac ;;
+  esac
+  case "$1" in
+    *"$RD_PH"*) rd_resolve "$1"; RV[nv]=$RD_C; RQ[nv]=1 ;;
+    *) RV[nv]=$1; RQ[nv]=0 ;;
+  esac
+  if [ "${#VARK[@]}" -gt 0 ]; then
+    case "${RV[nv]}" in *'$'*) rd_expand "${RV[nv]}"; RV[nv]=$RD_C ;; esac
+  fi
+  nv=$((nv + 1))
+}
+# rd_expand WORD -> RD_C: WORD with each $NAME or ${NAME} that an earlier assignment of this command
+# line set replaced by its value (URL=...; curl -X DELETE "$URL"); any other $ stays as written.
+rd_expand() {
+  local IFS='$' parts x f name rest k out found
+  parts=($1$SENT)
+  x=${#parts[@]}; parts[x-1]=${parts[x-1]%"$SENT"}
+  out=${parts[0]}
+  for (( x = 1; x < ${#parts[@]}; x++ )); do
+    f=${parts[x]}
+    case "$f" in
+      '{'*'}'*) name=${f#'{'}; name=${name%%'}'*}; rest=${f#*'}'} ;;
+      *) name=${f%%[!a-z0-9_]*}; rest=${f#"$name"} ;;
+    esac
+    found=0
+    if [ -n "$name" ]; then
+      for (( k = ${#VARK[@]} - 1; k >= 0; k-- )); do
+        [ "${VARK[k]}" = "$name" ] && { out=$out${VARV[k]}$rest; found=1; break; }
       done
-      ;;
+    fi
+    [ "$found" = 1 ] || out="$out\$$f"
+  done
+  RD_C=$out
+}
+rd_setvar() {   # NAME=VALUE -> remembered for rd_expand
+  VARK[${#VARK[@]}]=${1%%=*}; VARV[${#VARV[@]}]=${1#*=}
+}
+rd_resolve() {   # RAW -> RD_C: RAW with every placeholder replaced by its text
+  case "$1" in *"$RD_PH"*) ;; *) RD_C=$1; return 0 ;; esac
+  local IFS=$RD_PH parts x out=""
+  parts=($1$SENT)
+  x=${#parts[@]}; parts[x-1]=${parts[x-1]%"$SENT"}
+  for (( x = 0; x < ${#parts[@]}; x++ )); do
+    if [ $((x % 2)) = 1 ]; then out=$out${RDD[parts[x]]}; else out=$out${parts[x]}; fi
+  done
+  RD_C=$out
+}
+rd_stdin() {   # KIND TEXT -> TEXT reaches a command of KIND on its standard input
+  [ -n "$2" ] || return 0
+  case "$1" in
+    shell) rd_enqueue "$2" sh $((dep + 1)) ;;
+    psshell) rd_enqueue "$2" ps $((dep + 1)) ;;
+    interp) rd_loose "$2" ;;
+  esac
+}
+rd_base() {   # PATH -> RD_C: its last part
+  case "$1" in *[/\\]*) ;; *) RD_C=$1; return 0 ;; esac
+  last_part "$1" /
+  last_part "$PART_OUT" "\\"
+  RD_C=$PART_OUT
+}
+rd_file_add() {   # PATH TEXT APPEND -> a file the command line writes
+  local k
+  rd_base "$1"
+  for (( k = 0; k < ${#RDFK[@]}; k++ )); do
+    if [ "${RDFK[k]}" = "$RD_C" ]; then
+      if [ "$3" = 1 ]; then RDFV[k]="${RDFV[k]}$RD_NL$2"; else RDFV[k]=$2; fi
+      return 0
+    fi
+  done
+  RDFK[k]=$RD_C; RDFV[k]=$2
+}
+rd_file_get() {   # PATH -> RD_C: what the command line wrote to that file, or false
+  local k
+  rd_base "$1"
+  for (( k = 0; k < ${#RDFK[@]}; k++ )); do
+    [ "${RDFK[k]}" = "$RD_C" ] && { RD_C=${RDFV[k]}; return 0; }
+  done
+  return 1
+}
+rd_join() {   # S E SEP -> RD_C: RV[S..E] joined by SEP
+  local x out=""
+  for (( x = $1; x <= $2; x++ )); do
+    if [ "$x" = "$1" ]; then out=${RV[x]}; else out="$out$3${RV[x]}"; fi
+  done
+  RD_C=$out
+}
+rd_head() {   # WORD -> RD_C: the command name: its last path part, without .exe and hyphens
+  case "$1" in *[/\\.-]*) ;; *) RD_C=$1; return 0 ;; esac
+  rd_base "$1"
+  drop_char "${RD_C%.exe}" -
+  RD_C=$DROP_OUT
+}
+
+# rd_checkv S E -> the command in RV[S..E].
+rd_checkv() {
+  local s=$1 e=$2 i w h lastwrap="" j k d prog args lw nm
+  RS_KIND=""; RS_DATA=""; RS_HAVEDATA=0; RS_SCRIPT=""; RS_SKIND=""
+  i=$s
+  while [ "$i" -le "$e" ]; do
+    w=${RV[i]}
+    if [ "${RQ[i]}" != 1 ]; then
+      case " $RD_KW " in *" $w "*) i=$((i + 1)); continue ;; esac
+      case "$w" in
+        for|select|case) return 0 ;;
+        function) i=$((i + 2)); continue ;;
+        *=*)
+          nm=${w%%=*}; nm=${nm%+}; nm=${nm%%\[*}
+          case "$nm" in ''|[0-9]*|*[!a-z0-9_]*) ;; *) rd_setvar "$w"; i=$((i + 1)); continue ;; esac
+          ;;
+      esac
+    fi
+    if [ "$mode" = ps ] && [ "$i" -lt "$e" ]; then
+      case "$w:${RV[i+1]}" in
+        '$'*':=') rd_setvar "${w#'$'}=${RV[i+2]}"; i=$((i + 2)); continue ;;
+        '$'*':+=') i=$((i + 2)); continue ;;
+      esac
+    fi
+    if [ -n "$lastwrap" ]; then
+      case "$w" in
+        -?*)
+          case " $RD_WV " in *" $lastwrap/$w "*) i=$((i + 1)) ;; esac
+          if [ "$lastwrap" = env ]; then
+            case "$w" in
+              -s|--split-string) rd_join $((i + 1)) "$e" " "; rd_enqueue "$RD_C" sh $((dep + 1)); return 0 ;;
+              -s?*|--split-string=*) d=${w#--split-string=}; d=${d#-s}; rd_join $((i + 1)) "$e" " "
+                rd_enqueue "$d $RD_C" sh $((dep + 1)); return 0 ;;
+            esac
+          fi
+          i=$((i + 1)); continue
+          ;;
+        [0-9]*) case "$w" in *[!0-9.smhd]*) ;; *) i=$((i + 1)); continue ;; esac ;;
+      esac
+    fi
+    case "$w" in
+      '$'*) rd_forge "?" $((i + 1)) "$e"; [ "${#RD_SEGS[@]}" -gt 0 ] && return 0; lastwrap="?"; i=$((i + 1)); continue ;;
+    esac
+    rd_head "$w"; h=$RD_C
+    case " $RD_WR " in *" $h "*) lastwrap=$h; i=$((i + 1)); continue ;; esac
+    break
+  done
+  [ "$i" -le "$e" ] || return 0
+  if [ "$mode" = ps ] && [ "${RQ[i]}" = 1 ] && [ "$i" = "$e" ]; then RS_DATA=${RV[i]}; RS_HAVEDATA=1; return 0; fi
+  case " $RD_FORGE " in
+    *" $h "*)
+      rd_forge "$h" $((i + 1)) "$e"
+      [ "$h" = az ] && [ "${RV[i+1]}" = rest ] && rd_http az $((i + 1)) "$e"
+      return 0 ;;
+  esac
+  case " $RD_HTTP " in *" $h "*) rd_http "$h" $((i + 1)) "$e"; return 0 ;; esac
+  case " $RD_SHELLS " in *" $h "*) rd_shellcmd $((i + 1)) "$e"; return 0 ;; esac
+  case " $RD_INTERP " in *" $h "*) rd_interp "$h" $((i + 1)) "$e"; return 0 ;; esac
+  case "$h" in
+    python[0-9]*) rd_interp "$h" $((i + 1)) "$e"; return 0 ;;
+    pwsh|powershell) rd_pwsh $((i + 1)) "$e"; return 0 ;;
+    "$EVALWORD"|iex|invokeexpression)
+      if [ "$i" -lt "$e" ]; then rd_join $((i + 1)) "$e" " "; rd_enqueue "$RD_C" "$mode" $((dep + 1))
+      elif [ "$mode" = ps ]; then RS_KIND=psshell; else RS_KIND=shell; fi
+      return 0 ;;
+    source|.) [ "$i" -lt "$e" ] && { RS_SCRIPT=${RV[i+1]}; RS_SKIND=$mode; }; return 0 ;;
+    cat) for (( j = i + 1; j <= e; j++ )); do case "${RV[j]}" in -*) ;; *) return 0 ;; esac; done; RS_KIND=pass; return 0 ;;
+    tee) RS_KIND=tee; return 0 ;;
+    find|bfs)
+      for (( j = i + 1; j <= e; j++ )); do
+        case "${RV[j]}" in
+          -exec|-execdir|-ok|-okdir)
+            for (( k = j + 1; k <= e; k++ )); do case "${RV[k]}" in ';'|'+') break ;; esac; done
+            rd_checkv $((j + 1)) $((k - 1)); [ "${#RD_SEGS[@]}" -gt 0 ] && return 0
+            j=$k ;;
+        esac
+      done
+      RS_KIND=""; return 0 ;;
+    fd|fdfind)
+      for (( j = i + 1; j <= e; j++ )); do case "${RV[j]}" in -x|--exec|--exec-batch) rd_checkv $((j + 1)) "$e"; return 0 ;; esac; done
+      return 0 ;;
+    watch)
+      for (( j = i + 1; j <= e; j++ )); do case "${RV[j]}" in -n|--interval) j=$((j + 1)) ;; -*) ;; *) break ;; esac; done
+      rd_join "$j" "$e" " "; rd_enqueue "$RD_C" sh $((dep + 1)); return 0 ;;
+    ssh)
+      for (( j = i + 1; j <= e; j++ )); do case "${RV[j]}" in -[bcdeifjlmopqrsw]) j=$((j + 1)) ;; -*) ;; *) break ;; esac; done
+      [ "$j" -lt "$e" ] && { rd_join $((j + 1)) "$e" " "; rd_enqueue "$RD_C" sh $((dep + 1)); }
+      return 0 ;;
+    su) for (( j = i + 1; j < e; j++ )); do case "${RV[j]}" in -c|--command) rd_enqueue "${RV[j+1]}" sh $((dep + 1)) ;; esac; done; return 0 ;;
+    cmd) for (( j = i + 1; j < e; j++ )); do case "${RV[j]}" in /c|/k) rd_join $((j + 1)) "$e" " "; rd_enqueue "$RD_C" sh $((dep + 1)); return 0 ;; esac; done; return 0 ;;
+    alias) for (( j = i + 1; j <= e; j++ )); do case "${RV[j]}" in *=*) rd_enqueue "${RV[j]#*=}" sh $((dep + 1)) ;; esac; done; return 0 ;;
+    export|local|declare|typeset|readonly)
+      for (( j = i + 1; j <= e; j++ )); do case "${RV[j]}" in [a-z_]*=*) rd_setvar "${RV[j]}" ;; esac; done; return 0 ;;
+    startprocess|start|saps)
+      [ "$mode" = ps ] || return 0
+      prog=""; args=""
+      for (( j = i + 1; j <= e; j++ )); do
+        lw=${RV[j]}
+        case "$lw" in
+          -*)
+            case "-filepath" in "$lw"*) prog=${RV[j+1]}; j=$((j + 1)); continue ;; esac
+            case "-argumentlist" in "$lw"*) args=${RV[j+1]}; j=$((j + 1)); continue ;; esac
+            case "$lw" in -args) args=${RV[j+1]}; j=$((j + 1)) ;; -verb*|-workingdirectory*|-redirectstandard*|-credential*|-windowstyle*) j=$((j + 1)) ;; esac
+            continue ;;
+        esac
+        if [ -z "$prog" ]; then prog=$lw; elif [ -z "$args" ]; then args=$lw; fi
+      done
+      repl_char "$args" , " "; rd_enqueue "$prog $REPL_OUT" ps $((dep + 1)); return 0 ;;
+  esac
+  case " $RD_ECHO " in
+    *" $h "*)
+      j=$((i + 1))
+      [ "$h" = echo ] && while [ "$j" -le "$e" ]; do case "${RV[j]}" in -[ne]|-[ne][ne]|-[ne][ne][ne]) j=$((j + 1)) ;; *) break ;; esac; done
+      [ "$h" = printf ] && [ "${RV[j]}" = -- ] && j=$((j + 1))
+      if [ "$h" = printf ]; then rd_join "$j" "$e" "$RD_NL"; else rd_join "$j" "$e" " "; fi
+      RS_DATA=$RD_C; RS_HAVEDATA=1
+      case "$RS_DATA" in *'\n'*) rd_nl "$RS_DATA"; RS_DATA=$RD_C ;; esac
+      return 0 ;;
+  esac
+  # Any other command may be a runner this rule does not know (op run --, doppler run --, docker
+  # run IMAGE, kubectl exec POD --, aws-vault exec P --, direnv exec, nix run PKG#gh --): the first
+  # unquoted word after it that names a forge CLI, an HTTP client or a shell is read as a command.
+  # A search, a manual page or a lookup only names its words.
+  case " grep egrep fgrep rg ag ack man tldr which type whatis apropos help info " in *" $h "*) j=$e ;; *) j=$i ;; esac
+  for (( j = j + 1; j <= e; j++ )); do
+    [ "${RQ[j]}" = 1 ] && continue
+    lw=${RV[j]}
+    case "$lw" in -*|*=*) continue ;; *'#'*) lw=${lw##*'#'} ;; esac
+    rd_head "$lw"
+    case " $RD_FORGE $RD_HTTP $RD_SHELLS $EVALWORD " in
+      *" $RD_C "*) RV[j]=$RD_C; rd_checkv "$j" "$e"; return 0 ;;
+    esac
+  done
+  case "${RV[i]}" in *'$'*) return 0 ;; esac
+  RS_SCRIPT=${RV[i]}; RS_SKIND=sh
+}
+rd_nl() {   # TEXT -> RD_C: TEXT with each two-character \n as a line break
+  local IFS='\' parts x out
+  parts=($1$SENT)
+  x=${#parts[@]}; parts[x-1]=${parts[x-1]%"$SENT"}
+  out=${parts[0]}
+  for (( x = 1; x < ${#parts[@]}; x++ )); do
+    case "${parts[x]}" in n*) out="$out$RD_NL${parts[x]:1}" ;; *) out="$out\\${parts[x]}" ;; esac
+  done
+  RD_C=$out
+}
+rd_shellcmd() {   # S E -> the words after sh, bash, zsh and the like
+  local j=$1 e=$2 w
+  while [ "$j" -le "$e" ]; do
+    w=${RV[j]}
+    case "$w" in
+      --) j=$((j + 1)); break ;;
+      -o|+o|--rcfile|--init-file) j=$((j + 2)); continue ;;
+      --command=*) rd_enqueue "${w#--command=}" sh $((dep + 1)); return 0 ;;
+      -s|-) RS_KIND=shell; return 0 ;;
+      -*c*|--command)
+        case "$w" in --*) [ "$w" = --command ] || { j=$((j + 1)); continue; } ;; *[!a-z-]*) j=$((j + 1)); continue ;; esac
+        j=$((j + 1))
+        while [ "$j" -le "$e" ]; do
+          case "${RV[j]}" in -o|+o|--rcfile|--init-file) j=$((j + 2)) ;; --|-?*|+?*) j=$((j + 1)) ;; *) break ;; esac
+        done
+        [ "$j" -le "$e" ] && rd_enqueue "${RV[j]}" sh $((dep + 1))
+        return 0 ;;
+      -*|+*) j=$((j + 1)); continue ;;
+    esac
+    break
+  done
+  if [ "$j" -gt "$e" ]; then RS_KIND=shell; return 0; fi
+  RS_SCRIPT=${RV[j]}; RS_SKIND=sh
+}
+rd_pwsh() {   # S E -> the words after pwsh or powershell
+  local j lw
+  for (( j = $1; j <= $2; j++ )); do
+    lw=${RV[j]}
+    case "$lw" in
+      -) RS_KIND=psshell; return 0 ;;
+      -c*)
+        case "-command" in
+          "$lw"*)
+            if [ "$j" = "$2" ] || [ "${RV[j+1]}" = - ]; then RS_KIND=psshell; return 0; fi
+            rd_join $((j + 1)) "$2" " "; rd_enqueue "$RD_C" ps $((dep + 1)); return 0 ;;
+        esac ;;
+    esac
+    case "$lw" in
+      -f|-fi|-fil|-file) [ "$j" -lt "$2" ] && { RS_SCRIPT=${RV[j+1]}; RS_SKIND=ps; }; return 0 ;;
+      -ex|-ep|-executionpolicy|-w|-wd|-workingdirectory|-windowstyle|-of|-outputformat|-if|-inputformat|-configurationname|-settingsfile|-custompipename|-psconsolefile) j=$((j + 1)); continue ;;
+      -e*) return 0 ;;
+      -*) continue ;;
+    esac
+    RS_SCRIPT=$lw; RS_SKIND=ps; return 0
+  done
+  RS_KIND=psshell
+}
+rd_interp() {   # NAME S E -> the words after python, node, ruby and the like
+  local j w
+  if [ "$1" = deno ] && [ "${RV[$2]}" = "$EVALWORD" ]; then rd_join $(($2 + 1)) "$3" " "; rd_loose "$RD_C"; return 0; fi
+  for (( j = $2; j <= $3; j++ )); do
+    w=${RV[j]}
+    case "$w" in
+      -c|-e|-r|"--$EVALWORD"|-p|--print) rd_join $((j + 1)) "$3" " "; rd_loose "$RD_C"; return 0 ;;
+      -m) return 0 ;;
+      -) RS_KIND=interp; return 0 ;;
+      -*) ;;
+      *) RS_SCRIPT=$w; RS_SKIND=interp; return 0 ;;
+    esac
+  done
+  RS_KIND=interp
+}
+
+# rd_forge NAME S E -> a forge CLI deleting a repository; NAME ? is a command word only known when
+# the command runs, read as each of them.
+rd_forge() {
+  local h=$1 j w n=0 a0="" a1="" a2="" d0=0 d1=0 shell=0 gql=0
+  for (( j = $2; j <= $3; j++ )); do
+    w=${RV[j]}
+    case "$w" in *deleterepository*) gql=1 ;; esac
+    case "$w" in
+      -?*)
+        case "$w" in -r|--repo|--hostname) j=$((j + 1)) ;; --shell|-s) shell=1 ;; esac
+        continue ;;
+    esac
+    n=$((n + 1))
+    case "$n" in
+      1) a0=$w; case "$w" in *'$'*) d0=1 ;; esac ;;
+      2) a1=$w; case "$w" in *'$'*) d1=1 ;; esac ;;
+      4) a2=$w ;;
+    esac
+  done
+  [ "$n" -gt 0 ] || return 0
+  [ "$gql" = 1 ] && [ "$a0" = api ] && { rd_refuse graphql; return 0; }
+  case "$h" in
+    '?'|gh|glab|tea|gt|fj|berg)
+      case "$a0" in
+        repo|repos|project)
+          case "$a1" in delete) rd_refuse cli; return 0 ;; rm) [ "$h" = tea ] && { rd_refuse cli; return 0; } ;; esac
+          [ "$d1" = 1 ] && { rd_refuse cli; return 0; } ;;
+      esac
+      [ "$h" != '?' ] && [ "$d0" = 1 ] && [ "$a1" = delete ] && { rd_refuse cli; return 0; } ;;
+    hub) [ "$a0" = delete ] && { rd_refuse cli; return 0; } ;;
+    az)
+      [ "$a0" = repos ] && [ "$a1" = delete ] && { rd_refuse cli; return 0; }
+      if [ "$a0" = devops ] && [ "$a1" = "in""voke" ]; then   # az devops in-voke, spelled in two pieces
+        a2=0; n=0
+        for (( j = $2; j < $3; j++ )); do
+          [ "${RV[j]}" = --http-method ] && [ "${RV[j+1]}" = delete ] && a2=1
+          [ "${RV[j]}" = --resource ] && [ "${RV[j+1]}" = repositories ] && n=1
+        done
+        [ "$a2" = 1 ] && [ "$n" = 1 ] && { rd_refuse cli; return 0; }
+      fi
+      return 0 ;;
+  esac
+  case "$h" in gh|hub|glab|'?') [ "$a0" = api ] && rd_api "$h" "$2" "$3" ;; esac
+  case "$h" in
+    gh|glab)
+      if [ "$a0" = alias ] && [ "$a1" = set ] && [ -n "$a2" ]; then
+        if [ "$shell" = 1 ] || [ "${a2:0:1}" = '!' ]; then rd_enqueue "${a2#!}" sh $((dep + 1))
+        else rd_enqueue "$h $a2" sh $((dep + 1)); fi
+      fi ;;
   esac
   return 0
 }
-_rd=$proc_cmd
-for _lvl in "${UNWRAPPED[@]}"; do
-  squash "$_lvl"
-  _rd="$_rd;$SQUASH_OUT"
-done
-if [ "${#ML_LINES[@]}" -gt 0 ]; then
-  split_join ';' "${ML_LINES[@]}"
-  _rd="$_rd;$JOIN_OUT"
-fi
-flat_split "$_rd"
-repl_char "$REPL_OUT" '(' ';'
-repl_char "$REPL_OUT" ')' ';'
-repl_char "$REPL_OUT" "$BQ" ';'
-split_on ';' "$REPL_OUT"
-RD_SEGS=("${SPLIT_OUT[@]}")
+# rd_method S E HEAD -> true when the command sets the DELETE method, or a method only known when
+# it runs. HEAD http, https, httpie, xh, xhs and curlie take it as a bare word.
+rd_method() {
+  local j w m p bare=0
+  case "$3" in http|https|httpie|xh|xhs|curlie) bare=1 ;; esac
+  for (( j = $1; j <= $2; j++ )); do
+    w=${RV[j]}; m=""
+    case "$w" in
+      -x|--request|--method) m=${RV[j+1]} ;;
+      -m) [ "$3" = az ] && m=${RV[j+1]} ;;
+      --request=*|--method=*) m=${w#*=} ;;
+      --*) ;;
+      -me*|-custommethod)
+        if [ "$mode" = ps ]; then
+          case "$w" in
+            -custommethod) m=${RV[j+1]} ;;
+            *:*) case "-method" in "${w%%:*}"*) m=${w#*:} ;; esac ;;
+            *) case "-method" in "$w"*) m=${RV[j+1]} ;; esac ;;
+          esac
+        fi ;;
+      -*x*)
+        p=${w#-}; p=${p%%x*}
+        case "$p" in *[!a-z]*) ;; *) m=${w#-"$p"x}; m=${m#=}; [ -n "$m" ] || m=${RV[j+1]} ;; esac ;;
+      delete) [ "$bare" = 1 ] && return 0 ;;
+    esac
+    case "$m" in delete|'$'*) return 0 ;; esac
+  done
+  return 1
+}
+rd_api() {   # NAME S E -> gh api, hub api or glab api
+  local j u
+  rd_method "$2" "$3" "$1" || return 0
+  for (( j = $2; j <= $3; j++ )); do
+    rd_isrepourl "${RV[j]}" && { rd_refuse api; return 0; }
+    rd_clean "${RV[j]}"; u=$RD_C
+    while [ "${u:0:1}" = / ]; do u=${u:1}; done
+    case "$1:$u" in
+      glab:projects/*|'?':projects/*) rd_segs "${u#projects/}" 1 && { rd_refuse api; return 0; } ;;
+      glab:*) ;;
+      *:repos/*) rd_segs "${u#repos/}" 2 && { rd_refuse api; return 0; } ;;
+      *:repositories/*) rd_segs "${u#repositories/}" 1 && { rd_refuse api; return 0; } ;;
+    esac
+  done
+}
+rd_http() {   # NAME S E -> an HTTP client
+  local j
+  for (( j = $2; j <= $3; j++ )); do
+    case "${RV[j]}" in *deleterepository*) rd_refuse graphql; return 0 ;; esac
+  done
+  rd_method "$2" "$3" "$1" || return 0
+  for (( j = $2; j <= $3; j++ )); do
+    rd_isrepourl "${RV[j]}" && { rd_refuse http; return 0; }
+  done
+}
+rd_clean() {   # WORD -> RD_C: an option name, the scheme, the query, the fragment and trailing slashes dropped
+  local u=$1
+  case "$u" in -*=*) u=${u#*=} ;; -*:*) [ "$mode" = ps ] && u=${u#*:} ;; esac
+  case "$u" in *://*) u=${u#*://} ;; esac
+  case "$u" in *'?'*) u=${u%%'?'*} ;; esac
+  case "$u" in *'#'*) u=${u%%'#'*} ;; esac
+  while :; do case "$u" in ?*/) u=${u%/} ;; *) break ;; esac; done
+  RD_C=$u
+}
+rd_segs() {   # PATH COUNT -> true when PATH is exactly COUNT segments, none empty; one segment that
+              # starts with $ is a whole OWNER/REPO when COUNT is 2
+  local IFS=/ a
+  case "$1" in ''|/*|*/|*//*) return 1 ;; esac
+  a=($1)
+  [ "${#a[@]}" = "$2" ] && return 0
+  [ "$2" = 2 ] && [ "${#a[@]}" = 1 ] && { [ "${1:0:1}" = '$' ] || [ "$1" = "{}" ]; } && return 0
+  return 1
+}
+rd_mark() {   # PATH MARK COUNT -> true when what follows MARK in PATH is COUNT segments
+  case "$1" in *"$2"*) rd_segs "${1#*"$2"}" "$3"; return ;; esac
+  return 1
+}
+rd_isrepourl() {   # WORD -> true when it names exactly one repository on a known forge API
+  local u r IFS
+  [ "${#1}" -le 2000 ] || return 1
+  case "$1" in *repos*|*repositor*|*projects*) ;; *) return 1 ;; esac
+  rd_clean "$1"; u=$RD_C
+  rd_mark "$u" api.github.com/repos/ 2 && return 0
+  rd_mark "$u" api.github.com/repositories/ 1 && return 0
+  rd_mark "$u" /api/v3/repos/ 2 && return 0
+  rd_mark "$u" /api/v3/repositories/ 1 && return 0
+  rd_mark "$u" /api/v4/projects/ 1 && return 0
+  rd_mark "$u" /2.0/repositories/ 2 && return 0
+  rd_mark "$u" /api/v1/repos/ 2 && return 0
+  rd_mark "$u" /_apis/git/repositories/ 1 && return 0
+  for r in /rest/api/1.0/projects/ /rest/api/latest/projects/; do
+    case "$u" in
+      *"$r"*)
+        r=${u#*"$r"}
+        case "$r" in */repos/*) rd_segs "${r%%/repos/*}" 1 && rd_segs "${r#*/repos/}" 1 && return 0 ;; esac ;;
+    esac
+  done
+  case "$u" in '$'*) rd_mark "$u" /repos/ 2 && return 0; rd_mark "$u" /projects/ 1 && return 0 ;; esac
+  return 1
+}
+# rd_loose TEXT -> code in another language (python, node, ruby, perl): refused when it runs a
+# forge CLI deletion, or names DELETE together with a repository URL.
+rd_loose() {
+  local u=$1 a k j m a0 a1 h run=0 c IFS
+  case "$u" in *deleterepository*|*repos.delete\(*) rd_refuse code; return 0 ;; esac
+  case "$u" in *get_repo*) case "$u" in *.delete\(*) rd_refuse code; return 0 ;; esac ;; esac
+  case "$u" in *subprocess*|*system*|*popen*|*exec*|*spawn*|*child_process*|*%x*|*qx*|*shell*|*check_output*|*check_call*|*.run\(*|*call\(*|*"$BQ"*|*open3*|*process.start*|*deno.command*) run=1 ;; esac
+  for c in '[' ']' '(' ')' '{' '}' , ';' + '"' = "$SQ" "$BQ" "$RD_NL"; do
+    case "$u" in *"$c"*) repl_char "$u" "$c" " "; u=$REPL_OUT ;; esac
+  done
+  IFS=$' \t\n\r'; a=($u); IFS=$' \t\n'
+  if [ "$run" = 1 ]; then
+    for (( k = 0; k < ${#a[@]}; k++ )); do
+      rd_head "${a[k]}"; h=$RD_C
+      case " $RD_FORGE " in *" $h "*) ;; *) continue ;; esac
+      m=0; a0=""; a1=""
+      for (( j = k + 1; j < ${#a[@]} && m < 2; j++ )); do
+        case "${a[j]}" in -*) continue ;; esac
+        m=$((m + 1)); if [ "$m" = 1 ]; then a0=${a[j]}; else a1=${a[j]}; fi
+      done
+      case "$a0:$a1" in repo:delete|repos:delete|project:delete|repo:rm|repos:rm) rd_refuse code; return 0 ;; esac
+      [ "$h" = hub ] && [ "$a0" = delete ] && { rd_refuse code; return 0; }
+    done
+  fi
+  case "$u" in *delete*) ;; *) return 0 ;; esac
+  for (( k = 0; k < ${#a[@]}; k++ )); do rd_isrepourl "${a[k]}" && { rd_refuse code; return 0; }; done
+}
+
+# rd_coarse -> the check for a command past the work budget: RD_BUDGET commands of it named a
+# deletion, a forge and a $, or the like, which no ordinary command does, so the rest of it is not
+# read word by word (in bash that would take seconds). It is refused when its text, every quote
+# character and backslash removed, holds the words of a deletion in order anywhere, quoted or not.
+rd_coarse() {
+  local u=$RD_FLAT m
+  RD_STOP=1
+  for m in "gh repo delete" "glab repo delete" "glab project delete" "hub delete" "tea repo" "az repos delete" \
+           "gt repo delete" "fj repo delete" "berg repo delete" "deleterepository" "repos.delete("; do
+    set -f; set -- $m
+    if in_order "$u" "$@"; then
+      case "$m" in "tea repo") in_order "$u" tea repo rm || in_order "$u" tea repo delete || continue ;; esac
+      set --; rd_refuse coarse; return 0
+    fi
+  done
+  set --
+  case "$u" in *delete*) ;; *) return 0 ;; esac
+  for m in api.github.com/repos/ api.github.com/repositories/ /api/v3/repos/ /api/v4/projects/ /2.0/repositories/ \
+           /api/v1/repos/ /_apis/git/repositories/ /rest/api/ " repos/" " /repos/" " projects/" " /projects/" "/repos/\$" "/projects/\$"; do
+    case "$u" in *"$m"*) rd_refuse coarse; return 0 ;; esac
+  done
+}
+
+# rd_run TEXT TOOL -> RD_SEGS: one "refuse" line when TEXT deletes a remote repository.
+rd_run() {
+  local t mode q RDD RDN=0 RDHQ RDSPLIT QT QM QD RDFK RDFV VARK VARV RD_C RD_SUBDATA RS_KIND RS_DATA RS_HAVEDATA
+  local RS_SCRIPT RS_SKIND RS_HDS budget=400000 RD_WORK=0 RD_BUDGET=400 RD_STOP=0 RD_FLAT
+  RD_SEGS=()
+  lower "$1"; t=$LOWER_OUT
+  # Every rule needs the word delete, tea with rm, or a part only known when the command runs ($
+  # or a backquote) with repo or project: a command with none of them is done here.
+  drop_char "$t" "$SQ"; drop_char "$DROP_OUT" '"'; drop_char "$DROP_OUT" "\\"; drop_char "$DROP_OUT" "$BQ"
+  case "$DROP_OUT" in
+    *delete*) ;;
+    *)
+      q=0
+      in_order "$DROP_OUT" tea rm && q=1
+      case "$t" in *'$'*|*"$BQ"*) case "$DROP_OUT" in *repo*|*project*) q=1 ;; esac ;; esac
+      [ "$q" = 1 ] || return 0
+      ;;
+  esac
+  repl_char "$DROP_OUT" "$NL" " "; RD_FLAT=$REPL_OUT
+  if [ "$2" = PowerShell ]; then mode=ps; else mode=sh; fi
+  QT=("$t"); QM=("$mode"); QD=(0)
+  for (( q = 0; q < ${#QT[@]}; q++ )); do
+    [ "${#RD_SEGS[@]}" -gt 0 ] || [ "$RD_STOP" = 1 ] && return 0
+    if [ "${QM[q]}" = loose ] || [ "${QD[q]}" -gt 8 ] || [ "$budget" -le 0 ]; then rd_loose "${QT[q]}"; continue; fi
+    budget=$((budget - ${#QT[q]}))
+    case "${QM[q]}" in
+      dq) rd_lex "${QT[q]}" sh Q "${QD[q]}" ;;
+      dqps) rd_lex "${QT[q]}" ps Q "${QD[q]}" ;;
+      *) rd_lex "${QT[q]}" "${QM[q]}" T "${QD[q]}" ;;
+    esac
+  done
+  return 0
+}
+rd_check() {  # VERDICT -> refuses when the parser found a repository deletion; returns otherwise
+  case "$1" in
+    refuse*) block "$RD_REASON" ;;
+  esac
+  return 0
+}
+rd_run "$CMD_ML" "$TOOL"
 for _rd_seg in "${RD_SEGS[@]}"; do
   rd_check "$_rd_seg"
 done

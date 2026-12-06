@@ -334,6 +334,26 @@ class WaitEventTests(unittest.TestCase):
         run("open", str(self.state), "--gate", "brief", "--kind", "decision")
         self.assertEqual(run("resolve", str(self.state), "--gate", "brief", "--choice", "b")[0], 0)
 
+    def test_a_plan_answer_is_one_of_the_buttons_the_page_was_started_with(self) -> None:
+        """6.0 re-check N10: the server records the --options of the page in the plan gate record,
+        and a typed answer is held to them as a click is: approve-stay on a page started with
+        --options approve-build,approve is refused and answers nothing; reject is always there."""
+        gate = self.state / "gate.json"
+        gate.write_text('{"id":"plan","kind":"plan","status":"open","v":2,"options":["approve-build","approve"]}\n',
+                        encoding="utf-8")
+        rc, lines, err = run("resolve", str(self.state), "--gate", "plan", "--choice", "approve-stay")
+        self.assertEqual((rc, lines), (2, []))
+        self.assertIn("approve-build, approve, reject", err)
+        self.assertFalse((self.state / "resolved-plan").exists(), "a refused choice answers nothing")
+        rc, lines, err = run("resolve", str(self.state), "--gate", "plan", "--choice", "approve-build")
+        self.assertEqual((rc, lines[0]["choice"]), (0, "approve-build"), err)
+        other = Path(self._tmp.name) / "other"
+        other.mkdir()
+        (other / "gate.json").write_text('{"id":"plan","kind":"plan","status":"open","v":1,"options":["approve"]}\n',
+                                         encoding="utf-8")
+        self.assertEqual(run("resolve", str(other), "--gate", "plan", "--choice", "approve-build")[0], 2)
+        self.assertEqual(run("resolve", str(other), "--gate", "plan", "--choice", "reject")[0], 0)
+
     def test_then_plan_is_recorded_by_open_resolve_and_the_reader(self) -> None:
         """A11: --then plan = the second button, "... and plan the tasks"."""
         rc, lines, err = run("open", str(self.state), "--gate", "brief", "--kind", "decision", "--then", "plan")

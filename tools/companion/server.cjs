@@ -281,8 +281,12 @@ function syncPlanGate() {
       } catch {}
     }
   }
-  if (!g || g.id !== "plan" || gateV !== cur) {
-    const rec = { id: "plan", kind: "plan", status: (g && gateV === cur && g.status === "paused") ? "paused" : "open", v: cur };
+  // The record also names the approve buttons of the page (--options): wait-event holds a typed
+  // answer to them, as the page holds a click.
+  const sameOptions = g && Array.isArray(g.options) && g.options.join(",") === PLAN_OPTIONS.join(",");
+  if (!g || g.id !== "plan" || gateV !== cur || !sameOptions) {
+    const rec = { id: "plan", kind: "plan", status: (g && gateV === cur && g.status === "paused") ? "paused" : "open", v: cur,
+                  options: PLAN_OPTIONS };
     try {
       const tmp = `${gateFile}.${process.pid}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(rec) + "\n", { mode: 0o600 });

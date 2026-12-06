@@ -297,7 +297,12 @@ function cmdResolve(args) {
   // The gate record says what kind of answer fits. A gate this folder does not describe takes any choice.
   const g = readJson(path.join(stateDir, "gate.json"));
   const kind = (g && g.id === gate) ? g.kind : (gate === "plan" ? "plan" : null);
-  const allowed = RESOLVE_CHOICES[kind];
+  let allowed = RESOLVE_CHOICES[kind];
+  // A plan page shows only the approve buttons it was started with (--options, kept in the gate
+  // record by the server): a typed answer is held to them, as a click is. reject is always there.
+  if (kind === "plan" && g && g.id === gate && Array.isArray(g.options)) {
+    allowed = g.options.filter((o) => typeof o === "string" && RESOLVE_CHOICES.plan.includes(o) && o !== "reject").concat("reject");
+  }
   if (allowed && !allowed.includes(choice)) fail(`--choice at ${kind === "plan" ? "the plan gate" : "an approve gate"} is one of: ${allowed.join(", ")}`);
   if (opt.then !== undefined && (opt.then !== "plan" || kind === "plan")) fail("--then takes the one value plan, at a decision or approve gate");
   const rec = { gate, type: "resolved", choice, text: clean(opt.text === undefined ? null : opt.text, MAX_TEXT, false), source, ts: new Date().toISOString() };

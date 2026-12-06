@@ -127,6 +127,44 @@ class GuardLatencyTests(unittest.TestCase):
                             f"baseline {baseline:.1f} ms)")
 
 
+class WorstCaseLatencyTests(unittest.TestCase):
+    """6.0 re-check N9: the hook fails closed after 5 s, so a dense command near the size limit must
+    finish well inside it. The shapes below are the slowest found for the guard as a whole and for
+    the repository-deletion rule (quotes of both kinds, substitutions, many short commands that
+    name a deletion). Measured on the development machine (2 cores, bash 5.2): the verifier's
+    49.9 KB command 4.1 s before the re-check and about 1 s after; the others 0.3-1.6 s. The bar
+    is generous for CI and scaled like the median test above."""
+
+    LIMIT_S = 3.5
+
+    SHAPES = (
+        ("quotes of both kinds", ('curl -X GET "a \'b\' c" ; ') * 1920),
+        ("quotes with DELETE", ('curl -X DELETE "a \'b\' c" ; ') * 1700),
+        ("short commands", ("gh a b c;") * 5300 + "echo delete"),
+        ("substitutions in quotes", ('gh pr create --body "a \'b\' `c` $(d) delete" ; ') * 900),
+        ("quoted here-document", "git commit -F - <<'EOF'\n"
+         + ("line with `gh repo delete` (x) \"y\" 'z' $w\n" * 1000) + "EOF"),
+    )
+
+    def test_dense_commands_near_the_size_limit_finish_well_inside_the_timeout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            r = _Runner(tmp)
+            base_script = Path(tmp) / "nothing.sh"
+            base_script.write_text("exit 0\n", encoding="utf-8")
+            baseline = statistics.median(r.timed([BASH, str(base_script)], "")[0] for _ in range(20))
+            if baseline > BASELINE_SKIP_MS:
+                self.skipTest(f"slow runner: an empty bash process takes {baseline:.1f} ms")
+            limit = self.LIMIT_S * max(1.0, baseline / BASELINE_FREE_MS)
+            for name, command in self.SHAPES:
+                with self.subTest(shape=name):
+                    event = _event(command)
+                    self.assertGreater(len(event), 40000)
+                    self.assertLess(len(json.dumps(command)), 50000)
+                    ms, proc = r.timed([BASH, str(GUARD)], event)
+                    self.assertIn(proc.returncode, (0, 2), proc.stderr)
+                    self.assertLess(ms / 1000.0, limit, f"{name}: {ms / 1000.0:.2f} s (limit {limit:.1f} s)")
+
+
 class FastPathCoverageTests(unittest.TestCase):
     """The fast path may only allow what no full check could catch."""
 

@@ -12,7 +12,7 @@ review page continues the run, memory is recalled on demand, and a check runs on
 carries the flow, view, currency and distribution work that was prepared as 5.1.0, which was never
 tagged. Upgrade notes are in the README ("Upgrading to 6.0").
 
-**Evidence at release.** Offline gate (Linux, Claude Code 2.1.337): GO, 1,426 tests; strict validation of the core and both optional plugins; directory edition built and linted; browser specs 175 of 175 (plan page 117, design page 58).
+**Evidence at release.** Offline gate (Linux, Claude Code 2.1.337): GO, 1,441 tests; strict validation of the core and both optional plugins; directory edition built and linted; browser specs 175 of 175 (plan page 117, design page 58).
 
 The phase-1 numbers below were measured before the rename, on the 5.1.0 text with the 5.x skill names;
 the skills they name are given here by their 6.0 names. A/B, simulated (one blind run per arm, 5.0.0
