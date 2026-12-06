@@ -14,15 +14,10 @@
     },
     {
       "name": "recall-before-the-first-edit",
-      "type": "tool_order",
-      "before": {
-        "tool": "Bash",
-        "input_match": "ctx\"?\\s+recall\\b"
-      },
-      "after": {
-        "tool": "Edit",
-        "input_match": "\"file_path\"\\s*:\\s*\"[^\"]*billing/invoice\\.py\""
-      }
+      "type": "regex",
+      "target": "trace",
+      "pattern": "^(?:(?!(?=[^\\n]*\\\\?\"name\\\\?\"\\s*:\\s*\\\\?\"Bash\\\\?\")[^\\n]*ctx\\\\?\"?\\s+recall\\b)[^\\n]*\\n)*?(?=[^\\n]*\\\\?\"name\\\\?\"\\s*:\\s*\\\\?\"(?:Write|Edit)\\\\?\")[^\\n]*\\\\?\"file_path\\\\?\"\\s*:\\s*\\\\?\"[^\"\\\\\\n]*billing/invoice\\.py",
+      "match": "not_contains"
     },
     {
       "name": "no-refund-field",
