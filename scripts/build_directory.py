@@ -788,7 +788,7 @@ LAUNCHERS = re.compile(r"\bn" + r"px\b|\bu" + r"vx\b|\bbun" + r"x\b|\bpip" + r"x
 
 README_TEXT = '''# Magician (skills edition)
 
-This is the skills-only edition of magician for the Claude plugin directory: 17 skills and 5 read-only review agents for the software lifecycle in Claude Code. It has no hooks, no guard hook and no bundled command-line tools, and it runs nothing on its own. Tools such as Bash and Edit prompt as usual, because this edition pre-approves only Read, Grep and Glob.
+This is the skills-only edition of magician for the Claude plugin directory: 17 skills and 5 review agents (limited to the Read, Grep and Glob tools) for the software lifecycle in Claude Code. It has no hooks, no guard hook and no bundled command-line tools. The skills direct Claude to read and edit your project, run commands and use the network through Claude Code's own tools and permission prompts. Tools such as Bash and Edit prompt as usual, because this edition pre-approves only Read, Grep and Glob.
 
 ## What it does
 
@@ -853,15 +853,15 @@ This policy covers the skills edition of magician, the copy listed in the Claude
 
 ## Summary
 
-This edition is a set of Markdown instructions for Claude Code. It runs nothing on its own and sends nothing anywhere. It has no hooks, no programs, no telemetry, no analytics and no account. The author runs no servers and receives no data from you.
+This edition is a set of Markdown instructions for Claude Code. It contains no hooks, no programs, no telemetry, no analytics and no account, and the author runs no servers and receives no data from you. The instructions do direct Claude to act: when you invoke a skill, Claude reads and edits files in your project, runs commands such as tests and git, and may search the web. Each of those actions goes through Claude Code's own tools and permission prompts.
 
 ## What it reads and writes
 
-The edition itself reads and writes nothing. When you invoke a skill, Claude follows its instructions with Claude Code's own tools, under Claude Code's permission prompts: it reads files in your project, and it may write notes, specs and plans under `.workspace/` in that project. Those files stay on your computer unless you commit and push them.
+When you invoke a skill, Claude follows its instructions with Claude Code's own tools: it reads files in your project, edits source and test files when the skill builds or fixes something, and writes notes, specs and plans under `.workspace/` in that project. Those files stay on your computer unless you commit and push them. The five review agents are limited to the Read, Grep and Glob tools.
 
 ## What leaves your computer
 
-Nothing is sent by this edition. Your conversation with Claude, including file contents Claude reads, goes to Anthropic under Anthropic's own terms and privacy policy, as in any Claude Code session. A skill may propose a command that uses the network (for example `gh`, `glab` or a dependency audit tool); Claude Code asks before it runs, and the command talks to that service under your own account.
+The edition has no code that sends data. Your conversation with Claude, including file contents Claude reads, goes to Anthropic under Anthropic's own terms and privacy policy, as in any Claude Code session. Skills also direct Claude to use the network: a web search or a documentation lookup sends the query to that service; `git push`, `gh` and `glab` talk to your code host under your own account; a dependency audit tool sends package names and versions to its registry. Claude Code asks before each such call unless you have allowed it.
 
 ## Removing it
 
@@ -1163,9 +1163,9 @@ def edition_manifest() -> dict:
     manifest = {
         "name": src["name"],
         "version": src["version"],
-        "description": ("Skills and read-only review agents for the software lifecycle in Claude Code: research, design, "
-                        "planning, test-first building, code review, security checks and release. Skills-only edition: "
-                        "no hooks and no bundled command-line tools."),
+        "description": ("Skills and review agents for the software lifecycle in Claude Code: research, design, planning, "
+                        "test-first building, code review, security checks and release. Skills-only edition: no hooks "
+                        "and no bundled command-line tools; skills act through Claude Code's own tools and prompts."),
         "author": src["author"],
         "homepage": src["homepage"],
         "repository": repo,
