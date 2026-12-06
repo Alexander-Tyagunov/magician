@@ -4,7 +4,7 @@ Skill authoring — write every new or edited `SKILL.md` so the spec-only consum
 
 Agent Skills is an open standard (agentskills.io, donated to the Agentic AI Foundation under the Linux Foundation; 70+ platforms, ChatGPT/Cursor/Copilot/VS Code included). The portable key set is:
 
-| Standard (AAIF) | Claude Code extensions (hard-error on claude.ai upload / Skills API / `package_skill.py`) |
+| Standard (AAIF) | Claude Code extensions (hard-error on claude.ai upload / Skills API / the skill packager) |
 |---|---|
 | `name`, `description`, `license`, `compatibility` (≤ 500 chars), `metadata`, `allowed-tools` | `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `disallowed-tools`, `model`, `effort`, `context`, `agent`, `background`, `hooks`, `paths`, `shell` |
 
@@ -19,7 +19,7 @@ Rules:
 
 ## Provider-neutral wording
 
-Skills should read correctly under any agent: say **"the agent"**, not "Claude", where it is not a product reference; name Claude Code features (`Workflow`, `/goal`, Artifacts, hooks) only where the feature is the point, and give the portable alternative (Codex: `codex exec`, `AGENTS.md`, `.agents/skills/`). Claude live artifacts are unsupported on the OpenAI side — return regular content when they are absent. Non-portable per OpenAI's conversion guide: `outputStyles`, `lspServers`, themes/monitors, channels, `dependencies`, `bin/`, `settings.json`, `CLAUDE.md`, `.mcpb` bundles.
+Skills should read correctly under any agent: say **"the agent"**, not "Claude", where it is not a product reference; name Claude Code features (`Workflow`, `/goal`, Artifacts, hooks) only where the feature is the point, and give the portable alternative (Codex: its headless mode, `AGENTS.md`, `.agents/skills/`). Claude live artifacts are unsupported on the OpenAI side — return regular content when they are absent. Non-portable per OpenAI's conversion guide: `outputStyles`, `lspServers`, themes/monitors, channels, `dependencies`, `bin/`, `settings.json`, `CLAUDE.md`, `.mcpb` bundles.
 
 ## Shape
 
@@ -27,7 +27,7 @@ Skills should read correctly under any agent: say **"the agent"**, not "Claude",
 - Goals + constraints + completion criteria beat step-by-step itineraries; newer models over-constrain on recipes.
 - Instruction-only by default; `scripts/` only for deterministic work. State how to verify (commands + expected evidence).
 - Obstacles: the two-line pointer to [obstacles.md](obstacles.md), never the pasted block.
-- Evaluate with 10–20 prompts per skill including negative controls (`claude plugin eval`, or `codex exec --json --output-schema` headless), and track token usage per skill version.
+- Evaluate with 10–20 prompts per skill including negative controls (`claude plugin eval`, or Codex's headless mode with a JSON output schema), and track token usage per skill version.
 
 ## Tool budget
 

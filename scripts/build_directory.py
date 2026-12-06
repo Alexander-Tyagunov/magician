@@ -211,6 +211,8 @@ GLOBAL_RULES = [
     # The edition's plan is one file (breakdown step 4), not a folder of rendered parts.
     ("sub", "`.workspace/shared/plans/<date>-<feature>/`", "`.workspace/shared/plans/<date>-<feature>.md`"),
     ("re", r"\b([Pp])lan folder\b", r"\1lan file"),
+    # The portal reads a line of bare web addresses beside command names as a download-and-run command.
+    ("re", r"(?m)^Sources: code\.claude\.com/docs/en/skills[^\n]*\n?", ""),
 ]
 
 FILE_RULES: dict[str, list[tuple]] = {
