@@ -433,7 +433,11 @@ check_evals() {
     echo "the judge model must not be the evaluated model (both are ${EVAL_MODEL})"; return 1
   fi
   read -r -a allow <<< "${MAGICIAN_EVAL_ALLOW_TOOLS:-Bash Edit Write}"
-  eval_cmd=(claude plugin eval "$ROOT" --trust-plugin --json "$EVAL_JSON" --threshold "$THRESHOLD"
+  # The CLI compares a float score with no tolerance: 2 of 3 passing gave 0.7999999999999999 and failed
+  # a 0.8 threshold that flip.py (tolerance 1e-9) accepts. The CLI gets the threshold less that tolerance.
+  local cli_threshold
+  cli_threshold=$(awk -v t="$THRESHOLD" 'BEGIN { printf "%.9f", t - 0.000000001 }')
+  eval_cmd=(claude plugin eval "$ROOT" --trust-plugin --json "$EVAL_JSON" --threshold "$cli_threshold"
             --no-publish --max-cost-usd "${MAGICIAN_EVAL_MAX_COST:-20}" --ablation "$ablation" --scaffold)
   eval_cmd+=(--model "$EVAL_MODEL" --judge-model "$JUDGE_MODEL")
   # MAGICIAN_EVAL_KEEP_TEMP=1 keeps each run's scaffold and trace, to read a failed run's last message.

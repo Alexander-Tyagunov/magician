@@ -281,12 +281,17 @@ and a project that magician worked in before shows one notice at its first 6.0 s
 
 ### Not verified here
 
-- **Paid evals are incomplete.** 6 of 19 cases ran, on the phase-1 commit with `claude-opus-5-5`,
-  before the 20 USD cost cap stopped the run: all six passed with the plugin and none flipped. A later
-  run on the rename commit showed `medium-feature-within-gate-budget` failing its judged graders and
-  `large-plan-fans-out` at 2 of 3, on elided evidence; both cases were rewritten for this release and
-  have not been run since. The four new cases and the rewritten destructive-command case have never
-  been run. `evals/results/last.json` is not a 6.0 baseline.
+- **Paid evals: what ran and what they do not show.** On macOS with `claude-sonnet-5-5` (plugin arm
+  only, 35.02 USD in total over the last runs), 18 of the 23 cases that carry the `v6` tag or were run
+  singly pass 3 of 3. Not passing: `recall-before-design-decision` 2 of 3, `resume-continues-without-asking`
+  2 of 3, `medium-feature-within-gate-budget` 0 of 3 (every run sized the task as S, so no spec was
+  written; the case or the triage rule needs a decision), `repeated-correction-yields-one-proposal`
+  0 of 3. The last three had never loaded before the final day (invalid YAML frontmatter) and ran
+  once. Two causes are in the eval environment, not measured in real sessions: the eval sandbox refuses
+  to execute the tool launchers (`ctx`, `run-state` and the rest answer "Operation not permitted", and
+  the runs did not fall back to the full path), and the macOS `git` shim cannot write its cache there.
+  So recall through `ctx` and the learning signal are unproven by evals. No baseline was written:
+  `evals/results/last.json` is not a 6.0 baseline.
 - **The Atlassian plugin and the CLI endpoint changes were never run against a live site.** The Cloud
   request shapes rest on Atlassian's published reference. Whether Claude Code starts the plugin's
   server with unset options is not known (the sandbox skips plugin MCP servers).
