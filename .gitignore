@@ -40,5 +40,7 @@ __pycache__/
 # The Codex package is generated and committed on the `codex-plugin` branch only
 /plugins/
 
-# Codex package built by scripts/build-codex.sh (default output dist/codex/)
+# Generated packages: the Codex package (scripts/build-codex.sh, dist/codex/) and the directory
+# edition (scripts/build-directory.sh, dist/directory/). The edition is published as the root of the
+# `claude-directory` branch and is never committed on main.
 /dist/

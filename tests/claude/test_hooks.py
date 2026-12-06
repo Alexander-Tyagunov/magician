@@ -67,16 +67,18 @@ EXPECTED_WIRING = {
                                     ("ste-lint-hook.sh", {"async": False, "timeout": 10})])],
     "PreCompact": [("auto|manual", [("pre-compact.sh", {"timeout": 10})])],
     "SubagentStop": [("^magician:", [("subagent-stop.sh", {"timeout": 10})])],
-    "PreModelSwitch": [(None, [("pre-model-switch.sh", {"timeout": 10})])],
+    # No PreModelSwitch entry: that event does not run for a switch Claude Code makes on its own
+    # (an automatic fallback), which was the only case the 5.0 hook was written for (C2).
     "PostModelSwitch": [(None, [("post-model-switch.sh", {"timeout": 10})])],
     "Notification": [("agent_completed|agent_needs_input|plugin_notification", [("notify.sh", {})])],
     "Stop": [(None, [("chronicle-stop.sh", {"async": True})])],
-    "StopFailure": [("max_output_tokens", [("stop-failure.sh", {"timeout": 10})])],
+    # No StopFailure entry: that event ignores everything a hook prints except terminalSequence,
+    # so the 5.0 hook's one-line message was never shown (final review U3).
 }
 
 REMOVED_SCRIPTS = ("access-tracker.sh", "agent-lifecycle.sh", "worktree-init.sh",
-                   "jira-mcp-nudge.sh", "kg-nudge.sh")
-REMOVED_EVENTS = ("SubagentStart", "WorktreeCreate")
+                   "jira-mcp-nudge.sh", "kg-nudge.sh", "pre-model-switch.sh", "stop-failure.sh")
+REMOVED_EVENTS = ("SubagentStart", "WorktreeCreate", "PreModelSwitch", "StopFailure")
 
 ALLOWED_HOOK_KEYS = {"type", "command", "timeout", "async", "onFailure"}
 
@@ -105,9 +107,11 @@ class HookWiringTests(unittest.TestCase):
                     yield event, group, hook
 
     def test_hooks_file_is_well_formed(self) -> None:
-        # `modules` (the experimental mods hooks module, tests/claude/test_mods.py) is the one other key.
-        self.assertLessEqual(set(self.config), {"hooks", "modules"})
-        self.assertIn("hooks", self.config)
+        # `hooks` is the only key. The core plugin loads no mod: a `modules` key here would load
+        # in-process code for every user (C4, D14). The optional HUD plugin has its own hooks.json.
+        self.assertEqual(set(self.config), {"hooks"})
+        self.assertNotIn("modules", self.config)
+        self.assertNotIn("..", HOOKS.read_text(encoding="utf-8"), "no hook path may climb out of the plugin")
         self.assertIsInstance(self.config["hooks"], dict)
         self.assertTrue(self.config["hooks"], "no hooks declared")
 
@@ -223,10 +227,8 @@ class HookWiringTests(unittest.TestCase):
         self.assertTrue(re.search(hooks["SubagentStop"][0]["matcher"], "magician:reviewer"))
         self.assertIsNone(re.search(hooks["SubagentStop"][0]["matcher"], "reviewer"))
         self.assertIsNone(re.search(hooks["SubagentStop"][0]["matcher"], "other:magician:x"))
-        # StopFailure matchers are a fixed list; context_overflow is not one of them.
-        self.assertEqual(hooks["StopFailure"][0]["matcher"], "max_output_tokens")
-        for event in ("PreModelSwitch", "PostModelSwitch"):
-            self.assertNotIn("matcher", hooks[event][0], f"{event} fires for every target model")
+        self.assertNotIn("StopFailure", hooks, "a StopFailure hook's output is ignored, so none is wired")
+        self.assertNotIn("matcher", hooks["PostModelSwitch"][0], "PostModelSwitch fires for every target model")
 
     def test_env_file_writers_have_a_short_timeout(self) -> None:
         for script in ("userconfig-env.sh", "tools-path.sh"):
@@ -263,8 +265,8 @@ class MonitorWiringTests(unittest.TestCase):
 
     def test_ci_watch_starts_with_the_deploy_skill(self) -> None:
         (mon,) = [m for m in self.monitors if m["name"] == "ci-watch"]
-        self.assertEqual(mon["when"], "on-skill-invoke:deploy")
-        self.assertTrue((ROOT / "skills" / "deploy" / "SKILL.md").is_file())
+        self.assertEqual(mon["when"], "on-skill-invoke:ci-pipeline")
+        self.assertTrue((ROOT / "skills" / "ci-pipeline" / "SKILL.md").is_file())
         desc = mon["description"]
         self.assertIn("current branch", desc)
         self.assertNotRegex(desc.lower(), r"\bpings? claude\b")

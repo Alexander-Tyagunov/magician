@@ -181,7 +181,7 @@ class GuardrailsTests(unittest.TestCase):
     def test_no_hardcoded_secrets_in_shipped_surface(self) -> None:
         """Leak scan as a gate: no shipped file may contain a literal credential. A distributed plugin
         that carries a real token hands every downstream team the maintainer's keys. The scan covers
-        every tracked text file outside tests/ (lore, monitors, the conjure JS and HTML included);
+        every tracked text file outside tests/ (lore, monitors, the spec JS and HTML included);
         `.claude-plugin` is part of it, so a token pasted into a userConfig default fails here."""
         for path in shipped_text_files():
             try:
@@ -231,11 +231,11 @@ class GuardrailsTests(unittest.TestCase):
 
     def test_scan_scope_is_every_tracked_text_file(self) -> None:
         """The two scans above read the file list from git, not from a list of dirs: a fixed list once
-        missed lore/, monitors/ and the conjure JS and HTML helpers. tests/ stays out, binary files
+        missed lore/, monitors/ and the spec JS and HTML helpers. tests/ stays out, binary files
         are skipped, and the no-git walk finds at least every file git tracks."""
         scanned = {p.relative_to(ROOT).as_posix() for p in shipped_text_files()}
         for rel in ("README.md", "lore/python.md", "monitors/monitors.json",
-                    "tools/companion/helper.js", "skills/conjure/scripts/server.cjs",
+                    "tools/companion/helper.js", "skills/spec/scripts/server.cjs",
                     "tools/companion/server.cjs", "tools/companion/frame-template.html"):
             if (ROOT / rel).is_file():
                 with self.subTest(file=rel):

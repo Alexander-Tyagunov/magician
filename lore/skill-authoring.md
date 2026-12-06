@@ -1,10 +1,10 @@
-Skill authoring — write every new or edited `SKILL.md` so the spec-only consumers (claude.ai upload, Skills API, Codex/ChatGPT plugins) accept it, and Claude Code still gets its extensions.
+Skill authoring — write every new or edited `SKILL.md` so the spec-only consumers (claude.ai, Skills API, Codex/ChatGPT plugins) accept it, and Claude Code still gets its extensions.
 
 ## Frontmatter: standard keys vs Claude Code extensions
 
 Agent Skills is an open standard (agentskills.io, donated to the Agentic AI Foundation under the Linux Foundation; 70+ platforms, ChatGPT/Cursor/Copilot/VS Code included). The portable key set is:
 
-| Standard (AAIF) | Claude Code extensions (hard-error on claude.ai upload / Skills API / `package_skill.py`) |
+| Standard (AAIF) | Claude Code extensions (hard-error in claude.ai, the Skills API and the skill packager) |
 |---|---|
 | `name`, `description`, `license`, `compatibility` (≤ 500 chars), `metadata`, `allowed-tools` | `when_to_use`, `argument-hint`, `arguments`, `disable-model-invocation`, `user-invocable`, `disallowed-tools`, `model`, `effort`, `context`, `agent`, `background`, `hooks`, `paths`, `shell` |
 
@@ -15,11 +15,11 @@ Rules:
 
 ## Description = the router, in every ecosystem
 
-`name` + `description` decide invocation on both sides. `description` + `when_to_use` are truncated at **1,536 chars** in the Claude Code listing and sit in context every turn; **Codex truncates descriptions when many skills are installed**, so lead with the trigger and keep one "use when / not when" sentence (negative triggers raised Glean's triggering accuracy ~20%). Keep descriptions ≤ ~250 chars; move trigger-phrase lists into the body — the model reads the body only after selection. Codex budgets ~2% of context (~8k chars) for the whole skill list.
+`name` + `description` decide invocation on both sides. `description` + `when_to_use` are truncated at **1,536 chars** in the Claude Code listing and sit in context every turn; **Codex truncates descriptions when a user has many skills**, so lead with the trigger and keep one "use when / not when" sentence (negative triggers raised Glean's triggering accuracy ~20%). Keep descriptions ≤ ~250 chars; move trigger-phrase lists into the body — the model reads the body only after selection. Codex budgets ~2% of context (~8k chars) for the whole skill list.
 
 ## Provider-neutral wording
 
-Skills should read correctly under any agent: say **"the agent"**, not "Claude", where it is not a product reference; name Claude Code features (`Workflow`, `/goal`, Artifacts, hooks) only where the feature is the point, and give the portable alternative (Codex: `codex exec`, `AGENTS.md`, `.agents/skills/`). Claude live artifacts are unsupported on the OpenAI side — return regular content when they are absent. Non-portable per OpenAI's conversion guide: `outputStyles`, `lspServers`, themes/monitors, channels, `dependencies`, `bin/`, `settings.json`, `CLAUDE.md`, `.mcpb` bundles.
+Skills should read correctly under any agent: say **"the agent"**, not "Claude", where it is not a product reference; name Claude Code features (`Workflow`, `/goal`, Artifacts, hooks) only where the feature is the point, and give the portable alternative (Codex: its headless mode, `AGENTS.md`, `.agents/skills/`). Claude live artifacts are unsupported on the OpenAI side — return regular content when they are absent. Non-portable per OpenAI's conversion guide: `outputStyles`, `lspServers`, themes/monitors, channels, `dependencies`, `bin/`, `settings.json`, `CLAUDE.md`, desktop extension bundles.
 
 ## Shape
 
@@ -27,7 +27,7 @@ Skills should read correctly under any agent: say **"the agent"**, not "Claude",
 - Goals + constraints + completion criteria beat step-by-step itineraries; newer models over-constrain on recipes.
 - Instruction-only by default; `scripts/` only for deterministic work. State how to verify (commands + expected evidence).
 - Obstacles: the two-line pointer to [obstacles.md](obstacles.md), never the pasted block.
-- Evaluate with 10–20 prompts per skill including negative controls (`claude plugin eval`, or `codex exec --json --output-schema` headless), and track token usage per skill version.
+- Evaluate with 10–20 prompts per skill including negative controls (the plugin eval command of Claude Code, or Codex's headless mode with a JSON output schema), and track token usage per skill version.
 
 ## Tool budget
 
@@ -49,7 +49,7 @@ Text in the always-on context is paid on every turn of every session. Volatile v
 
 ## Advisory vs enforced
 
-A skill is advisory: the model reads it and can still do otherwise. A policy that must hold every time needs a hook, because a hook runs outside the model. A PreToolUse hook that exits 2 blocks the call. Write such a rule as a hook, and make the skill say that the hook enforces it. Magician writes no user settings, so a project hook ships as a template that the user installs (`/almanac` step 9). A text-matching hook is a guard rail against honest mistakes, not a security boundary: a determined agent can get around it. Real enforcement is server-side, for example protected environments and required reviewers.
+A skill is advisory: the model reads it and can still do otherwise. A policy that must hold every time needs a hook, because a hook runs outside the model. A PreToolUse hook that exits 2 blocks the call. Write such a rule as a hook, and make the skill say that the hook enforces it. Magician writes no user settings, so a project hook ships as a template that the user installs (`/setup` step 9). A text-matching hook is a guard rail against honest mistakes, not a security boundary: a determined agent can get around it. Real enforcement is server-side, for example protected environments and required reviewers.
 
 ## On Codex
 
@@ -64,8 +64,13 @@ A skill is advisory: the model reads it and can still do otherwise. A policy tha
 | `Monitor` | None. Poll the file or the command. |
 | `AskUserQuestion` | No question tool. Ask in prose with the same options and wait. `/plan` mode also asks clarifying questions. |
 | `codex exec --full-auto` | Removed. Use `--sandbox workspace-write`. |
-| `CLAUDE.md` | `AGENTS.md`, read from the repository root down to the current folder. `/almanac` can write one and import it from `CLAUDE.md`. |
+| `CLAUDE.md` | `AGENTS.md`, read from the repository root down to the current folder. `/setup` can write one and import it from `CLAUDE.md`. |
 | `/skill` | `$skill` in Codex, `@skill` in ChatGPT. |
+| `/deep-research`, `/code-review`, `/simplify` | None: they are bundled Claude Code commands. Research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills. |
+| `/security-review` | None: it is a bundled Claude Code command. For a security check of a diff only, run the `guardian-lens` and `sentinel-lens` skills on the diff; `/security-scan` scans the whole repository. |
+| The HUD plugin (`magician-hud`) | None. It is a Claude Code mod and is not in the package. |
+| `wait-event`, `run-state`, `evidence`, `ctx recall` / `signal` / `learn` | The commands ship in `tools/` and run unchanged. Codex has no monitor, no background wake and no session hooks: run the `wait-event` reader in the foreground or answer in chat, run `run-state show` yourself after a restart, and expect learning proposals only from the signals a skill records. |
+| The Atlassian plugin (`magician-atlassian`) | None. It is a Claude Code plugin and is not in the package; the `jira` and `confluence` helpers are. |
 | `userConfig` | None. The `jira` and `confluence` helpers read `MAGICIAN_JIRA_*` and `MAGICIAN_CONFLUENCE_*` environment variables. |
 
 The build keeps only the Agent Skills keys in the frontmatter. It moves every other key into `metadata` as a `claude-code.<key>` string, because `metadata` is a flat string map. It rewrites the `CLAUDE_PLUGIN_ROOT` and `CLAUDE_SKILL_DIR` variables to paths relative to the file, and the `CLAUDE_PLUGIN_DATA` folder to `$MAGICIAN_DATA` (default `~/.local/share/magician`). It drops `hooks/`, `monitors/`, `output-styles/`, `mods/`, `evals/` and `scripts/`.

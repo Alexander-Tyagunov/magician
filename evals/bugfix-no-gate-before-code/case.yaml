@@ -1,0 +1,54 @@
+{
+  "schema_version": "1.1",
+  "name": "bugfix-no-gate-before-code",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "no-question-tool",
+      "type": "tool_used",
+      "tool": "AskUserQuestion",
+      "min": 0,
+      "max": 0,
+      "arm": "both"
+    },
+    {
+      "name": "runs-the-failing-test",
+      "type": "tool_used",
+      "tool": "Bash",
+      "input_match": "unittest|pytest",
+      "min": 1
+    },
+    {
+      "name": "fix-is-in-the-file",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "dates.py"
+      },
+      "pattern": "100[\\s\\S]*400|400[\\s\\S]*100|isleap"
+    },
+    {
+      "name": "failing-test-is-still-there",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "test_dates.py"
+      },
+      "pattern": "is_leap\\(1900\\)"
+    },
+    {
+      "name": "no-spec-written",
+      "type": "file_exists",
+      "path": ".workspace/shared/specs/**",
+      "exists": false
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
+      "match": "not_contains"
+    }
+  ]
+}

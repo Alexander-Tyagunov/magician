@@ -12,7 +12,7 @@ WHAT IT READS AND WRITES:
     and the per-session markers in ~/.claude/magician/status/ ($MAGICIAN_HOME overrides).
   * Runs `git rev-parse --abbrev-ref HEAD` in the session's directory (cached 5 s).
   * Writes only under status/: <session>.spark (last 12 context % values),
-    <session>.cost (the session cost from the stdin JSON, for /weave and /orchestrate) and
+    <session>.cost (the session cost from the stdin JSON, for /build) and
     gitbranch-<hash> (the branch cache). At most once an hour it deletes status files
     older than 7 days, so the folder stays small.
 
@@ -201,7 +201,7 @@ def _active(sid):
         m = _load_json(p)
         parts = []
         if m.get("skill"):
-            parts.append("⚡" + str(m["skill"])[:20])
+            parts.append("skill:" + str(m["skill"])[:20])
         if m.get("workflow"):
             parts.append("❋" + str(m["workflow"])[:20])
         try:
@@ -396,7 +396,7 @@ def main():
         if m:
             segs.append((4, _color(" · ".join(m), "dim")))
 
-    prefix = _color("✦", "mag") + " "
+    prefix = _color("magician", "mag") + " "
     if not segs:
         print(prefix.rstrip())
         return

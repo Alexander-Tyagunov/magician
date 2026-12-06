@@ -12,8 +12,8 @@ The output DIR (default dist/codex/magician) holds a portable Agent Plugins pack
   README.md, LICENSE
 and DIR/../.agents/plugins/marketplace.json lists it for `codex plugin marketplace add`.
 
-Dropped: hooks/, monitors/, output-styles/, mods/, .claude-plugin/, tests/, evals/, scripts/, userConfig,
-and the Claude Code-only status line (skills/statusline, tools/magician-statusline, tools/magician-ui:
+Dropped: hooks/, monitors/, output-styles/, mods/, extras/ (the optional HUD and Atlassian plugins), .claude-plugin/, tests/, evals/, scripts/, userConfig,
+and the Claude Code-only status line (skills/status-bar, tools/magician-statusline, tools/magician-ui:
 they wire Claude Code's `statusLine` setting and the session-start hooks, which Codex does not have).
 Codex-only text rewrites (the source files stay as they are, since Claude Code has the guard, the
 transcripts and the plugin variables): see CODEX_TEXT_REWRITES, CODEX_FILE_NOTES and CLAUDE_VAR_RE.
@@ -40,11 +40,11 @@ AAIF_KEYS = ("name", "description", "license", "compatibility", "metadata", "all
 DESC_MAX = 1024          # Agent Skills spec limit for `description`
 COMPAT_MAX = 500         # Agent Skills spec limit for `compatibility`
 META_PREFIX = "claude-code."   # metadata is a flat string->string map, so extension keys get a prefix
-DROPPED_DIRS = ("hooks", "monitors", "output-styles", "mods", ".claude-plugin", "tests", "evals",
+DROPPED_DIRS = ("hooks", "monitors", "output-styles", "mods", "extras", ".claude-plugin", "tests", "evals",
                 "scripts", "agents", "commands", ".codex-plugin")
 OUTPUT_MARKER = "plugin.json"
 # Claude Code-only parts that do not work on Codex and are left out of the package (README says so).
-EXCLUDED_SKILLS = ("statusline",)
+EXCLUDED_SKILLS = ("status-bar",)
 EXCLUDED_TOOLS = ("magician-statusline", "magician-ui")
 # The Agent Plugins manifest schema, as OpenAI's "Package your plugin" guide
 # (https://developers.openai.com/plugins/build/plugins) gives it in its plugin.json example.
@@ -55,13 +55,13 @@ CLAUDE_VAR_RE = re.compile(r"\$\{?CLAUDE_[A-Z_]+")
 # Codex-only rewrites of one exact passage in one generated file: (output path, old, new). A rewrite
 # whose old text is missing fails the build, so a source edit cannot silently bring the claim back.
 CODEX_TEXT_REWRITES = [
-    ("skills/sentinel/SKILL.md",
+    ("skills/security-scan/SKILL.md",
      "Independent of any scan, magician ships a `PreToolUse(Bash|PowerShell)` hook, `scripts/destructive-guard.sh` "
      "(self-contained plain bash — no other interpreter), that **unconditionally blocks catastrophic commands**:",
      "On Claude Code, magician also ships a `PreToolUse(Bash|PowerShell)` hook, the destructive guard, that blocks "
      "catastrophic commands; this Codex package ships no hooks, so nothing here blocks them, and they are the "
      "commands never to run:"),
-    ("skills/chronicle/SKILL.md",
+    ("skills/remember/SKILL.md",
      "The path is this session's transcript: Glob `*/${CLAUDE_SESSION_ID}.jsonl` under `~/.claude/projects/`.",
      "The path is this session's transcript. On Codex there is none: session transcripts are Claude Code only, "
      "so say that the context % is not available here and report only the learnings count."),
@@ -103,6 +103,28 @@ MAPPINGS = [
     ("userconfig", r"/plugin configure|userConfig|user_config",
      "Plugin options: Codex has no plugin options; set `MAGICIAN_JIRA_BASE_URL`, `MAGICIAN_JIRA_EMAIL`, `MAGICIAN_JIRA_API_TOKEN`, "
      "`MAGICIAN_CONFLUENCE_BASE_URL`, `MAGICIAN_CONFLUENCE_EMAIL`, `MAGICIAN_CONFLUENCE_API_TOKEN` in the environment Codex starts from."),
+]
+MAPPINGS += [
+    ("bundled-commands", r"(?<![\w/.-])/(?:deep-research|code-review|simplify)\b",
+     "`/deep-research`, `/code-review`, `/simplify`: bundled Claude Code commands that Codex does not have; "
+     "research with Codex's own web search, and review with the `reviewer-lens` and `simplifier-lens` skills."),
+    ("security-review", r"(?<![\w/.-])/security-review\b",
+     "`/security-review`: a bundled Claude Code command that Codex does not have; for a diff-only security check run "
+     "the `guardian-lens` and `sentinel-lens` skills on the diff, and keep the security scan for the whole codebase."),
+    ("hud", r"magician-hud|\bHUD plugin\b",
+     "The HUD plugin (`magician-hud`) is a Claude Code mod and is not part of this package."),
+    # 6.0 tools. They ship in tools/ and run unchanged; what Codex lacks is the hook or monitor around them.
+    ("page-gate", r"wait-event|gate-watch",
+     "Browser gate (`wait-event`): the reader ships and runs, but Codex has no monitor and no background wake; run the "
+     "reader in the foreground, or take the answer in chat and record it with `wait-event resolve`."),
+    ("run-state", r"run-state",
+     "`run-state`: runs unchanged. No session-start hook names an open run on Codex, so run `run-state show` yourself "
+     "after a restart."),
+    ("evidence", r"`evidence (?:check|record)",
+     "`evidence`: runs unchanged (`../../tools/evidence` when it is not on PATH)."),
+    ("memory", r"ctx (?:recall|signal|learn line|memory)",
+     "Memory and learning (`ctx recall`, `ctx memory`, `ctx signal`, `ctx learn`): the commands run unchanged. The hooks "
+     "that count sessions and blocked runs do not run on Codex, so a proposal rests only on the signals a skill records."),
 ]
 MAPPING_IDS = [m[0] for m in MAPPINGS]
 
@@ -597,7 +619,7 @@ def build(out: Path) -> dict:
                     "capabilities": ["Interactive", "Read", "Write"],
                     "defaultPrompt": prompts,
                 },
-                "onboardingSkill": "./skills/almanac/SKILL.md",
+                "onboardingSkill": "./skills/setup/SKILL.md",
             }
         },
     }
@@ -642,7 +664,7 @@ Generated from the magician {manifest['version']} source tree by `scripts/build-
 - No hooks, monitors, output styles or plugin options, so no destructive guard: on Codex, rely on its
   sandbox and approval policy. Each skill ends with an "On Codex" section that maps the Claude Code
   features it names.
-- Left out because they only work in Claude Code: the `statusline` skill and its `magician-statusline`
+- Left out because they only work in Claude Code: the `status-bar` skill and its `magician-statusline`
   and `magician-ui` tools (they drive Claude Code's status line and session-start settings). For
   STE-lite, create a `.magician/ste` file that holds `on`, or set `MAGICIAN_STE=1`.
 
@@ -669,7 +691,7 @@ codex plugin marketplace add <folder that holds .agents/plugins/marketplace.json
 codex plugin add magician@magician
 ```
 
-Start with `$almanac` in a project.
+Start with `$setup` in a project.
 """
 
 

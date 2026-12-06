@@ -11,7 +11,11 @@
 # Spends API credit: every model runs every lens-ab case `runs` times (no baseline arm). Nothing
 # here runs in scripts/gate.sh. Bash 3.2 compatible.
 #
-# Usage: evals/lens-ab/run.sh [--models "haiku sonnet"] [--lenses "simplifier verifier"]
+# Models are full ids (a short alias such as `haiku` can be refused): the defaults are
+# claude-haiku-5-5 and claude-sonnet-5-5, and the judge is MAGICIAN_JUDGE_MODEL (default
+# claude-opus-5-5, never one of the compared models), as in scripts/gate.sh.
+#
+# Usage: evals/lens-ab/run.sh [--models "claude-haiku-5-5 claude-sonnet-5-5"] [--lenses "simplifier verifier"]
 #          [--main-model M] [--judge-model M] [--runs N] [--max-cost USD] [--out DIR] [--dry-run]
 # Writes <out>/<model>.json and <out>/<model>/aggregate-result.json, then runs summarize.py on them.
 set -u
@@ -21,10 +25,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 PY="${PYTHON:-python3}"
 
-MODELS="haiku sonnet"
+MODELS="claude-haiku-5-5 claude-sonnet-5-5"
 LENSES="simplifier verifier"
 MAIN_MODEL=""
-JUDGE_MODEL="sonnet"
+JUDGE_MODEL="${MAGICIAN_JUDGE_MODEL:-claude-opus-5-5}"
 RUNS=""
 MAX_COST="${MAGICIAN_EVAL_MAX_COST:-20}"
 ALLOW="${MAGICIAN_EVAL_ALLOW_TOOLS:-Bash Edit Write}"

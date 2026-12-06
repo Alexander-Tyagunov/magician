@@ -1,0 +1,85 @@
+{
+  "name": "magician-atlassian",
+  "displayName": "Magician Atlassian",
+  "version": "6.0.0",
+  "description": "Optional Jira and Confluence tools for the magician plugin, served by a local MCP server. The API token goes from Claude Code's secure store to that server process only: not to the Bash environment and not to a file.",
+  "author": {
+    "name": "Alexander Tyagunov",
+    "email": "tyagunov.alex@gmail.com",
+    "url": "https://github.com/Alexander-Tyagunov"
+  },
+  "homepage": "https://github.com/Alexander-Tyagunov/magician/tree/main/extras/magician-atlassian",
+  "repository": "https://github.com/Alexander-Tyagunov/magician",
+  "license": "MIT",
+  "keywords": [
+    "jira",
+    "confluence",
+    "atlassian",
+    "mcp",
+    "magician"
+  ],
+  "engines": {
+    "claude-code": ">=2.1.330"
+  },
+  "network": {
+    "hosts": [
+      "*.atlassian.net"
+    ]
+  },
+  "userConfig": {
+    "jira_base_url": {
+      "type": "string",
+      "title": "Jira base URL",
+      "description": "Optional. https://<site>.atlassian.net for Jira Cloud, or your Jira Server/Data Center URL. Leave empty if you don't use Jira.",
+      "required": false
+    },
+    "jira_email": {
+      "type": "string",
+      "title": "Jira account email (Cloud only)",
+      "description": "Jira Cloud only (Basic auth, REST v3). Leave empty for Jira Server/Data Center, which uses the token alone (Bearer, REST v2).",
+      "required": false
+    },
+    "jira_api_token": {
+      "type": "string",
+      "title": "Jira API token or personal access token",
+      "description": "Cloud: an API token from id.atlassian.com. Server/Data Center: a personal access token. Claude Code keeps it in your system's secure credential store, never in settings.json. This plugin passes it to its own server process only and writes it to no file.",
+      "required": false,
+      "sensitive": true
+    },
+    "confluence_base_url": {
+      "type": "string",
+      "title": "Confluence base URL",
+      "description": "Optional. Cloud: https://<site>.atlassian.net/wiki (include /wiki). Server/Data Center: your Confluence URL plus any context path. Leave empty if you don't use Confluence.",
+      "required": false
+    },
+    "confluence_email": {
+      "type": "string",
+      "title": "Confluence account email (Cloud only)",
+      "description": "Confluence Cloud only (Basic auth). Leave empty for Server/Data Center (Bearer token).",
+      "required": false
+    },
+    "confluence_api_token": {
+      "type": "string",
+      "title": "Confluence API token or personal access token",
+      "description": "Cloud: the same Atlassian API token works for Jira and Confluence on one site, so you can leave this empty when both are on one site. Server/Data Center: a Confluence personal access token. Kept in your secure credential store; this plugin writes it to no file.",
+      "required": false,
+      "sensitive": true
+    }
+  },
+  "mcpServers": {
+    "atlassian": {
+      "command": "python3",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/server/atlassian_mcp.py"
+      ],
+      "env": {
+        "ATLASSIAN_JIRA_BASE_URL": "${user_config.jira_base_url}",
+        "ATLASSIAN_JIRA_EMAIL": "${user_config.jira_email}",
+        "ATLASSIAN_JIRA_API_TOKEN": "${user_config.jira_api_token}",
+        "ATLASSIAN_CONFLUENCE_BASE_URL": "${user_config.confluence_base_url}",
+        "ATLASSIAN_CONFLUENCE_EMAIL": "${user_config.confluence_email}",
+        "ATLASSIAN_CONFLUENCE_API_TOKEN": "${user_config.confluence_api_token}"
+      }
+    }
+  }
+}

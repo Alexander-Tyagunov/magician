@@ -1,6 +1,6 @@
-"""Behavior contract for `skills/conjure/scripts/screen-diff.cjs`.
+"""Behavior contract for `skills/spec/scripts/screen-diff.cjs`.
 
-The script compares two folders of evidence screenshots (see `skills/conjure/references/capture.md`).
+The script compares two folders of evidence screenshots (see `skills/spec/references/capture.md`).
 Its header documents the exit codes: 0 when every shared screenshot is within `--max-ratio`, 1 when
 at least one is not, 2 for a usage error (for example, a folder that does not exist). These tests
 build tiny PNGs with the standard library (zlib + struct, 8-bit RGBA) so no image library is needed,
@@ -21,7 +21,7 @@ import zlib
 
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "skills" / "conjure" / "scripts" / "screen-diff.cjs"
+SCRIPT = ROOT / "skills" / "spec" / "scripts" / "screen-diff.cjs"
 NODE = shutil.which("node")
 
 WIDTH, HEIGHT = 16, 16

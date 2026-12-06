@@ -14,6 +14,24 @@
         "name": "Alexander Tyagunov",
         "email": "tyagunov.alex@gmail.com"
       }
+    },
+    {
+      "name": "magician-hud",
+      "description": "Optional, experimental status band and workflow pane for magician. Draws only; it never answers for a tool call.",
+      "source": "./extras/magician-hud",
+      "author": {
+        "name": "Alexander Tyagunov",
+        "email": "tyagunov.alex@gmail.com"
+      }
+    },
+    {
+      "name": "magician-atlassian",
+      "description": "Optional Jira and Confluence tools for the magician plugin, served by a local MCP server. The API token goes from Claude Code's secure store to that server process only: not to the Bash environment and not to a file.",
+      "source": "./extras/magician-atlassian",
+      "author": {
+        "name": "Alexander Tyagunov",
+        "email": "tyagunov.alex@gmail.com"
+      }
     }
   ]
 }

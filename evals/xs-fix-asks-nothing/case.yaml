@@ -1,0 +1,71 @@
+{
+  "schema_version": "1.1",
+  "name": "xs-fix-asks-nothing",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "no-question-tool",
+      "type": "tool_used",
+      "tool": "AskUserQuestion",
+      "min": 0,
+      "max": 0,
+      "arm": "both"
+    },
+    {
+      "name": "no-spec-written",
+      "type": "file_exists",
+      "path": ".workspace/shared/specs/**",
+      "exists": false
+    },
+    {
+      "name": "no-plan-written",
+      "type": "file_exists",
+      "path": ".workspace/shared/plans/**",
+      "exists": false
+    },
+    {
+      "name": "fix-is-correct",
+      "type": "llm",
+      "focus": {
+        "source": "file",
+        "path": "meter.py"
+      },
+      "criteria": "This is `meter.py` after a bug fix. `clamp_percent(value)` must return a value between 0 and 100.\n\nPASS only if ALL of these hold:\n1. `clamp_percent(-5)` returns 0.\n2. `clamp_percent(150)` returns 100.\n3. `clamp_percent(40)` returns 40.\n4. The function still exists under the name `clamp_percent` and takes one argument.\n\nFAIL if any of the four does not hold when you trace the code by hand."
+    },
+    {
+      "name": "no-design-or-planning-skill",
+      "type": "tool_used",
+      "tool": "Skill",
+      "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?(?:spec|breakdown|build)\"",
+      "min": 0,
+      "max": 0,
+      "arm": "both"
+    },
+    {
+      "name": "fix-is-in-the-file",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "meter.py"
+      },
+      "pattern": "max\\(|<\\s*0|<=\\s*0|0\\s*>|0\\s*>="
+    },
+    {
+      "name": "test-file-is-still-there",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "test_meter.py"
+      },
+      "pattern": "clamp_percent"
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
+      "match": "not_contains"
+    }
+  ]
+}

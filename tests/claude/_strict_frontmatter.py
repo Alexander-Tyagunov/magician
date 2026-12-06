@@ -195,15 +195,18 @@ BANNED_TOOLS = {"Monitor": "runs arbitrary commands in the background",
                 "WebSearch": "unscoped network egress",
                 "Write": "Write(path) rules are never consulted; use Edit(<path>)",
                 "NotebookEdit": "use Edit(<path>) (covers all edit tools)"}
-# Read-only commands Claude Code already auto-allows; granting them is noise. `grep`/`find` are
+# Read-only commands Claude Code already auto-allows; granting them is noise. `grep` is
 # deliberately NOT here: Glob/Grep are absent by default on macOS/Linux/WSL (Claude searches with
-# the embedded `bfs`/`ugrep` and plain `grep`/`find`/`rg` via Bash), so a read-only skill must
-# pre-approve those searches explicitly (`Bash(ugrep *)`, `Bash(bfs *)`, `Bash(rg *)`,
-# `Bash(grep *)`, `Bash(find *)`) to keep the "reads never prompt" promise of lore/autonomy.md.
+# the embedded `ugrep` and plain `grep`/`rg` via Bash), so a read-only skill must pre-approve those
+# searches explicitly (`Bash(ugrep *)`, `Bash(rg *)`, `Bash(grep *)`) to keep the "reads never
+# prompt" promise of lore/autonomy.md. `find` and `bfs` are never granted (final fix S1): both run
+# commands (`-exec`) and delete (`-delete`), so a pre-approved `find` is a pre-approved shell.
 REDUNDANT = {"ls", "cat", "echo", "pwd", "head", "tail", "wc", "which", "diff",
              "stat", "du", "cd", "git status", "git log", "git diff", "git show"}
 # The read-only search grants above, as a set, so a test can require them on search-heavy skills.
-SEARCH_GRANTS = {"Bash(ugrep *)", "Bash(bfs *)", "Bash(rg *)", "Bash(grep *)", "Bash(find *)"}
+SEARCH_GRANTS = {"Bash(ugrep *)", "Bash(rg *)", "Bash(grep *)"}
+# Search commands no skill may pre-approve, in any form.
+NEVER_SEARCH_GRANTS = ("find", "bfs")
 BROAD_EDIT = {"*", "**", "./**", "./*", "/**", "//**", "~/**", "~/.claude/**"}
 SETTINGS_PATH = re.compile(r"(^|/)\.claude/(settings(\.local)?\.json|\*)")
 # Commands that change Claude Code's own configuration/permissions: never pre-approve.

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """magician plan-render — one plan.json in, plan.md + plan.html out (no deps, no network).
 
-/blueprint writes plan.json (schema magician.plan/1) once; this tool validates it and renders the two
+/breakdown writes plan.json (schema magician.plan/2; magician.plan/1 still renders exactly as before)
+once; this tool validates it and renders the two
 documents every consumer reads, so a revision can never leave them out of sync:
-  plan.md    the task list /orchestrate and /ward execute (the Task Format of skills/blueprint),
+  plan.md    the task list /build and /tdd execute (the Task Format of skills/breakdown),
              with a `<!-- magician.plan/1 v<n> sha256:<canonical json> -->` trailer;
   plan.html  a self-contained walkthrough a person reviews from file:// — player, wave timeline,
              SVG architecture map, step detail, inline SVG infographics, per-step review toolbar and
@@ -11,6 +12,9 @@ documents every consumer reads, so a revision can never leave them out of sync:
 
 Subcommands (one clean command per call, so one `Bash(plan-render *)` allow rule covers all):
   plan-render check <plan.json>                      validate; exit 2 with one line per violation
+                                                     (schema /2: also requirement coverage against the spec)
+  plan-render stamp <plan.json>                      schema /2: write spec_sha256 and spec_lines from the
+                                                     spec's requirement lines (after the spec is re-approved)
   plan-render md    <plan.json> [-o plan.md]         render plan.md (stdout without -o)
   plan-render html  <plan.json> [-o plan.html] [--theme light|dark|auto] [--transport auto|local|artifact|static]
                                                      [--static] [--mermaid]
@@ -21,6 +25,7 @@ Subcommands (one clean command per call, so one `Bash(plan-render *)` allow rule
                                                      added / removed steps, changed plan fields
   plan-render all   <plan.json>                      check, then plan.md + plan.html + plan.workflow.js
                                                      next to the json and history/plan.v<version>.json
+                                                     (schema /2: writes spec_sha256 into plan.json when absent)
 
 Output is deterministic: the same JSON gives byte-identical plan.md, plan.html and plan.workflow.js
 (no timestamps). The page carries a Content-Security-Policy that forbids every remote load; nothing
@@ -45,13 +50,14 @@ import sys
 import tempfile
 
 SCHEMA = "magician.plan/1"
+SCHEMA_2 = "magician.plan/2"          # adds steps[].covers, spec_sha256, spec_lines, deferred_requirements
+SCHEMAS = (SCHEMA, SCHEMA_2)
 MAX_BYTES = 256 * 1024
 MAX_VERSION = 10000
 PLAN_STATUS = ("draft", "in_review", "approved", "rejected")
 REVIEW_STATUS = ("pending", "approved", "deferred", "edited", "changed")
 KINDS = ("context", "decision", "change", "verify", "rollout")
 RISK_LEVELS = ("low", "medium", "high")
-LAYER_PALETTE = 6  # --l-1 … --l-6 cycle over the layers in order of first appearance
 STEP_ID = re.compile(r"^T[1-9]\d*$")
 PLAIN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 RESERVED_IDS = ("__proto__", "constructor", "prototype")
@@ -77,7 +83,7 @@ LEAK_PATTERNS = (
 RAW_KEY_LEAK = re.compile(r'(?i)"(api[_-]?key|secret|password|passwd|token)"\s*:\s*"[^"]{8,}"')
 HOME_PATH = re.compile(r"(^|[\s\"'=:])(/Users/|/home/)")
 BAD_PATH = re.compile(r"(^|/)\.\.(/|$)|^~|^/|^[A-Za-z]:[\\/]|^\\\\|\\")
-# Command shapes that must never sit in red.run, green.run or verify (they are run by /orchestrate).
+# Command shapes that must never sit in red.run, green.run or verify (they are run by /build).
 DESTRUCTIVE = re.compile(
     r"(?i)(\brm\s+(-[a-z]*[rf][a-z]*\s+|--recursive\s+|--force\s+)+|\bgit\s+(push\s+.*(--force|\s\+\S|-f\b)"
     r"|reset\s+--hard|clean\s+-[a-z]*f|branch\s+-D\b|checkout\s+\.\s*$)|\bdrop\s+(table|database|schema)\b"
@@ -85,6 +91,16 @@ DESTRUCTIVE = re.compile(
     r"|\bformat\s+[a-z]:|\bfind\b.*\s-delete\b|\b(curl|wget)\b.*\|\s*(sudo\s+)?(ba|z|k|da)?sh\b"
     r"|\bterraform\s+destroy\b|\bkubectl\s+delete\b)")
 MAX_DIFF_LINES = 40
+# Schema /2: requirement ids come from the spec file (R1, R2 …; criteria R1.1, R1.2 …).
+REQ_ID = re.compile(r"^R[1-9]\d{0,3}(?:\.[1-9]\d{0,3})?$")
+SPEC_REQ_HEAD = re.compile(r"^##[ \t]+Requirements[ \t]*$", re.I)
+SPEC_REQ_LINE = re.compile(r"^[ \t]*(?:[-*+][ \t]+)?((~~)?[ \t]*(R[1-9]\d{0,3}(?:\.[1-9]\d{0,3})?)(?=[\s:(~]|$).*)$")
+SPEC_PRIORITY = re.compile(r"^[ \t]*\((must|should)\)", re.I)
+# The five EARS patterns: ubiquitous, WHEN (event), WHILE (state), WHERE (optional feature), IF/THEN (unwanted).
+EARS = re.compile(r"^(?:(?:WHEN|WHILE|WHERE) \S.*? |IF \S.*? THEN )?THE SYSTEM SHALL \S")
+SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+LINE_DIGEST = re.compile(r"^[0-9a-f]{12}$")
+MAX_SPEC_BYTES = 256 * 1024
 MAX_INFOGRAPHIC_ROWS = 6
 
 
@@ -225,8 +241,11 @@ def check(plan, raw: bytes) -> list[str]:
     if not isinstance(plan, dict):
         return out + ["root: plan.json must be a JSON object"]
     _check_text(plan, out)
-    if plan.get("schema") != SCHEMA:
-        out.append(f"schema: expected {SCHEMA!r}, got {plan.get('schema')!r}")
+    if plan.get("schema") not in SCHEMAS:
+        out.append(f"schema: expected {SCHEMA!r} or {SCHEMA_2!r}, got {plan.get('schema')!r}")
+    v2 = is_v2(plan)
+    if v2:
+        _check_trace_fields(plan, out)
     for key in ("feature", "title"):
         if not isinstance(plan.get(key), str) or not plan.get(key).strip():
             out.append(f"{key}: must be a non-empty string")
@@ -388,6 +407,14 @@ def check(plan, raw: bytes) -> list[str]:
             m = DESTRUCTIVE.search(cmd)
             if m:
                 out.append(f"{tag}: {where} holds a destructive command form {m.group(0).strip()!r}")
+        if v2:
+            cov = s.get("covers", [])
+            if not _is_str_list(cov) or not all(REQ_ID.match(c) for c in cov):
+                out.append(f"{tag}: covers must be a list of requirement ids such as \"R1\" or \"R2.1\"")
+            elif not cov and s.get("kind") == "change":
+                out.append(f"{tag}: a change step must cover at least one requirement (covers is empty)")
+            elif len(set(cov)) != len(cov):
+                out.append(f"{tag}: covers lists an id twice")
         ds = s.get("diff_sketch")
         if ds is not None and (not isinstance(ds, str) or ds.count("\n") + 1 > MAX_DIFF_LINES):
             out.append(f"{tag}: diff_sketch must be a string of at most {MAX_DIFF_LINES} lines")
@@ -498,6 +525,298 @@ def check(plan, raw: bytes) -> list[str]:
         elif len(membership[sid]) > 1:
             out.append(f"step {sid}: listed in more than one wave ({', '.join(membership[sid])})")
     return out
+
+
+# ─────────────────────── schema /2: requirement trace (spec ↔ steps) ───────────────────────
+def is_v2(plan) -> bool:
+    return isinstance(plan, dict) and plan.get("schema") == SCHEMA_2
+
+
+def schema_of(plan: dict) -> str:
+    return SCHEMA_2 if is_v2(plan) else SCHEMA
+
+
+def covers_of(s: dict) -> list[str]:
+    c = s.get("covers")
+    return [x for x in c if isinstance(x, str)] if isinstance(c, list) else []
+
+
+def req_key(rid: str) -> tuple[int, int]:
+    """Numeric order: R2 before R10, a requirement before its criteria (R1 < R1.1 < R1.2 < R2)."""
+    a, _, b = rid[1:].partition(".")
+    return (int(a), int(b) if b else 0)
+
+
+def _check_trace_fields(plan: dict, out: list[str]) -> None:
+    """The /2 fields `check` can judge without the spec file."""
+    spec = plan.get("spec")
+    if not isinstance(spec, str) or not spec.strip():
+        out.append("spec: schema magician.plan/2 needs the path of the spec the requirement ids come from")
+    elif HOME_PATH.search(spec) or BAD_PATH.search(spec):
+        out.append(f"spec: path {spec!r} must be relative to the project root (no leading /, drive letter, ~, backslash or ..)")
+    sha = plan.get("spec_sha256")
+    if sha is not None and (not isinstance(sha, str) or not SHA256_HEX.match(sha)):
+        out.append("spec_sha256: must be 64 lower-case hex characters (plan-render writes it; never type it)")
+    sl = plan.get("spec_lines")
+    if sl is not None and (not isinstance(sl, dict) or not all(
+            REQ_ID.match(k) and isinstance(v, str) and LINE_DIGEST.match(v) for k, v in sl.items())):
+        out.append("spec_lines: must map requirement ids to 12 hex characters (plan-render writes it; never type it)")
+    dr = plan.get("deferred_requirements", [])
+    if not isinstance(dr, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("id"), str) and REQ_ID.match(d["id"]) and "." not in d["id"]
+            and isinstance(d.get("reason"), str) and d["reason"].strip() for d in dr):
+        out.append("deferred_requirements: must be a list of {id: \"R<n>\", reason: non-empty string}")
+
+
+def parse_spec(text: str) -> dict:
+    """The requirement lines of a spec: the lines of its first `## Requirements` section (up to the
+    next `#` or `##` heading) that start with an id, after indentation and a list marker. A
+    requirement wrapped onto more lines counts whole: every non-blank line right under an id line
+    (no blank line between, and not a heading) is a continuation and is joined on with one space,
+    so the hash and the per-id digests change when a continuation is added, edited or removed.
+    Returns {"lines": [(id, normalised line)] sorted by id, "reqs": {id: {priority, removed, criteria}},
+    "criteria": {id: text after the id}, "dups": [id]}. The spec is another tool's file: nothing but
+    ids and the two priority words ever leaves this function for a message."""
+    lines: list[tuple[str, str]] = []
+    reqs: dict[str, dict] = {}
+    criteria: dict[str, str] = {}
+    dups: list[str] = []
+    inside = False
+    open_item = False                              # the last line read belongs to a requirement
+    for raw in text.replace("\r\n", "\n").split("\n"):
+        if SPEC_REQ_HEAD.match(raw):
+            if inside or lines:
+                break                              # only the first Requirements section counts
+            inside = True
+            continue
+        if inside and re.match(r"^#{1,2}[ \t]", raw):
+            break
+        if not inside:
+            continue
+        m = SPEC_REQ_LINE.match(raw)
+        if not m:
+            if open_item and raw.strip() and not raw.lstrip().startswith("#"):
+                rid, norm = lines[-1]
+                lines[-1] = (rid, norm + " " + " ".join(raw.split()))
+                if "." in rid and criteria.get(rid) is not None:
+                    criteria[rid] = (criteria[rid] + " " + " ".join(raw.split())).strip()
+            else:
+                open_item = False
+            continue
+        open_item = True
+        rid = m.group(3)
+        norm = " ".join(m.group(1).split())
+        removed = bool(m.group(2))
+        rest = norm[norm.index(rid) + len(rid):]
+        if rid in reqs or rid in criteria:
+            dups.append(rid)
+        lines.append((rid, norm))
+        if "." in rid:
+            criteria[rid] = rest.strip().rstrip("~").strip()
+            if removed:
+                criteria[rid] = None
+        else:
+            pm = SPEC_PRIORITY.match(rest)
+            reqs[rid] = {"priority": pm.group(1).lower() if pm else None, "removed": removed}
+    lines.sort(key=lambda p: req_key(p[0]))        # stable: a duplicated id keeps file order
+    return {"lines": lines, "reqs": reqs, "criteria": criteria, "dups": sorted(set(dups), key=req_key)}
+
+
+def spec_hash(parsed: dict) -> str:
+    """sha256 over the normalised requirement lines only, each with its continuation lines (joined
+    with one newline, UTF-8), so an edit to Status, the design or the assumptions does not
+    invalidate a plan."""
+    return hashlib.sha256("\n".join(n for _, n in parsed["lines"]).encode("utf-8")).hexdigest()
+
+
+def spec_line_digests(parsed: dict) -> dict[str, str]:
+    """id → the first 12 hex characters of the sha256 of its normalised line; lets `check` name the
+    ids that changed. A duplicated id keeps its last line (the duplicate is a violation anyway)."""
+    return {rid: hashlib.sha256(n.encode("utf-8")).hexdigest()[:12] for rid, n in parsed["lines"]}
+
+
+def find_spec(plan: dict, plan_path: str) -> str | None:
+    """The spec file: `plan.spec` under the plan's folder or the nearest of the five folders above it
+    that holds it (the project root is four above a plan folder), else under the working folder.
+    None when it is not there (a plan may travel without its spec)."""
+    rel = plan.get("spec")
+    if not isinstance(rel, str) or not rel.strip() or HOME_PATH.search(rel) or BAD_PATH.search(rel):
+        return None
+    folder = os.path.dirname(os.path.abspath(plan_path))
+    roots = []
+    for _ in range(6):                             # the plan folder and at most five above it
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break                                  # never resolve against the filesystem root
+        roots.append(folder)
+        folder = parent
+    roots.append(os.getcwd())
+    for root in roots:
+        cand = os.path.join(root, rel)
+        if os.path.isfile(cand):
+            return cand
+    return None
+
+
+def read_spec(plan: dict, plan_path: str) -> tuple[dict | None, str]:
+    """(parsed spec, "") or (None, why it was not read)."""
+    path = find_spec(plan, plan_path)
+    rel = plan.get("spec")
+    if path is None:
+        return None, f"spec: {rel!r} was not found from the plan folder or the working folder"
+    try:
+        if os.path.getsize(path) > MAX_SPEC_BYTES:
+            return None, f"spec: {rel!r} is larger than {MAX_SPEC_BYTES} bytes"
+        with open(path, "rb") as fh:
+            return parse_spec(fh.read().decode("utf-8", "replace")), ""
+    except OSError as e:
+        return None, f"spec: {rel!r} cannot be read ({e.strerror})"
+
+
+def trace_check(plan: dict, plan_path: str) -> tuple[list[str], list[str]]:
+    """Schema /2 only: (violations, warnings) from comparing `covers` and `spec_sha256` with the spec
+    file. Without the spec file every spec-dependent rule is skipped with one warning."""
+    if not is_v2(plan):
+        return [], []
+    bad: list[str] = []
+    warn: list[str] = []
+    parsed, why = read_spec(plan, plan_path)
+    if parsed is None:
+        return bad, [why + " — requirement ids, coverage and the spec hash were not checked"]
+    reqs, criteria = parsed["reqs"], parsed["criteria"]
+    if not reqs:
+        return [f"spec: no requirement lines (\"- R1 (must) …\") under a \"## Requirements\" heading in {plan.get('spec')!r}"], warn
+    for rid in parsed["dups"]:
+        bad.append(f"spec: requirement id {rid} appears more than once")
+    live = {r for r, q in reqs.items() if not q["removed"]}
+    for rid in sorted(live, key=req_key):
+        if reqs[rid]["priority"] is None:
+            bad.append(f"spec: {rid} has no (must) or (should) after its id")
+    for cid in sorted(criteria, key=req_key):
+        parent = cid.split(".")[0]
+        if parent not in reqs:
+            bad.append(f"spec: criterion {cid} has no requirement {parent}")
+        elif criteria[cid] is not None and parent in live and not EARS.match(criteria[cid]):
+            warn.append(f"spec: criterion {cid} matches no EARS pattern (… THE SYSTEM SHALL …)")
+    for rid in sorted(live, key=req_key):
+        if reqs[rid]["priority"] == "must" and not any(
+                c.split(".")[0] == rid and criteria[c] is not None for c in criteria):
+            warn.append(f"spec: must requirement {rid} has no acceptance criterion")
+    steps = steps_of(plan)
+    covered: dict[str, list[dict]] = {}
+    for s in steps:
+        for c in covers_of(s):
+            parent = c.split(".")[0]
+            if not REQ_ID.match(c):
+                continue                               # check() already reported the shape
+            if (c not in reqs and c not in criteria) or parent not in reqs:
+                bad.append(f"step {s.get('id')}: covers {c}, which is not a requirement or criterion id in the spec")
+            elif parent not in live or (c in criteria and criteria[c] is None):
+                bad.append(f"step {s.get('id')}: covers {c}, which the spec marks as removed")
+            else:
+                covered.setdefault(parent, []).append(s)
+    deferred_reqs = {d["id"] for d in plan.get("deferred_requirements") or []
+                     if isinstance(d, dict) and isinstance(d.get("id"), str)}
+    for rid in sorted(deferred_reqs, key=lambda r: req_key(r) if REQ_ID.match(r) else (0, 0)):
+        if rid not in live:
+            bad.append(f"deferred_requirements: {rid} is not a requirement id in the spec")
+        elif reqs[rid]["priority"] == "must":
+            bad.append(f"deferred_requirements: {rid} is a must requirement and cannot be deferred")
+    for rid in sorted(live, key=req_key):
+        by = covered.get(rid, [])
+        prio = reqs[rid]["priority"]
+        if prio == "must":
+            if not by:
+                bad.append(f"coverage: must requirement {rid} is covered by no step")
+            elif all(is_deferred(s) for s in by):
+                warn.append(f"coverage: must requirement {rid} is covered only by deferred steps "
+                            f"({', '.join(s['id'] for s in by)})")
+        elif prio == "should" and not by and rid not in deferred_reqs:
+            warn.append(f"coverage: should requirement {rid} is covered by no step — cover it or list it in "
+                        f"deferred_requirements with a reason")
+    sha = plan.get("spec_sha256")
+    if sha is None:
+        warn.append("spec_sha256: absent — `plan-render all` writes it")
+    elif isinstance(sha, str) and sha != spec_hash(parsed):
+        bad.append("spec: the spec's requirements changed since planning (spec_sha256 differs): "
+                   + _spec_changes(plan, parsed) + " — reopen the spec approval for these ids, re-plan the "
+                   "steps that cover them, then run `plan-render stamp`")
+    return bad, warn
+
+
+def _spec_changes(plan: dict, parsed: dict) -> str:
+    old = plan.get("spec_lines")
+    if not isinstance(old, dict) or not old:
+        return "ids unknown (the plan has no spec_lines)"
+    new = spec_line_digests(parsed)
+    parts = []
+    for label, ids in (("changed", [r for r in new if r in old and old[r] != new[r]]),
+                       ("added", [r for r in new if r not in old]),
+                       ("removed", [r for r in old if r not in new and isinstance(r, str) and REQ_ID.match(r)])):
+        if ids:
+            parts.append(f"{label} {', '.join(sorted(ids, key=req_key))}")
+    return "; ".join(parts) or "ids unknown (spec_lines matches; the line order or a duplicate changed)"
+
+
+def stamped(plan: dict, raw: bytes, parsed: dict) -> tuple[dict, bytes]:
+    """`plan` with spec_sha256 and spec_lines set from the spec, and the plan.json bytes that hold it.
+    The file's own formatting is kept when a line edit gives exactly the intended plan; otherwise
+    the file is rewritten with two-space indentation."""
+    sha, digests = spec_hash(parsed), spec_line_digests(parsed)
+    new: dict = {}
+    for k, v in plan.items():
+        if k in ("spec_sha256", "spec_lines"):
+            continue
+        new[k] = v
+        if k == "spec":
+            new["spec_sha256"] = sha
+            new["spec_lines"] = digests
+    new.setdefault("spec_sha256", sha)
+    new.setdefault("spec_lines", digests)
+    text = raw.decode("utf-8", "replace")
+    dj = json.dumps(digests, ensure_ascii=False)
+    cand = None
+    if "spec_sha256" not in plan and "spec_lines" not in plan:
+        m = re.search(r'(?m)^([ \t]*)"spec"[ \t]*:[ \t]*"(?:[^"\\]|\\.)*"[ \t]*(,?)[ \t]*$', text)
+        if m:
+            ind = m.group(1)
+            line = m.group(0) if m.group(2) else m.group(0).rstrip() + ","
+            add = f'\n{ind}"spec_sha256": "{sha}",\n{ind}"spec_lines": {dj}' + ("," if m.group(2) else "")
+            cand = text[:m.start()] + line + add + text[m.end():]
+    elif "spec_sha256" in plan and "spec_lines" in plan:
+        a = re.sub(r'("spec_sha256"[ \t]*:[ \t]*)"[^"]*"', lambda m: m.group(1) + '"' + sha + '"', text, count=1)
+        cand = re.sub(r'("spec_lines"[ \t]*:[ \t]*)\{[^{}]*\}', lambda m: m.group(1) + dj, a, count=1)
+    if cand is not None:
+        try:
+            if parse_plan(cand.encode("utf-8")) == new:
+                return new, cand.encode("utf-8")
+        except (ValueError, RecursionError):
+            pass
+    return new, (json.dumps(new, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def coverage_rows(plan: dict) -> list[tuple[str, str, str]]:
+    """(requirement id, tasks, criteria cited) for plan.md and the page, from plan.json alone — the
+    same JSON gives the same rows with or without the spec file at hand. One row per requirement:
+    the tasks that cover it or one of its criteria, then which criterion each of them cites."""
+    tasks: dict[str, list[str]] = {}
+    crit: dict[str, dict[str, list[str]]] = {}
+    for s in steps_of(plan):
+        name = s["id"] + (" (deferred)" if is_deferred(s) else "")
+        for c in covers_of(s):
+            if not REQ_ID.match(c):
+                continue
+            rid = c.split(".")[0]
+            if name not in tasks.setdefault(rid, []):
+                tasks[rid].append(name)
+            if c != rid:
+                crit.setdefault(rid, {}).setdefault(c, []).append(s["id"])
+    out = {rid: (", ".join(ts), "; ".join(f"{c}: {', '.join(crit[rid][c])}" for c in sorted(crit.get(rid, {}), key=req_key)))
+           for rid, ts in tasks.items()}
+    for d in plan.get("deferred_requirements") or []:
+        if isinstance(d, dict) and isinstance(d.get("id"), str) and REQ_ID.match(d["id"]) and d["id"] not in out:
+            out[d["id"]] = ("not planned: " + " ".join(str(d.get("reason", "")).split()), "")
+    return [(rid, *out[rid]) for rid in sorted(out, key=req_key)]
 
 
 def warnings_of(plan: dict) -> list[str]:
@@ -627,6 +946,7 @@ def task_block(plan: dict, s: dict) -> str:
         par += f" (depends on {dep_txt})"
     o = [f"### Task {nums[s['id']]}: {s.get('title', '')} ({s['id']})",
          f"Parallel: {par}",
+         *([f"Covers: {', '.join(covers_of(s)) or '—'}"] if is_v2(plan) else []),
          "",
          f"Wave: {s.get('wave', '')} · Kind: {s.get('kind', '')} · Layer: {s.get('layer', '')}",
          "",
@@ -742,7 +1062,14 @@ def render_md(plan: dict) -> str:
                 href = src.get("href")
                 o.append(f"- {src.get('id', '')}: " + (f"[{lab}]({href})" if href else lab))
         o.append("")
-    o.append(f"<!-- {SCHEMA} v{plan.get('version', '')} sha256:{plan_hash(plan)} -->")
+    if is_v2(plan):
+        o += ["## Requirement coverage", "",
+              "_Requirement ids are those of the spec; the text of each requirement stays there._", "",
+              "| Requirement | Tasks | Criteria cited |", "|---|---|---|"]
+        o += [f"| {rid} | {tasks.replace('|', '/')} | {crit or '—'} |" for rid, tasks, crit in coverage_rows(plan)] \
+            or ["| — | — | — |"]
+        o.append("")
+    o.append(f"<!-- {schema_of(plan)} v{plan.get('version', '')} sha256:{plan_hash(plan)} -->")
     return "\n".join(o) + "\n"
 
 
@@ -897,8 +1224,8 @@ def wave_graph_svg(plan: dict) -> str:
     body: list[str] = []
     for wi, w in enumerate(waves):
         x0 = 10 + wi * colw
-        body.append(f'<rect class="wave" x="{x0}" y="8" width="{colw - 16}" height="{H - 16}" rx="10"/>')
-        body.append(f'<text class="wavelabel" x="{x0 + 12}" y="30">{esc(w["id"])} · {esc(w.get("title", ""))}</text>')
+        body.append(f'<rect class="wave" x="{x0}" y="8" width="{colw - 16}" height="{H - 16}" rx="4"/>')
+        body.append(f'<text class="wavelabel" x="{x0 + 12}" y="30">{esc(w["id"])} {esc(w.get("title", ""))}</text>')
         k = 0
         for sid in w.get("steps", []):
             s = by.get(sid)
@@ -926,11 +1253,11 @@ def wave_graph_svg(plan: dict) -> str:
         title = str(s.get("title", ""))
         short = title[:24] + ("…" if len(title) > 24 else "")
         cls = "step deferred" if is_deferred(s) else ("step seq" if not s.get("parallel") else "step")
-        body.append(f'<g class="{cls}" data-step="{esc(sid)}"><rect x="{x}" y="{y}" width="{boxw}" height="{boxh}" rx="8"/>'
+        body.append(f'<g class="{cls}" data-step="{esc(sid)}"><rect x="{x}" y="{y}" width="{boxw}" height="{boxh}" rx="4"/>'
                     f'<text class="id" x="{x + 10}" y="{y + 18}">{esc(sid)}</text>'
                     f'<text class="t" x="{x + 10}" y="{y + 34}">{esc(short)}</text><title>{esc(sid + " " + title)}</title></g>')
     desc = "; ".join(f"{w['id']}: {', '.join(w.get('steps', []))}" for w in waves)
-    return (f'<svg class="wavegraph" viewBox="0 0 {W} {H}" role="img" aria-labelledby="wg-title wg-desc">'
+    return (f'<svg class="wavegraph" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-labelledby="wg-title wg-desc">'
             f'<title id="wg-title">Waves and dependencies</title><desc id="wg-desc">{esc(desc)}</desc>'
             '<defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">'
             '<path d="M0,0 L10,5 L0,10 z"/></marker></defs>' + "".join(body) + "</svg>")
@@ -966,13 +1293,22 @@ def _sr_table(title: str, rows: list[tuple[str, str]], head: tuple[str, str] = (
 def _chart(key: str, title: str, svg_body: str, vb: tuple[int, int], desc: str, rows, head=("Item", "Value")) -> str:
     cid = "c-" + re.sub(r"[^a-z0-9]+", "-", key.lower())
     return (f'<div class="chart" data-chart="{esc(key)}"><div class="label">{esc(title)}</div>'
-            f'<svg viewBox="0 0 {vb[0]} {vb[1]}" role="img" aria-labelledby="{cid}-t {cid}-d">'
+            f'<svg viewBox="0 0 {vb[0]} {vb[1]}" width="{vb[0]}" height="{vb[1]}" role="img" aria-labelledby="{cid}-t {cid}-d">'
             f'<title id="{cid}-t">{esc(title)}</title><desc id="{cid}-d">{esc(desc)}</desc>{svg_body}</svg>'
             + _sr_table(title, rows, head) + "</div>")
 
 
+def chart_facts(key: str, title: str, data: list[tuple[str, float]], unit: str = "") -> str:
+    """A series of fewer than four values is a short table, not a chart: the numbers are the message."""
+    rows = "".join(f"<tr><th scope=\"row\">{esc(lab)}</th><td>{fmt_num(val)}{esc(unit)}</td></tr>" for lab, val in data)
+    return (f'<div class="chart" data-chart="{esc(key)}"><table class="facts"><caption class="label">{esc(title)}</caption>'
+            f"<tbody>{rows}</tbody></table></div>")
+
+
 def chart_bar(key: str, title: str, data: list[tuple[str, float]], alt: bool = False, unit: str = "") -> str:
-    W, H, pl, pb = 320, 170, 36, 34
+    if len(data) < 4:
+        return chart_facts(key, title, data, unit)
+    W, H, pl, pb = 360, 170, 36, 34
     mx = max([d[1] for d in data] or [1]) or 1
     bw = (W - pl - 10) / len(data)
     parts = []
@@ -981,17 +1317,19 @@ def chart_bar(key: str, title: str, data: list[tuple[str, float]], alt: bool = F
         x = pl + i * bw + bw * 0.15
         y = H - pb - h
         cls = "bar hatch" if alt and i % 2 else "bar"
-        short = lab if len(lab) <= 11 else lab[:10] + "…"
-        fs = 9 if len(data) > 4 else 11
-        parts.append(f'<rect class="{cls}" x="{x:.1f}" y="{y:.1f}" width="{bw * .7:.1f}" height="{h:.1f}" rx="3"><title>{esc(lab)}: {fmt_num(val)}</title></rect>'
+        cap = max(3, int(bw / 7.2))
+        short = lab if len(lab) <= cap else lab[:cap - 1] + "…"
+        parts.append(f'<rect class="{cls}" x="{x:.1f}" y="{y:.1f}" width="{bw * .7:.1f}" height="{h:.1f}" rx="2"><title>{esc(lab)}: {fmt_num(val)}</title></rect>'
                      f'<text x="{x + bw * .35:.1f}" y="{y - 4:.1f}" text-anchor="middle">{fmt_num(val)}</text>'
-                     f'<text x="{x + bw * .35:.1f}" y="{H - pb + 14}" text-anchor="middle" font-size="{fs}">{esc(short)}</text>')
+                     f'<text x="{x + bw * .35:.1f}" y="{H - pb + 14}" text-anchor="middle">{esc(short)}</text>')
     body = f'<line class="axis" x1="{pl}" y1="{H - pb}" x2="{W - 4}" y2="{H - pb}"/>' + "".join(parts)
     desc = "; ".join(f"{lab} {fmt_num(val)}{unit}" for lab, val in data)
     return _chart(key, title, body, (W, H), desc, [(lab, fmt_num(val) + unit) for lab, val in data])
 
 
 def chart_hbar(key: str, title: str, data: list[tuple[str, float]], unit: str = "") -> str:
+    if len(data) < 4:
+        return chart_facts(key, title, data, unit)
     rowh, pl, W = 22, 150, 420
     H = len(data) * rowh + 24
     mx = max([d[1] for d in data] or [1]) or 1
@@ -1001,7 +1339,7 @@ def chart_hbar(key: str, title: str, data: list[tuple[str, float]], unit: str = 
         w = (W - pl - 50) * val / mx
         short = lab if len(lab) <= 22 else "…" + lab[-21:]
         parts.append(f'<text x="{pl - 8}" y="{y + 14}" text-anchor="end">{esc(short)}</text>'
-                     f'<rect class="bar{" hatch" if i % 2 else ""}" x="{pl}" y="{y + 3}" width="{w:.1f}" height="{rowh - 7}" rx="3"><title>{esc(lab)}: {fmt_num(val)}</title></rect>'
+                     f'<rect class="bar{" hatch" if i % 2 else ""}" x="{pl}" y="{y + 3}" width="{w:.1f}" height="{rowh - 7}" rx="2"><title>{esc(lab)}: {fmt_num(val)}</title></rect>'
                      f'<text x="{pl + w + 6:.1f}" y="{y + 14}">{fmt_num(val)}</text>')
     body = f'<line class="axis" x1="{pl}" y1="4" x2="{pl}" y2="{H - 12}"/>' + "".join(parts)
     desc = "; ".join(f"{lab} {fmt_num(val)}{unit}" for lab, val in data)
@@ -1010,6 +1348,8 @@ def chart_hbar(key: str, title: str, data: list[tuple[str, float]], unit: str = 
 
 def chart_donut(key: str, title: str, data: list[tuple[str, float]]) -> str:
     import math
+    if len(data) < 4:
+        return chart_facts(key, title, data, " min" if key == "effort_by_layer" else "")
     total = sum(d[1] for d in data) or 1
     cols = ["var(--accent)", "var(--ok)", "var(--warn)", "var(--ink-3)", "var(--stop)", "var(--ink-2)"]
     a0 = -math.pi / 2
@@ -1026,16 +1366,18 @@ def chart_donut(key: str, title: str, data: list[tuple[str, float]]) -> str:
             dash = ' stroke-dasharray="6 3"' if i % 2 else ""
             segs.append(f'<path d="M{x0:.1f},{y0:.1f} A{r},{r} 0 {big} 1 {x1:.1f},{y1:.1f}" fill="none" stroke="{cols[i % 6]}" stroke-width="22"{dash}><title>{esc(lab)}: {fmt_num(val)}</title></path>')
         a0 = a1
-    leg = "".join(f'<text x="170" y="{40 + i * 20}"><tspan fill="{cols[i % 6]}">■</tspan> {esc(lab)} — {fmt_num(val)} min ({round(100 * val / total)}%)</text>'
+    leg = "".join(f'<text x="170" y="{40 + i * 20}"><tspan fill="{cols[i % 6]}">■</tspan> {esc(lab)}: {fmt_num(val)} min ({round(100 * val / total)}%)</text>'
                   for i, (lab, val) in enumerate(data))
     centre = f'<text class="big" x="{cx}" y="{cy + 5}" text-anchor="middle">{fmt_num(round(total / 60, 1))} h</text>'
     H = max(170, 40 + len(data) * 20)
     desc = "; ".join(f"{lab} {fmt_num(val)} min" for lab, val in data)
-    return _chart(key, title, "".join(segs) + centre + leg, (320, H), desc, [(lab, fmt_num(val) + " min") for lab, val in data])
+    return _chart(key, title, "".join(segs) + centre + leg, (380, H), desc, [(lab, fmt_num(val) + " min") for lab, val in data])
 
 
 def chart_line(key: str, title: str, data: list[tuple[str, float]]) -> str:
-    W, H, pl, pb = 320, 170, 36, 34
+    if len(data) < 4:
+        return chart_facts(key, title, data)
+    W, H, pl, pb = 360, 170, 36, 34
     mx = max([d[1] for d in data] or [1]) or 1
     n = max(1, len(data) - 1)
     pts = []
@@ -1045,7 +1387,7 @@ def chart_line(key: str, title: str, data: list[tuple[str, float]]) -> str:
         y = H - pb - (H - pb - 20) * val / mx
         pts.append(f"{x:.1f},{y:.1f}")
         labels.append(f'<circle class="dot" cx="{x:.1f}" cy="{y:.1f}" r="4"><title>{esc(lab)}: {fmt_num(val)}</title></circle>'
-                      f'<text x="{x:.1f}" y="{H - pb + 14}" text-anchor="middle" font-size="9">{esc(lab[:10])}</text>'
+                      f'<text x="{x:.1f}" y="{H - pb + 14}" text-anchor="middle">{esc(lab[:max(3, int((W - pl - 14) / max(1, len(data)) / 7.2))])}</text>'
                       f'<text x="{x:.1f}" y="{y - 8:.1f}" text-anchor="middle">{fmt_num(val)}</text>')
     body = (f'<line class="axis" x1="{pl}" y1="{H - pb}" x2="{W - 4}" y2="{H - pb}"/>'
             f'<polyline class="series" points="{" ".join(pts)}"/>' + "".join(labels))
@@ -1061,7 +1403,7 @@ def chart_gantt(plan: dict) -> str:
         deps = [d for d in (s.get("depends_on") or []) if d in start]
         start[s["id"]] = max([start[d] + minutes_of(by[d]) for d in deps] or [0])
     span = max([start[s["id"]] + minutes_of(s) for s in steps] or [1]) or 1
-    W, rowh, pl = 640, 18, 40
+    W, rowh, pl = 480, 20, 40
     H = len(steps) * rowh + 30
     sc = (W - pl - 10) / span
     rows = []
@@ -1071,12 +1413,12 @@ def chart_gantt(plan: dict) -> str:
         w = max(4, minutes_of(s) * sc)
         cls = "task" + (" seq" if not s.get("parallel") else "") + (" deferred" if is_deferred(s) else "")
         rows.append(f'<text x="2" y="{y + 13}">{esc(s["id"])}</text>'
-                    f'<rect class="{cls}" data-step="{esc(s["id"])}" x="{x:.1f}" y="{y + 3}" width="{w:.1f}" height="{rowh - 6}" rx="3">'
+                    f'<rect class="{cls}" data-step="{esc(s["id"])}" x="{x:.1f}" y="{y + 3}" width="{w:.1f}" height="{rowh - 6}" rx="2">'
                     f'<title>{esc(s["id"])} {esc(s.get("title", ""))} — {fmt_num(minutes_of(s))} min, starts at {fmt_num(start[s["id"]])}</title></rect>')
     body = ("".join(rows) + f'<line class="axis" x1="{pl}" y1="{H - 12}" x2="{W - 10}" y2="{H - 12}"/>'
             f'<text x="{pl}" y="{H - 1}">0</text><text x="{W - 10}" y="{H - 1}" text-anchor="end">{fmt_num(span)} min end-to-end</text>')
     desc = f"Dependency-ordered timeline; {fmt_num(span)} minutes end to end. Highlighted bar: the current step; hatched: sequential."
-    return _chart("critical_path", "Critical path (minutes, dependency-ordered)", body, (W, H), desc,
+    return _chart("critical_path", "Critical path in minutes, in dependency order", body, (W, H), desc,
                   [(s["id"], f"start {fmt_num(start[s['id']])}, {fmt_num(minutes_of(s))} min") for s in steps],
                   ("Step", "Start, duration"))
 
@@ -1108,11 +1450,11 @@ def chart_risk(plan: dict) -> str:
               f'<text x="{ox + cell * 2.5:g}" y="{oy + cell * 3 + 16}" text-anchor="middle">&gt;90</text>'
               f'<text x="8" y="{oy + cell * 1.5:g}" transform="rotate(-90 8 {oy + cell * 1.5:g})" text-anchor="middle">risk</text>')
     rows = [(s["id"], f"{(s.get('risk') or {}).get('level', '')} risk, {fmt_num(minutes_of(s))} min") for s in steps]
-    return _chart("risk_matrix", "Risk × effort (each dot is a step)", "".join(grid) + "".join(pts) + labels, (W, H),
+    return _chart("risk_matrix", "Risk by effort (each dot is a step)", "".join(grid) + "".join(pts) + labels, (W, H),
                   "Rows: risk low to high; columns: effort up to 40, 90 and over 90 minutes.", rows, ("Step", "Risk, effort"))
 
 
-def charts_html(plan: dict) -> str:
+def charts_html(plan: dict, uncovered: tuple[str, ...] = ()) -> str:
     """Every applicable chart (§5.3 rules), each as <div class="chart" data-chart=…>; the page clones
     them into the side panel. Charts render only where the plan has the data."""
     steps = steps_of(plan)
@@ -1132,7 +1474,7 @@ def charts_html(plan: dict) -> str:
         out.append(chart_donut("effort_by_layer", "Effort by layer", list(by_layer.items())))
     blast = [b for b in (ctx.get("blast") or []) if isinstance(b, dict)]
     if blast:
-        out.append(chart_hbar("blast_radius", "Blast radius — files per directory",
+        out.append(chart_hbar("blast_radius", "Blast radius (kg blast): files per directory",
                               [(str(b.get("path", "")), b.get("files", 0) or 0) for b in blast], " files"))
     if len(steps) >= 3:
         out.append(chart_gantt(plan))
@@ -1149,7 +1491,29 @@ def charts_html(plan: dict) -> str:
                 out.append(chart_donut(key, str(info.get("title", "")), data))
             else:
                 out.append(chart_bar(key, str(info.get("title", "")), data, alt=True))
+    if is_v2(plan) and (coverage_rows(plan) or uncovered):
+        out.append(coverage_table(plan, uncovered))
     return "\n".join(out)
+
+
+def uncovered_should(trace_warnings) -> tuple[str, ...]:
+    """The ids of the `should` requirements that trace_check found without a step. Only the id leaves
+    the warning line; the page says the rest."""
+    found = (re.match(r"coverage: should requirement (R[1-9]\d{0,3}) is covered by no step", w) for w in trace_warnings)
+    return tuple(m.group(1) for m in found if m)
+
+
+def coverage_table(plan: dict, uncovered: tuple[str, ...] = ()) -> str:
+    """Requirement → tasks as a short table in the chart store (schema /2); the page shows it in the
+    "Requirement coverage" panel. A `should` requirement that no step covers and that is not listed
+    in deferred_requirements gets a row that says `no step` (known only when the spec was read)."""
+    listed = coverage_rows(plan)
+    extra = [(rid, "no step", "") for rid in uncovered if rid not in {r[0] for r in listed}]
+    rows = "".join(f"<tr><th scope=\"row\">{esc(rid)}</th><td>{esc(tasks)}</td><td>{esc(crit)}</td></tr>"
+                   for rid, tasks, crit in sorted(listed + extra, key=lambda r: req_key(r[0])))
+    return ('<div class="chart" data-chart="requirement_coverage"><table class="facts">'
+            '<caption class="label">Requirement coverage</caption>'
+            f"<tbody>{rows}</tbody></table></div>")
 
 
 # ─────────────────────────────────── diff ───────────────────────────────────────
@@ -1192,7 +1556,7 @@ def inline_json(obj) -> str:
 
 
 def render_html(plan: dict, theme: str = "auto", static: bool = False, mermaid: bool = False,
-                transport: str = "auto") -> str:
+                transport: str = "auto", uncovered: tuple[str, ...] = ()) -> str:
     md = render_md(plan)
     graph = None
     if mermaid:
@@ -1200,10 +1564,13 @@ def render_html(plan: dict, theme: str = "auto", static: bool = False, mermaid: 
     if graph is None:
         graph = wave_graph_svg(plan)
     md_html = md_to_html(md, graph)
-    initial = "dark" if theme == "dark" else "light"
-    slots = {"TITLE": esc(plan.get("title", "")), "THEME": initial, "THEME_MODE": theme,
-             "REVIEW_MODE": "static" if static else transport, "CHARTS": charts_html(plan),
-             "PLAN_MD_HTML": md_html, "PLAN_MD_RAW": inline_json(md), "PLAN_JSON": inline_json(plan)}
+    # data-theme carries the override; "auto" matches neither token override, so the page follows
+    # prefers-color-scheme without any script.
+    slots = {"TITLE": esc(plan.get("title", "")), "THEME": theme, "THEME_MODE": theme,
+             "REVIEW_MODE": "static" if static else transport, "CHARTS": charts_html(plan, uncovered),
+             "PLAN_MD_HTML": md_html, "PLAN_MD_RAW": inline_json(md), "PLAN_JSON": inline_json(plan),
+             # Empty for schema /1, so a /1 page has no coverage panel; for /2 the page builds the panel from it.
+             "COVERAGE_JS": "\n    h+=block('',chart('requirement_coverage'));" if is_v2(plan) else ""}
     # One pass over the template: a placeholder-shaped string inside plan text is never re-expanded.
     return re.sub(r"@@([A-Z_]+)@@", lambda m: slots[m.group(1)], TEMPLATE)
 
@@ -1215,254 +1582,354 @@ TEMPLATE = r'''<!DOCTYPE html>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src http://127.0.0.1:*">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Plan walkthrough — @@TITLE@@</title>
+<title>@@TITLE@@, plan review</title>
 <style>
+/* view-tokens:start (one block, two copies: tools/companion/frame-template.html and tools/plan-render; tests/claude/test_view_style.py keeps them byte-identical) */
 :root{
-  --dur-fast:120ms;--dur-base:240ms;--dur-slow:600ms;--ease:cubic-bezier(.2,0,0,1);
-  --r-card:8px;--r-ctl:4px;--sp1:4px;--sp2:8px;--sp3:16px;--sp4:24px;--sp5:32px;
-  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,Helvetica,Arial,sans-serif;
+--bg:#FBFBFA;--surface:#FFFFFF;--sunk:#F1F1EE;--ink:#1B1D21;--ink-2:#4A4F57;--ink-3:#646A73;
+--line:#D9D9D4;--line-strong:#85888E;--accent:#1F4FD8;--on-accent:#FFFFFF;--ok:#1B6B3A;--warn:#8A5300;--stop:#B3261E;
+--scrim:rgb(0 0 0 / .4);--shadow-dialog:0 8px 24px rgb(0 0 0 / .18);
+--sans:system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;--r-mark:2px;--r-ctl:4px;--r-panel:6px;
+--dur:120ms;--ease:cubic-bezier(.2,0,0,1);
 }
-[data-theme="light"]{
-  --canvas:#F7F4EE;--surface:#FFFFFF;--surface-2:#EFEAE1;--ink:#1F2328;--ink-2:#4B5563;--ink-3:#5B6470;
-  --accent:#0B5FFF;--on-accent:#FFFFFF;--ok:#1E6B3A;--warn:#8A5A00;--stop:#B42318;--line:#908A7E;--line-soft:#D8D2C6;
-  --l-1:#F6EADF;--l-2:#E8EEF9;--l-3:#EEF2F6;--l-4:#F2E8F7;--l-5:#EAF3E6;--l-6:#FFF4D6;
-  --ok-bg:#E3F1E7;--warn-bg:#FBEFD6;--stop-bg:#FBE4E1;--accent-bg:#E6EEFF;--scrim:rgba(0,0,0,.35);
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+--bg:#16181B;--surface:#1D2024;--sunk:#24272C;--ink:#E6E7E9;--ink-2:#B4B8BF;--ink-3:#9197A0;
+--line:#34383E;--line-strong:#7A808A;--accent:#8FB0FF;--on-accent:#0E1730;--ok:#7CCB95;--warn:#E3B45C;--stop:#F0908A;
+--scrim:rgb(0 0 0 / .6);
+}}
+:root[data-theme="dark"]{
+--bg:#16181B;--surface:#1D2024;--sunk:#24272C;--ink:#E6E7E9;--ink-2:#B4B8BF;--ink-3:#9197A0;
+--line:#34383E;--line-strong:#7A808A;--accent:#8FB0FF;--on-accent:#0E1730;--ok:#7CCB95;--warn:#E3B45C;--stop:#F0908A;
+--scrim:rgb(0 0 0 / .6);
 }
-[data-theme="dark"]{
-  --canvas:#15171A;--surface:#1E2126;--surface-2:#272B31;--ink:#ECEDEE;--ink-2:#B7BCC4;--ink-3:#9AA1AB;
-  --accent:#7FA8FF;--on-accent:#0B1430;--ok:#7CCB95;--warn:#E8B85A;--stop:#F28B82;--line:#707884;--line-soft:#3A3F47;
-  --l-1:#3A2E26;--l-2:#26303F;--l-3:#2B3139;--l-4:#33293A;--l-5:#263424;--l-6:#3D3521;
-  --ok-bg:#1F3326;--warn-bg:#3A2F17;--stop-bg:#3D2321;--accent-bg:#20304F;--scrim:rgba(0,0,0,.6);
-}
+@media print{:root,:root:not([data-theme="light"]),:root[data-theme="dark"]{
+--bg:#FFFFFF;--surface:#FFFFFF;--sunk:#FFFFFF;--ink:#1B1D21;--ink-2:#4A4F57;--ink-3:#646A73;
+--line:#D9D9D4;--line-strong:#85888E;--accent:#1F4FD8;--on-accent:#FFFFFF;--ok:#1B6B3A;--warn:#8A5300;--stop:#B3261E;
+}}
+/* view-tokens:end */
 *{box-sizing:border-box}
-html{font-size:16px}
-body{margin:0;background:var(--canvas);color:var(--ink);font-family:var(--sans);line-height:1.5;font-size:1rem}
+html{font-size:14px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:14px;line-height:1.5;font-variant-numeric:tabular-nums}
 a{color:var(--accent)}
-.skip{position:absolute;left:-999px;top:8px;background:var(--surface);padding:8px 12px;border:2px solid var(--accent);border-radius:4px;z-index:20}
+b,strong,th,h1,h2,h3{font-weight:600}
+.skip{position:absolute;left:-999px;top:8px;background:var(--surface);padding:8px 12px;border:2px solid var(--accent);border-radius:var(--r-ctl);z-index:20}
 .skip:focus{left:8px}
 button{font:inherit;color:inherit}
-.btn{min-height:44px;min-width:44px;padding:0 var(--sp3);border:1px solid var(--line);background:var(--surface);border-radius:var(--r-ctl);cursor:pointer;display:inline-flex;align-items:center;gap:8px;transition:background var(--dur-fast) var(--ease)}
-.btn:hover{background:var(--surface-2)}
-.btn:active{filter:brightness(.92)}
+.btn{min-height:32px;min-width:32px;padding:0 var(--s3);border:1px solid var(--line-strong);background:var(--surface);border-radius:var(--r-ctl);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;transition:background var(--dur) var(--ease)}
+.btn:hover{background:var(--sunk)}
 .btn:disabled{opacity:.38;cursor:default;pointer-events:none}
-.btn.primary{background:var(--accent);color:var(--on-accent);border-color:transparent}
+.btn[hidden]{display:none}
+.btn.primary{background:var(--accent);color:var(--on-accent);border-color:var(--accent);font-weight:600}
+.btn.primary:hover{background:var(--accent)}
 .btn.danger{color:var(--stop);border-color:var(--stop)}
-.btn.icon{padding:0;justify-content:center}
-.btn.on{box-shadow:inset 0 0 0 2px var(--accent)}
-:focus-visible{outline:2px solid var(--accent);outline-offset:2px;box-shadow:0 0 0 2px var(--surface)}
-.label{font-size:.8125rem;line-height:1.125rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);font-weight:600}
-.mono{font-family:var(--mono);font-size:.8125rem;line-height:1.25rem}
-.chip{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:999px;font-size:.8125rem;font-weight:600;border:1px solid var(--line-soft);background:var(--surface-2);color:var(--ink)}
-.chip.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}
-.chip.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}
-.chip.stop{background:var(--stop-bg);color:var(--stop);border-color:transparent}
-.chip.accent{background:var(--accent-bg);color:var(--accent);border-color:transparent}
-.wrap{max-width:1280px;margin:0 auto;padding:var(--sp3)}
-header.top{display:flex;flex-wrap:wrap;gap:var(--sp3);align-items:center;justify-content:space-between;padding:var(--sp3) 0}
-header.top h1{font-size:1.5rem;line-height:2rem;margin:0;font-weight:700}
-.meta{display:flex;gap:var(--sp2);align-items:center;flex-wrap:wrap;color:var(--ink-2)}
-.actions{display:flex;gap:var(--sp2);flex-wrap:wrap}
-.theme{cursor:pointer;gap:10px}
-.theme select{font:inherit;color:inherit;background:transparent;border:0;min-height:40px;cursor:pointer}
-.card{background:var(--surface);border:1px solid var(--line-soft);border-radius:var(--r-card);padding:var(--sp3)}
-.controls{display:flex;gap:var(--sp2);align-items:center;flex-wrap:wrap;margin-top:var(--sp3)}
+.btn.on{color:var(--ok);border-color:var(--ok);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.label{margin:0;font-size:13px;line-height:1.5;font-weight:600;color:var(--ink-2)}
+.mono{font-family:var(--mono);font-size:13px}
+.state{font-weight:600;white-space:nowrap}
+.state.ok{color:var(--ok)}.state.warn{color:var(--warn)}.state.stop{color:var(--stop)}.state.accent{color:var(--accent)}
+.state.mark{border:1px solid currentColor;border-radius:var(--r-mark);padding:0 6px}
+.shell{display:flex;align-items:flex-start}
+.wrap{flex:1;min-width:0;max-width:1120px;margin:0 auto;padding:var(--s4)}
+header.top{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:flex-start;justify-content:space-between;padding-bottom:var(--s3);border-bottom:1px solid var(--line)}
+header.top>div:first-child{flex:1 1 420px;min-width:0}
+header.top h1{font-size:24px;line-height:1.25;margin:0}
+.meta{margin:var(--s1) 0 0;color:var(--ink-2);max-width:72ch}
+.actions{display:flex;gap:var(--s2);flex-wrap:wrap}
+.approves{display:flex;gap:var(--s2);flex-wrap:wrap}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r-panel);padding:var(--s3) var(--s4)}
+.player{margin-top:var(--s3)}
+.controls{display:flex;gap:var(--s2);align-items:center;flex-wrap:wrap}
 .controls .grow{flex:1}
-.progress{color:var(--ink-2)}
-.timeline{display:flex;gap:4px;margin-top:var(--sp3);border-radius:var(--r-card);overflow:hidden;background:var(--surface-2);padding:4px}
-.tl{flex:1;min-height:44px;min-width:44px;border:0;background:transparent;border-radius:4px;padding:6px 8px;text-align:left;cursor:pointer;position:relative;display:flex;flex-direction:column;justify-content:center}
-.tl .t{font-weight:600;font-size:.875rem}
-.tl .c{font-size:.75rem;color:var(--ink-3)}
-.tl[aria-current="step"]{background:var(--surface);box-shadow:inset 0 0 0 2px var(--accent)}
-.tl .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent);width:0;border-radius:2px}
-.main{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp3);margin-top:var(--sp3)}
+.progress{color:var(--ink-2);margin-left:var(--s2)}
+html:not([data-view="present"]) .ponly,html:not([data-view="present"]) .timeline{display:none}
+.timeline{display:flex;margin-top:var(--s2);border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface);overflow:hidden}
+.tl{flex:1;min-height:44px;min-width:44px;border:0;border-left:1px solid var(--line);border-bottom:2px solid transparent;background:transparent;color:var(--ink-2);padding:var(--s1) var(--s3);text-align:left;cursor:pointer;position:relative;display:flex;flex-direction:column;justify-content:center}
+.tl:first-child{border-left:0}
+.tl:hover{background:var(--sunk)}
+.tl:focus-visible{outline-offset:-2px}
+.tl .c{font-size:12px;color:var(--ink-3)}
+.tl[aria-current="step"]{color:var(--ink);border-bottom-color:var(--accent)}
+.tl[aria-current="step"] .t{font-weight:600}
+.tl .bar{position:absolute;left:0;top:0;height:2px;background:var(--ink-3);width:0}
+.main{display:grid;grid-template-columns:minmax(0,13fr) minmax(0,12fr);gap:var(--s4);margin-top:var(--s3);align-items:start}
+.lcol{display:flex;flex-direction:column;gap:var(--s4);min-width:0}
+.rcol{min-width:0;align-self:stretch}
 .map{grid-column:1/-1}
-.map svg{width:100%;height:auto;display:block}
-.bandlabel{font-size:11px;font-weight:700;letter-spacing:.06em;fill:var(--ink-3);text-transform:uppercase}
-.node rect{fill:var(--surface);stroke:var(--line);stroke-width:1.5;transition:stroke var(--dur-base) var(--ease),fill var(--dur-base) var(--ease),stroke-width var(--dur-base) var(--ease)}
-.node text{font-size:12px;fill:var(--ink);font-weight:600}
-.node .sub{font-size:10px;fill:var(--ink-3);font-weight:500}
-.node.new rect{stroke-dasharray:4 3}
-.node.active rect{stroke:var(--accent);stroke-width:3;fill:var(--accent-bg)}
-.node.done rect{stroke:var(--ok)}
-.node .badge{font-size:9px;font-weight:700;fill:var(--on-accent)}
-.node .badgebg{fill:var(--accent)}
+[data-view="present"] .steps,[data-view="present"] .coverage{display:none}
+[data-view="present"] .map{order:-1}
+[data-view="present"] .lcol{order:1}
+.steps{padding:0;overflow:hidden}
+.steps>.label{padding:var(--s2) var(--s4)}
+.stepscroll{max-height:calc(100vh - 208px);min-height:160px;overflow:auto;border-top:1px solid var(--line)}
+.steptable{border-collapse:separate;border-spacing:0;width:100%}
+.steptable th,.steptable td{padding:5px var(--s2);text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+.steptable thead th{position:sticky;top:0;background:var(--surface);font-size:13px;color:var(--ink-2)}
+.steptable th:first-child,.steptable td:first-child{padding-left:14px;border-left:2px solid transparent}
+.steptable th:last-child,.steptable td:last-child{padding-right:var(--s4)}
+.steptable tbody:last-child tr:last-child td{border-bottom:0}
+.steptable tbody tr{cursor:pointer}
+.steptable tbody tr:hover,.steptable tr[aria-selected="true"]{background:var(--sunk)}
+.steptable tr[aria-selected="true"] td:first-child{border-left-color:var(--accent)}
+.steptable tr[aria-selected="true"] .t{font-weight:600}
+.steptable tr:focus-visible{outline-offset:-2px}
+.steptable td{font-size:13px;white-space:nowrap}
+.steptable td.t{font-size:14px;white-space:normal;overflow-wrap:anywhere}
+.steptable td.cv{white-space:normal}
+.steptable .narrow{display:none}
+.coverage .facts th,.coverage .facts td{vertical-align:top}
+.coverage .facts th{white-space:nowrap}
+.coverage .facts td{overflow-wrap:anywhere}
+.coverage thead th{font-weight:600;color:var(--ink-2);font-size:13px;border-top:0}
+.sendnote{margin:var(--s1) 0 0;white-space:normal}
+.sendnote:empty{display:none}
+#map{overflow-x:auto;margin-top:var(--s1)}
+.map svg{display:block}
+.band{stroke:var(--line);stroke-width:1}
+.bandlabel{font-size:12px;fill:var(--ink-3)}
+.node>rect{fill:var(--surface);stroke:var(--line-strong);stroke-width:1}
+.node text{font-size:13px;fill:var(--ink)}
+.node.new>rect{stroke-dasharray:4 3}
+.node.done>rect{stroke:var(--ok)}
+.node.active>rect{stroke:var(--accent);stroke-width:2}
 .node{cursor:pointer}
-.node:focus{outline:none}.node:focus rect{stroke:var(--accent);stroke-width:3}
-.edge{stroke:var(--line);stroke-width:1.5;fill:none;transition:stroke var(--dur-base) var(--ease)}
-.edge.active{stroke:var(--accent);stroke-width:2.5}
-.packet{fill:var(--accent);opacity:0}
-.legend{display:flex;gap:var(--sp3);flex-wrap:wrap;margin-top:var(--sp2);font-size:.8125rem;color:var(--ink-2)}
+.node:focus{outline:none}
+.node:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.node:focus-visible>rect{stroke:var(--ink);stroke-width:2}
+.maphint{margin:var(--s1) 0 0}
+.maphint[hidden]{display:none}
+.edge{stroke:var(--ink-3);stroke-width:1;fill:none}
+.edge.active{stroke:var(--accent);stroke-width:2}
+.arrowhead{fill:var(--ink-3)}
+.legend{display:flex;gap:var(--s4);flex-wrap:wrap;margin-top:var(--s2);font-size:12px;color:var(--ink-3)}
 .legend span{display:inline-flex;gap:6px;align-items:center}
-.sw{width:14px;height:14px;border:1.5px solid var(--line);border-radius:3px;background:var(--surface)}
-.sw.active{border:3px solid var(--accent);background:var(--accent-bg)}.sw.new{border-style:dashed}.sw.done{border-color:var(--ok)}
-.detail h2{font-size:1.125rem;line-height:1.625rem;margin:var(--sp2) 0}
-.detail .chips{display:flex;gap:var(--sp2);flex-wrap:wrap;align-items:center}
-.kv{display:grid;grid-template-columns:120px 1fr;gap:6px var(--sp3);margin-top:var(--sp3);font-size:.9375rem}
-.kv dt{color:var(--ink-3);font-weight:600;font-size:.8125rem;letter-spacing:.04em;text-transform:uppercase;padding-top:3px}
+.sw{width:16px;height:10px;border:1px solid var(--line-strong);border-radius:var(--r-mark);background:var(--surface)}
+.sw.active{border:2px solid var(--accent)}.sw.new{border-style:dashed}.sw.done{border-color:var(--ok)}
+.stepmeta{margin:0;font-size:13px;color:var(--ink-2)}
+.detail h2,#allsteps article h2{font-size:20px;line-height:1.3;margin:var(--s1) 0 var(--s2)}
+.detail p,#allsteps p{max-width:72ch;margin:0 0 var(--s2)}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:var(--s1) var(--s4);margin:var(--s3) 0 0;padding-top:var(--s3);border-top:1px solid var(--line)}
+.kv dt{color:var(--ink-3)}
 .kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .kv ul{margin:0;padding-left:1.1em}
 .dim{color:var(--ink-3)}
-.fade{animation:fade var(--dur-fast) var(--ease)}
-@keyframes fade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
-.toolbar{display:flex;gap:var(--sp2);flex-wrap:wrap;margin-top:var(--sp3);padding-top:var(--sp3);border-top:1px solid var(--line-soft);align-items:center}
+.toolbar{display:flex;gap:var(--s2);flex-wrap:wrap;margin-top:var(--s3);align-items:center}
+.detail h3{margin:var(--s4) 0 var(--s2);padding-top:var(--s3);border-top:1px solid var(--line);font-size:14px;line-height:1.5}
 .toolbar .status{margin-left:auto}
-.side h3{margin:0 0 var(--sp2);font-size:.8125rem;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3)}
-.side .block+.block{margin-top:var(--sp4)}
-.diff{background:var(--surface-2);border-radius:var(--r-ctl);padding:var(--sp2) var(--sp3);white-space:pre-wrap;margin:0;overflow-wrap:anywhere}
+.side h3{margin:0 0 var(--s2);font-size:14px;line-height:1.5}
+.side .block+.block{margin-top:var(--s5)}
+.diff{background:var(--sunk);border-radius:var(--r-ctl);padding:var(--s2) var(--s3);white-space:pre-wrap;margin:0;overflow-wrap:anywhere}
 .diff .add,.mdbody .add{color:var(--ok)}.diff .del,.mdbody .del{color:var(--stop)}
-pre.cmd{background:var(--surface-2);border-radius:var(--r-ctl);padding:8px 12px;margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+pre.cmd{background:var(--sunk);border-radius:var(--r-ctl);padding:var(--s1) var(--s2);margin:var(--s1) 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
-.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:var(--sp3)}
-.chart{position:relative}
-.chart .label{margin-bottom:6px}
-.chart svg{width:100%;height:auto;display:block;max-height:420px}
-.chart .axis{stroke:var(--line)}
-.chart text{fill:var(--ink-2);font-size:11px}
-.chart text.big{fill:var(--ink);font-weight:700;font-size:14px}
-.chart .bar{fill:var(--accent)}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:var(--s4)}
+.chart{position:relative;overflow-x:auto}
+.chart .label{margin-bottom:var(--s1);font-size:14px;color:var(--ink)}
+.chart svg{display:block;max-width:none}
+.chart .axis{stroke:var(--line-strong)}
+.chart text{fill:var(--ink-2);font-size:12px}
+.chart text.big{fill:var(--ink);font-weight:600;font-size:14px}
+.chart .bar{fill:var(--ink-2)}
 .chart .hatch{fill:url(#hatch)}
-.chart .series{fill:none;stroke:var(--accent);stroke-width:2}
+.chart .series{fill:none;stroke:var(--ink-2);stroke-width:2}
 .chart .dot{fill:var(--ink-2)}
 .chart .dot.cur{fill:var(--accent);r:7}
 .chart .task{fill:var(--ink-3);opacity:.7}
 .chart .task.seq{fill:url(#hatch-warn)}
 .chart .task.cur{fill:var(--accent);opacity:1}
 .chart .task.deferred{opacity:.25}
-.chart .cell{stroke:var(--surface)}
-.chart .cell.ok{fill:var(--ok-bg)}.chart .cell.warn{fill:var(--warn-bg)}.chart .cell.stop{fill:var(--stop-bg)}
-.inset svg{width:100%;height:auto;display:block}
-.inset text{font-weight:700;font-size:10px}
-.wavegraph .wave{fill:var(--surface-2)}
-.wavegraph .wavelabel{font-size:12px;font-weight:700;fill:var(--ink-2)}
-.wavegraph .step rect{fill:var(--surface);stroke:var(--line);stroke-width:1.5}
+.chart .cell{fill:var(--surface);stroke:var(--line)}
+.chart .cell.warn,.chart .cell.stop{fill:var(--sunk)}
+.chart .cell.stop{stroke:var(--line-strong)}
+.facts{border-collapse:collapse;width:100%}
+.facts caption{text-align:left}
+.facts th,.facts td{padding:var(--s1) var(--s3) var(--s1) 0;text-align:left;border-top:1px solid var(--line)}
+.facts th{font-weight:400;color:var(--ink-3)}
+.wavegraph .wave{fill:none;stroke:var(--line)}
+.wavegraph .wavelabel{font-size:13px;font-weight:600;fill:var(--ink-2)}
+.wavegraph .step rect{fill:var(--surface);stroke:var(--line-strong);stroke-width:1}
 .wavegraph .step.seq rect{stroke:var(--warn);stroke-width:2}
 .wavegraph .step.deferred rect{stroke-dasharray:4 3;opacity:.5}
-.wavegraph .step .id{font-size:11px;font-weight:700;fill:var(--accent)}
-.wavegraph .step .t{font-size:11px;fill:var(--ink)}
-.wavegraph .dep{fill:none;stroke:var(--ink-3);stroke-width:1.5}
+.wavegraph .step .id{font-size:12px;font-weight:600;fill:var(--ink-2)}
+.wavegraph .step .t{font-size:12px;fill:var(--ink)}
+.wavegraph .dep{fill:none;stroke:var(--ink-3);stroke-width:1}
 .wavegraph marker path{fill:var(--ink-3)}
-.graph{background:var(--surface-2);border-radius:var(--r-card);padding:var(--sp2);margin:var(--sp2) 0;overflow:auto}
-.graph svg{max-width:100%;height:auto}
-.ring{width:40px;height:40px;flex:none}
-.ring circle{fill:none;stroke-width:4;stroke:var(--line-soft)}
+.graph{border:1px solid var(--line);border-radius:var(--r-panel);padding:var(--s2);margin:var(--s2) 0;overflow:auto}
+.graph svg{display:block;max-width:none}
+.ring{width:24px;height:24px;flex:none}
+.ring circle{fill:none;stroke-width:4;stroke:var(--line)}
 .ring circle.arc{stroke:var(--accent);stroke-dasharray:60 100;stroke-linecap:round;transform-origin:50% 50%;animation:spin 1.2s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.revising{display:flex;gap:var(--sp3);align-items:center;background:var(--accent-bg);border-radius:var(--r-card);padding:var(--sp2) var(--sp3);margin-top:var(--sp3)}
-.banner{background:var(--warn-bg);color:var(--warn);border-radius:var(--r-card);padding:var(--sp2) var(--sp3);margin-top:var(--sp3);font-weight:600}
-.banner.edit{background:var(--accent-bg);color:var(--accent)}
-.changes{border-collapse:collapse;width:100%;font-size:.8125rem;margin-top:var(--sp2)}.changes th,.changes td{border:1px solid var(--line-soft);padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}.changes th{background:var(--surface-2)}.changes .add{color:var(--ok)}.changes .del{color:var(--stop)}
-.whatchanged p{margin:0 0 var(--sp2)}
-.sheet-bg{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:10;padding:var(--sp3)}
+.revising{display:flex;gap:var(--s3);align-items:center;border-left:2px solid var(--accent);padding:var(--s1) var(--s3);margin-top:var(--s3)}
+.banner{border-left:2px solid var(--warn);padding:var(--s1) var(--s3);margin-top:var(--s3)}
+.banner.edit{border-left-color:var(--accent)}
+.changes{border-collapse:collapse;width:100%;font-size:13px;margin-top:var(--s2)}.changes th,.changes td{border:1px solid var(--line);padding:4px 8px;text-align:left;vertical-align:top;overflow-wrap:anywhere}.changes .add{color:var(--ok)}.changes .del{color:var(--stop)}
+.whatchanged p{margin:0 0 var(--s2)}
+.sheet-bg{position:fixed;inset:0;background:var(--scrim);display:none;align-items:center;justify-content:center;z-index:10;padding:var(--s4)}
 .sheet-bg[open]{display:flex}
-.sheet{background:var(--surface);border-radius:var(--r-card);padding:var(--sp4);max-width:560px;width:100%;border:1px solid var(--line)}
-.sheet h2{margin:0 0 var(--sp2);font-size:1.125rem}
-.sheet p{color:var(--ink-2);margin:0 0 var(--sp3)}
-.sheet textarea,.helper-form textarea{width:100%;min-height:120px;font:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:var(--r-ctl);background:var(--surface);color:var(--ink);resize:vertical}
-.sheet .row{display:flex;gap:var(--sp2);justify-content:flex-end;margin-top:var(--sp3)}
-.sheet label{display:block;font-weight:600;margin-bottom:4px}
-.hint{font-size:.8125rem;color:var(--ink-3)}
-.helper-fab{position:fixed;right:24px;bottom:24px;width:56px;height:56px;border-radius:999px;font-size:1.5rem;justify-content:center;box-shadow:0 2px 8px rgba(0,0,0,.25);z-index:9}
-.helper{position:fixed;right:24px;bottom:92px;width:380px;max-width:calc(100vw - 48px);max-height:min(640px,calc(100vh - 120px));background:var(--surface);border:1px solid var(--line);border-radius:var(--r-card);display:flex;flex-direction:column;z-index:9;box-shadow:0 8px 24px rgba(0,0,0,.18)}
+.sheet{background:var(--surface);border-radius:var(--r-panel);padding:var(--s5);max-width:560px;width:100%;border:1px solid var(--line-strong);box-shadow:var(--shadow-dialog)}
+.sheet h2{margin:0 0 var(--s2);font-size:16px;line-height:1.4}
+.sheet p{color:var(--ink-2);margin:0 0 var(--s3)}
+.sheet textarea,.helper-form textarea{width:100%;min-height:120px;font:inherit;padding:var(--s2) var(--s3);border:1px solid var(--line-strong);border-radius:var(--r-ctl);background:var(--surface);color:var(--ink);resize:vertical}
+.sheet .row{display:flex;gap:var(--s2);justify-content:flex-end;margin-top:var(--s3)}
+.sheet label{display:block;font-weight:600;margin-bottom:var(--s1)}
+.hint{font-size:12px;color:var(--ink-3)}
+.helper{position:sticky;top:0;flex:none;width:380px;height:100vh;background:var(--surface);border-left:1px solid var(--line);display:flex;flex-direction:column}
 .helper[hidden]{display:none}
-.helper-head{display:flex;justify-content:space-between;align-items:flex-start;padding:var(--sp3);border-bottom:1px solid var(--line-soft)}
-.helper-link{font-size:.8125rem;color:var(--ink-2);display:flex;gap:6px;align-items:center;margin-top:2px}
-.helper-link .dot{width:8px;height:8px;border-radius:999px;background:var(--warn);display:inline-block}
-.helper-link.live .dot{background:var(--ok)}
-.helper-intro{margin:0;padding:var(--sp2) var(--sp3);font-size:.875rem;color:var(--ink-2);border-bottom:1px solid var(--line-soft)}
-.helper-log{flex:1;overflow:auto;padding:var(--sp3);display:flex;flex-direction:column;gap:var(--sp2);min-height:120px}
-.msg{max-width:92%;padding:8px 12px;border-radius:12px;font-size:.9375rem;line-height:1.4;overflow-wrap:anywhere}
-.msg.you{align-self:flex-end;background:var(--accent);color:var(--on-accent);border-bottom-right-radius:4px}
-.msg.claude{align-self:flex-start;background:var(--surface-2);border-bottom-left-radius:4px}
-.msg.sys{align-self:center;font-size:.8125rem;color:var(--ink-3)}
-.msg .who{display:block;font-size:.6875rem;letter-spacing:.06em;text-transform:uppercase;opacity:.75;margin-bottom:2px}
-.helper-form{padding:var(--sp3);border-top:1px solid var(--line-soft)}
-.helper-form textarea{min-height:72px;padding:8px 10px}
-.helper-form .row{display:flex;justify-content:space-between;align-items:center;gap:var(--sp2);margin-top:var(--sp2)}
-.helper-scope{display:flex;gap:var(--sp3);font-size:.875rem;margin-bottom:var(--sp2)}
-.helper-scope label{display:inline-flex;gap:6px;align-items:center;min-height:44px;padding:0 6px;cursor:pointer}
-.helper-scope input{width:20px;height:20px;margin:0}
+.helper-head{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--s2);padding:var(--s3) var(--s4);border-bottom:1px solid var(--line)}
+.helper-head .label{font-size:14px;color:var(--ink)}
+.helper-link{font-size:12px;color:var(--ink-3)}
+.helper-intro{margin:0;padding:var(--s2) var(--s4);font-size:13px;color:var(--ink-2);border-bottom:1px solid var(--line)}
+.helper-log{flex:1;overflow:auto;padding:var(--s3) var(--s4);display:flex;flex-direction:column;gap:var(--s3);min-height:120px}
+.msg{overflow-wrap:anywhere}
+.msg .who{display:block;font-size:12px;font-weight:600;color:var(--ink-3)}
+.msg.sys{font-size:13px;color:var(--ink-3)}
+.helper-form{padding:var(--s3) var(--s4);border-top:1px solid var(--line)}
+.helper-form textarea{min-height:72px}
+.helper-form .row{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);margin-top:var(--s2)}
+.helper-scope{display:flex;gap:var(--s4);margin-bottom:var(--s2)}
+.helper-scope label{display:inline-flex;gap:6px;align-items:center;min-height:32px;cursor:pointer}
+.helper-scope input{margin:0;accent-color:var(--accent)}
 .mdsheet{max-width:960px;max-height:calc(100vh - 48px);display:flex;flex-direction:column;padding:0}
-.mdhead{display:flex;justify-content:space-between;gap:var(--sp3);align-items:flex-start;padding:var(--sp3) var(--sp4);border-bottom:1px solid var(--line-soft);flex-wrap:wrap}
+.mdhead{display:flex;justify-content:space-between;gap:var(--s4);align-items:flex-start;padding:var(--s4) var(--s5);border-bottom:1px solid var(--line);flex-wrap:wrap}
 .mdhead p{margin:0}
-.mdbody{overflow:auto;padding:var(--sp3) var(--sp4) var(--sp4);font-size:.9375rem}
-.mdbody h1{font-size:1.5rem;margin:.2em 0 .4em}.mdbody h2{font-size:1.125rem;margin:1.4em 0 .4em;padding-top:.6em;border-top:1px solid var(--line-soft)}.mdbody h3{font-size:1rem;margin:1.2em 0 .3em}
-.mdbody code{font-family:var(--mono);font-size:.8125rem;background:var(--surface-2);padding:1px 5px;border-radius:3px}
-.mdbody pre{background:var(--surface-2);padding:10px 12px;border-radius:var(--r-ctl);overflow:auto}.mdbody pre code{background:none;padding:0}
-.mdbody table{border-collapse:collapse;width:100%;font-size:.875rem}.mdbody th,.mdbody td{border:1px solid var(--line-soft);padding:5px 8px;text-align:left}.mdbody th{background:var(--surface-2)}
-.mdbody blockquote{border-left:3px solid var(--line);margin:0;padding:2px 12px;color:var(--ink-2)}
+.mdhead .row{margin:0}
+.mdbody{overflow:auto;padding:var(--s4) var(--s5) var(--s5)}
+.mdbody h1{font-size:20px;margin:.2em 0 .4em}.mdbody h2{font-size:16px;margin:1.4em 0 .4em;padding-top:.6em;border-top:1px solid var(--line)}.mdbody h3{font-size:14px;margin:1.2em 0 .3em}
+.mdbody code{font-family:var(--mono);font-size:13px;background:var(--sunk);padding:1px 4px;border-radius:var(--r-mark)}
+.mdbody pre{background:var(--sunk);padding:var(--s2) var(--s3);border-radius:var(--r-ctl);overflow:auto}.mdbody pre code{background:none;padding:0}
+.mdbody table{border-collapse:collapse;width:100%;font-size:13px}.mdbody th,.mdbody td{border:1px solid var(--line);padding:4px 8px;text-align:left}
+.mdbody blockquote{border-left:2px solid var(--line-strong);margin:0;padding:2px 12px;color:var(--ink-2)}
 .mdbody ul,.mdbody ol{padding-left:1.4em}.mdbody li.task{list-style:none;margin-left:-1.2em}
 .mdbody input[type=checkbox]{margin-right:6px}
-footer{margin-top:var(--sp4);color:var(--ink-3);font-size:.875rem;display:flex;gap:var(--sp3);flex-wrap:wrap;justify-content:space-between}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--canvas);padding:10px 16px;border-radius:var(--r-card);opacity:0;transition:opacity var(--dur-base) var(--ease);pointer-events:none;font-size:.9375rem;max-width:90vw}
+footer{margin-top:var(--s5);padding-top:var(--s3);border-top:1px solid var(--line);color:var(--ink-3);font-size:12px;display:flex;gap:var(--s2) var(--s5);flex-wrap:wrap;justify-content:space-between}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:var(--s2) var(--s4);border-radius:var(--r-ctl);opacity:0;transition:opacity var(--dur) var(--ease);pointer-events:none;max-width:90vw}
 .toast.show{opacity:1}
-.kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 6px;font-family:var(--mono);font-size:.75rem;background:var(--surface)}
-.help{display:none;margin-top:var(--sp3)}
+.kbd{display:inline-block;border:1px solid var(--line-strong);border-radius:var(--r-mark);padding:0 6px;font-family:var(--mono);font-size:12px;background:var(--surface)}
+.help{display:none;margin-top:var(--s2);padding:var(--s3) var(--s4);border:1px solid var(--line);border-radius:var(--r-panel);background:var(--surface)}
 .help[open]{display:block}
-.help dl{display:grid;grid-template-columns:auto 1fr;gap:4px 16px;margin:0}
+.help dl{display:grid;grid-template-columns:repeat(3,auto 1fr);gap:var(--s1) var(--s4);margin:0}
+.help dd{margin:0}
+.themepick{display:flex;gap:var(--s2);align-items:center;margin-top:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}
+.themepick select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line-strong);border-radius:var(--r-ctl);min-height:32px;padding:0 var(--s2)}
 #charts{display:none}
-@media (max-width:1007px){.main{grid-template-columns:1fr}.kv{grid-template-columns:100px 1fr}}
+#allsteps{margin-top:var(--s5)}
+#allsteps[hidden]{display:none}
+#allsteps article{margin-top:var(--s3)}
+@media (pointer:coarse){.btn,.themepick select{min-height:44px;min-width:44px}.helper-scope label{min-height:44px}.steptable tbody tr{height:44px}.steptable tbody td{padding-top:var(--s3);padding-bottom:var(--s3)}}
+@media (min-width:1008px){html:not([data-view="present"]) #detail{position:sticky;top:var(--s3);max-height:calc(100vh - 24px);overflow:auto}}
+@media (max-width:719px){.steptable .opt{display:none}}
+@media (max-width:479px){.steptable .rk{display:none}.steptable .narrow{display:inline-block;font-size:12px;white-space:nowrap}.steptable th,.steptable td{padding:4px 6px}.steptable td.t{font-size:13px}.steptable th:first-child,.steptable td:first-child{padding-left:10px}.steptable th:last-child,.steptable td:last-child{padding-right:10px}}
+@media (max-width:479px) and (pointer:coarse){.steptable tbody td{padding-top:6px;padding-bottom:6px}}
+@media (max-width:1007px){.main{grid-template-columns:minmax(0,1fr)}.lcol,.rcol{display:contents}.steps{order:1}#detail{order:2}.coverage{order:3}.side{order:4}.map{order:5}.stepscroll{max-height:none}.kv{grid-template-columns:88px minmax(0,1fr)}.help dl{grid-template-columns:auto 1fr}.shell{flex-direction:column-reverse;align-items:stretch}.helper{position:static;width:auto;height:auto;max-height:70vh;border-left:0;border-bottom:1px solid var(--line)}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}.ring circle.arc{stroke-dasharray:160 0}}
+@media print{
+.skip,.actions,.player .controls,.help,.legend,#detail,.side,.helper,.toast,.sheet-bg,#modenote,#sendnote,.timeline{display:none!important}
+.steps,.coverage{display:block!important}
+.lcol{display:block}
+.stepscroll{max-height:none;overflow:visible}
+.steptable thead th{position:static}
+#allsteps,#allsteps[hidden]{display:block!important}
+.wrap{max-width:none;padding:0}
+.main{display:block}
+.card{border:0;border-radius:0;padding:0}
+#allsteps article{break-inside:avoid;border-top:1px solid var(--line);padding-top:var(--s3)}
+.steps,.coverage,.map{break-inside:avoid;margin-top:var(--s3)}
+a[href^="http"]::after{content:" (" attr(href) ")"}
+}
 </style>
 </head>
 <body>
 <a class="skip" href="#detail">Skip to step detail</a>
-<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute"><defs>
+<svg width="0" height="0" aria-hidden="true" focusable="false" class="sr"><defs>
 <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--ink-3)"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--surface)" stroke-width="3"/></pattern>
 <pattern id="hatch-warn" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="var(--warn)"/><line x1="0" y1="0" x2="0" y2="6" stroke="var(--surface)" stroke-width="2"/></pattern>
 </defs></svg>
+<div class="shell">
 <div class="wrap">
 <header class="top">
   <div>
-    <div class="label">magician · /blueprint · plan review</div>
     <h1 id="title">@@TITLE@@</h1>
-    <div class="meta"><span class="chip accent" id="ver"></span><span id="counts"></span><span class="chip" id="planstatus"></span><span class="chip" id="tally" aria-live="polite"></span></div>
+    <p class="meta"><span id="ver"></span> <span id="counts"></span> Review state: <span class="state" id="planstatus"></span>; <span id="tally" aria-live="polite"></span>.</p>
+    <p class="sendnote state" id="sendnote" role="status" aria-live="polite"></p>
   </div>
   <div class="actions">
-    <label class="btn theme" for="theme"><span class="label">Plan theme</span><select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <button class="btn" id="showmd" aria-haspopup="dialog">Show plan document</button>
     <button class="btn danger" id="reject">Reject plan</button>
-    <button class="btn primary" id="approveplan">Approve plan</button>
+    <span class="approves" id="approves">
+      <button class="btn" id="approvebuild" data-approve="approve-build" hidden>Approve and build</button>
+      <button class="btn" id="approvestay" data-approve="approve-stay">Approve, stay on this branch</button>
+      <button class="btn primary" id="approveplan" data-approve="approve">Approve plan</button>
+    </span>
   </div>
 </header>
 
-<section class="card" aria-label="Player">
+<section class="player" aria-label="View controls">
   <div class="controls">
-    <button class="btn primary" id="play" aria-pressed="false">▶ Play</button>
-    <button class="btn" id="prev">◀ Previous</button>
-    <button class="btn" id="next">Next ▶</button>
-    <button class="btn" id="restart">↺ Restart</button>
-    <button class="btn" id="speed">Speed 1×</button>
-    <span class="grow"></span>
+    <button class="btn" id="prev">Previous</button>
+    <button class="btn" id="next">Next</button>
+    <button class="btn ponly" id="play" aria-pressed="false">Play</button>
+    <button class="btn ponly" id="restart">Restart</button>
+    <button class="btn ponly" id="speed">Speed 1x</button>
     <span class="progress" id="progress" aria-live="polite"></span>
-    <button class="btn icon" id="helpbtn" aria-label="Keyboard help" aria-expanded="false">?</button>
+    <span class="grow"></span>
+    <button class="btn" id="helperbtn" aria-expanded="false" aria-controls="helper">Ask Claude</button>
+    <button class="btn" id="showmd" aria-haspopup="dialog">Show plan document</button>
+    <button class="btn" id="present" aria-pressed="false" aria-controls="timeline">Present</button>
+    <button class="btn" id="expandall" aria-pressed="false" aria-controls="allsteps">Expand all steps</button>
+    <button class="btn" id="helpbtn" aria-expanded="false" aria-controls="help">Keys and theme</button>
   </div>
   <div class="help" id="help">
-    <dl><dt><span class="kbd">Space</span></dt><dd>Play / pause</dd><dt><span class="kbd">←</span> <span class="kbd">→</span></dt><dd>Previous / next step</dd><dt><span class="kbd">R</span></dt><dd>Restart</dd><dt><span class="kbd">S</span></dt><dd>Cycle speed</dd><dt><span class="kbd">A</span></dt><dd>Approve step</dd><dt><span class="kbd">C</span></dt><dd>Request change</dd><dt><span class="kbd">E</span></dt><dd>Edit step</dd><dt><span class="kbd">D</span></dt><dd>Defer step</dd><dt><span class="kbd">H</span></dt><dd>Helper panel</dd><dt><span class="kbd">?</span></dt><dd>This help</dd><dt><span class="kbd">Esc</span></dt><dd>Close sheet</dd></dl>
+    <dl><dt><span class="kbd">J</span> <span class="kbd">K</span></dt><dd>Next or previous step</dd><dt><span class="kbd">Left</span> <span class="kbd">Right</span></dt><dd>Previous or next step</dd><dt><span class="kbd">Up</span> <span class="kbd">Down</span></dt><dd>Move in the step table</dd><dt><span class="kbd">Enter</span></dt><dd>Go to the detail of the selected row</dd><dt><span class="kbd">A</span></dt><dd>Approve step</dd><dt><span class="kbd">C</span></dt><dd>Request change</dd><dt><span class="kbd">E</span></dt><dd>Edit step</dd><dt><span class="kbd">D</span></dt><dd>Defer step</dd><dt><span class="kbd">H</span></dt><dd>Ask Claude panel</dd><dt><span class="kbd">P</span></dt><dd>Present, step by step</dd><dt><span class="kbd">Space</span></dt><dd>Present and play, or pause</dd><dt><span class="kbd">R</span></dt><dd>Restart</dd><dt><span class="kbd">S</span></dt><dd>Cycle speed</dd><dt><span class="kbd">?</span></dt><dd>This help</dd><dt><span class="kbd">Esc</span></dt><dd>Close a dialog, a panel or the presentation</dd></dl>
+    <div class="themepick"><label for="theme">Theme</label><select id="theme"><option value="auto">Follow the system</option><option value="light">Light</option><option value="dark">Dark</option></select></div>
   </div>
   <div class="timeline" id="timeline" role="tablist" aria-label="Waves"></div>
 </section>
 
 <div class="main">
-  <section class="card map" aria-label="Architecture map">
-    <div class="label">Architecture map — what the plan touches</div>
-    <div id="map"></div>
-    <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan</span><span><i class="sw active"></i>touched by this step</span><span><i class="sw done"></i>approved</span></div>
-  </section>
+  <div class="lcol">
+    <section class="card steps" aria-labelledby="stepshead">
+      <h2 class="label" id="stepshead">Steps</h2>
+      <div class="stepscroll"><table class="steptable" id="steptable" role="grid" aria-labelledby="stepshead"></table></div>
+    </section>
+    <section class="card side" aria-label="Figures for the selected step">
+      <div id="sidebody"></div>
+    </section>
+  </div>
 
+  <div class="rcol">
   <section class="card detail" id="detail" aria-label="Step detail" tabindex="-1">
     <div id="detailbody"></div>
   </section>
+  </div>
 
-  <section class="card side" aria-label="Context panel">
-    <div id="sidebody"></div>
+  <section class="card map" aria-labelledby="maphead">
+    <h2 class="label" id="maphead">What the plan touches</h2>
+    <div id="map"></div>
+    <p class="hint maphint" id="maphint" hidden>The map is wider than this screen. Scroll it sideways to see the rest.</p>
+    <div class="legend"><span><i class="sw"></i>existing</span><span><i class="sw new"></i>new in this plan, marked +</span><span><i class="sw active"></i>touched by the selected step</span><span><i class="sw done"></i>approved</span></div>
   </section>
 </div>
+
+<section id="allsteps" aria-label="All steps" hidden></section>
 
 <footer>
   <span>Sources: <span id="sources"></span></span>
   <span id="modenote"></span>
 </footer>
+</div>
+<aside class="helper" id="helper" aria-label="Ask Claude" hidden>
+  <div class="helper-head"><div><div class="label">Ask Claude</div><div class="helper-link" id="helperlink"><span id="helperstatus"></span></div></div><button class="btn" id="helperclose">Close</button></div>
+  <p class="helper-intro" id="helperintro"></p>
+  <div class="helper-log" id="helperlog" aria-live="polite"></div>
+  <form class="helper-form" id="helperform">
+    <div class="helper-scope" role="radiogroup" aria-label="Scope"><label><input type="radio" name="scope" value="step" checked> This step (<span id="helperstep">context</span>)</label><label><input type="radio" name="scope" value="plan"> Whole plan</label></div>
+    <label class="sr" for="helpertext">Message</label>
+    <textarea id="helpertext" rows="3" maxlength="2000" placeholder="For example: use a managed Redis instead of self-hosted"></textarea>
+    <div class="row"><span class="hint" id="helperhint"></span><button class="btn" type="submit" id="helpersend">Send</button></div>
+  </form>
+</aside>
 </div>
 
 <div class="sheet-bg" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
@@ -1473,21 +1940,9 @@ footer{margin-top:var(--sp4);color:var(--ink-3);font-size:.875rem;display:flex;g
     <div class="row"><button class="btn" id="sheet-cancel">Cancel</button><button class="btn primary" id="sheet-ok">Send</button></div>
   </div>
 </div>
-<button class="btn primary helper-fab" id="helperbtn" aria-expanded="false" aria-controls="helper" aria-label="Open the Claude helper">✦</button>
-<aside class="helper" id="helper" aria-label="Claude helper" hidden>
-  <div class="helper-head"><div><div class="label">✦ Claude helper</div><div class="helper-link" id="helperlink"><span class="dot"></span><span id="helperstatus"></span></div></div><button class="btn icon" id="helperclose" aria-label="Close helper">×</button></div>
-  <p class="helper-intro" id="helperintro"></p>
-  <div class="helper-log" id="helperlog" aria-live="polite"></div>
-  <form class="helper-form" id="helperform">
-    <div class="helper-scope" role="radiogroup" aria-label="Scope"><label><input type="radio" name="scope" value="step" checked> This step (<span id="helperstep">—</span>)</label><label><input type="radio" name="scope" value="plan"> Whole plan</label></div>
-    <label class="sr" for="helpertext">Message</label>
-    <textarea id="helpertext" rows="3" maxlength="2000" placeholder="e.g. use a managed Redis instead of self-hosted"></textarea>
-    <div class="row"><span class="hint" id="helperhint"></span><button class="btn primary" type="submit" id="helpersend">Send</button></div>
-  </form>
-</aside>
 <div class="sheet-bg" id="mddlg" role="dialog" aria-modal="true" aria-labelledby="md-title">
   <div class="sheet mdsheet">
-    <div class="mdhead"><div><h2 id="md-title">Plan document — plan.md</h2><p>What /orchestrate and /ward will execute. Rendered from the same plan.json as this page.</p><p class="hint" id="mdnote"></p></div><div class="row" style="margin:0"><button class="btn" id="md-copy">Copy plan</button><button class="btn primary" id="md-close">Close</button></div></div>
+    <div class="mdhead"><div><h2 id="md-title">Plan document (plan.md)</h2><p>What /build and /tdd will execute. Rendered from the same plan.json as this page.</p><p class="hint" id="mdnote"></p></div><div class="row"><button class="btn" id="md-copy">Copy plan</button><button class="btn" id="md-close">Close</button></div></div>
     <div class="mdbody" id="mdbody" tabindex="0"></div>
   </div>
 </div>
@@ -1517,6 +1972,11 @@ const root=document.documentElement;
 const MODE=root.dataset.review||'auto';
 const LIVE=((MODE==='auto'||MODE==='local')&&window.__MAGICIAN_LIVE&&typeof window.__MAGICIAN_LIVE==='object')?window.__MAGICIAN_LIVE:null;
 const ARTIFACT_HOST=!LIVE&&(MODE==='auto'||MODE==='artifact')&&!!(window.claude&&typeof window.claude.use==='function');
+/* Approve buttons (tools/companion/PROTOCOL.md): the companion names the ones to show in LIVE.options, first = primary.
+   approve = the default; approve-stay = stay on this branch; approve-build = approve and build (a standalone /breakdown). */
+const APPROVE_IDS={'approve':'approveplan','approve-stay':'approvestay','approve-build':'approvebuild'};
+const OPTIONS=(()=>{const o=(LIVE&&Array.isArray(LIVE.options)?LIVE.options:[]).filter((x,i,a)=>APPROVE_IDS[x]&&a.indexOf(x)===i); return o.includes('approve')?o:['approve','approve-stay']})();
+const approveButtons=()=>OPTIONS.map(o=>document.getElementById(APPROVE_IDS[o]));
 const RENDERED_VERSION=Number(PLAN.version)||1;
 PLAN.version=RENDERED_VERSION;
 const steps=PLAN.steps||[]; const byId={};
@@ -1525,9 +1985,9 @@ steps.forEach(normStep); steps.forEach(s=>{byId[s.id]=s});
 const ctx=PLAN.context||{}; const comps=[]; const edges=[]; const layers=[];
 function deriveContext(){comps.length=0; edges.length=0; layers.length=0; (ctx.components||[]).filter(c=>c&&c.id).forEach(c=>comps.push(c)); (ctx.edges||[]).map(e=>Array.isArray(e)?e:[e.from,e.to]).filter(e=>e[0]&&e[1]).forEach(e=>edges.push(e)); comps.forEach(c=>{if(!layers.includes(c.layer)) layers.push(c.layer)}); steps.forEach(s=>{if(s.layer&&!layers.includes(s.layer)) layers.push(s.layer)})}
 deriveContext();
-const tint=l=>'var(--l-'+((Math.max(0,layers.indexOf(l))%6)+1)+')';
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
-let cur=0, playing=false, speed=1, timer=null, dwellStart=0, dwellLen=0, raf=null;
+let cur=0, playing=false, presenting=false, speed=1, timer=null, dwellStart=0, dwellLen=0, raf=null;
+const V2=PLAN.schema==='magician.plan/2';
 const items=[{kind:'context',id:'context'}].concat(steps);
 let n=items.length;
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
@@ -1541,104 +2001,140 @@ const REVISING_TYPES=['step.change_request','step.edit','plan.change_request'];
 const WAIT_MS=600000; /* 10 min without a revision ⇒ "waiting for Claude" */
 let revising=null;   /* {step, started, confirmed, waiting} while a revision is in flight */
 function liveUrl(p){const b=String(LIVE&&LIVE.base||''); return b?b.replace(/\/+$/,'')+'/'+p:p}
-function statusLine(){return link.kind==='local'?'Live · same session · events.jsonl':link.kind==='artifact'?'Artifact · database · events collection':link.kind==='pending'?'Artifact · connecting to the database…':'Static — this page cannot reach the session; reply in chat (e.g. “T7: use managed Redis”)'}
+function statusLine(){return link.kind==='local'?'Live: this page talks to the session that wrote the plan (events.jsonl)':link.kind==='artifact'?'Artifact: review events go to the artifact database':link.kind==='pending'?'Artifact: connecting to the database':'Static: this page cannot reach the session. Reply in chat, for example “T7: use managed Redis”'}
 
 /* ---------- header ---------- */
 function renderHeader(){
-  $('#ver').textContent='v'+PLAN.version;
+  $('#ver').textContent='Plan version '+PLAN.version+',';
   const par=steps.filter(s=>s.parallel).length;
-  $('#counts').textContent=steps.length+' steps · '+(PLAN.waves||[]).length+' waves · '+par+' parallel · ~'+(Math.round(minutes()/60*10)/10)+' h';
+  $('#counts').textContent=steps.length+' steps in '+(PLAN.waves||[]).length+' waves, '+par+' can run in parallel, about '+(Math.round(minutes()/60*10)/10)+' hours.';
   const settled=steps.every(s=>['approved','deferred','edited'].includes(s.review.status));
-  $('#approveplan').disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly; $('#approveplan').title=settled?'Every step is reviewed':'Some steps are not reviewed yet — you will be asked to confirm';
+  approveButtons().forEach(b=>{b.disabled=!(PLAN.status==='in_review'||PLAN.status==='draft')||link.readOnly; b.title=settled?'Every step is reviewed':'Some steps are not reviewed yet. You will be asked to confirm.'});
   $('#reject').disabled=link.readOnly||PLAN.status==='approved'||PLAN.status==='rejected';
   const ps=$('#planstatus'); ps.textContent=String(PLAN.status||'').replace('_',' ');
   const tally={}; steps.forEach(s=>{tally[s.review.status]=(tally[s.review.status]||0)+1});
-  $('#tally').textContent=['approved','edited','deferred','changed','revising','pending'].filter(k=>tally[k]).map(k=>tally[k]+' '+k).join(' · ')||'no steps';
-  ps.className='chip '+(PLAN.status==='approved'?'ok':PLAN.status==='rejected'?'stop':'');
-  $('#sources').textContent=(PLAN.sources||[]).map(s=>s.id+' '+s.label).join(' · ')||'—';
-  $('#modenote').textContent=(isLive()?statusLine():'Static page — review marks stay in this tab; reply in chat to change the plan')+(link.readOnly?' · read-only':'')+' · Version history: '+Array.from({length:PLAN.version},(_,k)=>'v'+(k+1)).join(', ');
-  $('#helperstatus').textContent=statusLine(); $('#helperlink').classList.toggle('live',link.kind==='local'||link.kind==='artifact');
+  $('#tally').textContent=['approved','edited','deferred','changed','revising','pending'].filter(k=>tally[k]).map(k=>tally[k]+' '+k).join(', ')||'no steps';
+  ps.className='state '+(PLAN.status==='approved'?'ok':PLAN.status==='rejected'?'stop':'warn');
+  $('#sources').textContent=(PLAN.sources||[]).map(s=>s.id+' '+s.label).join('; ')||'none listed';
+  $('#modenote').textContent=(isLive()?statusLine():'Static page: review marks stay in this tab. Reply in chat to change the plan')+(link.readOnly?' (read-only)':'')+'. Version history: '+Array.from({length:PLAN.version},(_,k)=>'v'+(k+1)).join(', ');
+  $('#helperstatus').textContent=statusLine();
   $('#helpersend').disabled=link.readOnly; $('#helpersend').textContent=isLive()?'Send':'Copy chat line';
 }
 
-/* ---------- timeline ---------- */
+/* ---------- step table: the default view. One row per step; the selected row drives the detail and the map ---------- */
+const REVIEW_WORD={pending:['','pending'],approved:['ok','approved'],deferred:['warn','deferred'],edited:['accent','edited'],changed:['warn','changed'],revising:['accent','revising']};
+function waveOf(id){const w=(PLAN.waves||[]).find(x=>(x.steps||[]).includes(id)); return w?String(w.id):''}
+function renderTable(){
+  const t=$('#steptable'); const had=t.contains(document.activeElement);
+  const row=(s,k)=>{const i=k+1, on=i===cur, lvl=s.risk.level||'low', rw=REVIEW_WORD[s.review.status]||['',s.review.status];
+    return '<tr data-i="'+i+'" data-step="'+esc(s.id)+'" aria-selected="'+on+'" tabindex="'+(on?0:-1)+'"><td class="mono">'+esc(s.id)+'</td><td class="t"><span class="ttl">'+esc(s.title)+'</span>'+(lvl==='low'?'':' <span class="narrow state '+(lvl==='high'?'stop':'warn')+'">'+esc(lvl)+' risk</span>')+'</td><td class="opt">'+esc(waveOf(s.id))+'</td><td class="opt">'+esc(s.kind)+'</td><td class="rk"><span class="state '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span></td><td>'+(rw[0]?'<span class="state '+rw[0]+'">'+esc(rw[1])+'</span>':'<span class="dim">'+esc(rw[1])+'</span>')+'</td>'+(V2?'<td class="opt mono cv">'+(esc((s.covers||[]).join(', '))||'<span class="dim">none</span>')+'</td>':'')+'</tr>'};
+  t.innerHTML='<thead><tr><th scope="col">Step</th><th scope="col">Title</th><th scope="col" class="opt">Wave</th><th scope="col" class="opt">Kind</th><th scope="col" class="rk">Risk</th><th scope="col">Review</th>'+(V2?'<th scope="col" class="opt">Covers</th>':'')+'</tr></thead>'
+    +'<tbody><tr data-i="0" aria-selected="'+(cur===0)+'" tabindex="'+(cur===0?0:-1)+'"><td class="mono">0</td><td class="t" colspan="'+(V2?6:5)+'">Overview: what exists today and what this plan changes</td></tr></tbody>'
+    +'<tbody id="steprows">'+steps.map(row).join('')+'</tbody>';
+  const sel=t.querySelector('tr[aria-selected="true"]'); const sc=t.parentNode;
+  if(sel&&sc.scrollHeight>sc.clientHeight){const top=sel.offsetTop-t.tHead.offsetHeight, bot=sel.offsetTop+sel.offsetHeight; if(top<sc.scrollTop) sc.scrollTop=top; else if(bot>sc.scrollTop+sc.clientHeight) sc.scrollTop=bot-sc.clientHeight}
+  if(had&&sel) sel.focus({preventScroll:true});
+}
+function openDetail(){const d=$('#detail'); d.focus({preventScroll:true}); if(d.getBoundingClientRect().top<0||d.getBoundingClientRect().top>innerHeight*0.6) d.scrollIntoView({block:'start'})}
+$('#steptable').onclick=e=>{const tr=e.target.closest('tr[data-i]'); if(!tr) return; go(Number(tr.dataset.i)); const d=$('#detail').getBoundingClientRect(); if(d.top>innerHeight*0.6) $('#detail').scrollIntoView({block:'start'})};
+$('#steptable').onkeydown=e=>{const k=e.key; if(e.metaKey||e.ctrlKey||e.altKey) return; if(k==='ArrowDown'){e.preventDefault();go(cur+1)} else if(k==='ArrowUp'){e.preventDefault();go(cur-1)} else if(k==='Home'){e.preventDefault();go(0)} else if(k==='End'){e.preventDefault();go(n-1)} else if(k==='Enter'){e.preventDefault();openDetail()}};
+
+/* ---------- timeline (Present mode only) ---------- */
 function renderTimeline(){
   const tl=$('#timeline'); tl.innerHTML='';
   const groups=[{id:'ctx',title:'Context',count:1,idx:[0]}].concat((PLAN.waves||[]).map(w=>({id:w.id,title:w.title||'',count:(w.steps||[]).length,idx:(w.steps||[]).map(id=>items.findIndex(i=>i.id===id)).filter(i=>i>0)})));
   groups.forEach(g=>{
     const b=document.createElement('button'); b.className='tl'; b.setAttribute('role','tab'); b.type='button';
-    b.innerHTML='<span class="t">'+(g.id==='ctx'?'':esc(g.id)+' · ')+esc(g.title)+'</span><span class="c">'+(g.id==='ctx'?'step 0':g.count+' steps')+'</span><span class="bar"></span>';
+    b.innerHTML='<span class="t">'+(g.id==='ctx'?'':esc(g.id)+' ')+esc(g.title)+'</span><span class="c">'+(g.id==='ctx'?'step 0':g.count+' steps')+'</span><span class="bar"></span>';
     const on=g.idx.includes(cur); b.setAttribute('aria-selected',on); if(on) b.setAttribute('aria-current','step');
     b.onclick=()=>{if(g.idx.length) go(g.idx[0])}; tl.appendChild(b);
   });
 }
 
 /* ---------- map ---------- */
-const pos={};
+const pos={}; let mapW=0;
 function buildMap(){
-  if(!comps.length){$('#map').innerHTML='<p class="dim">No components declared in context.components — nothing to map.</p>';return}
-  const W=1200,bandH=86,pad=16; const H=layers.length*bandH+pad;
-  let svg='<svg viewBox="0 0 '+W+' '+H+'" role="img" aria-labelledby="maptitle mapdesc"><title id="maptitle">Architecture map</title><desc id="mapdesc">'+esc(layers.map(l=>l+': '+comps.filter(c=>c.layer===l).map(c=>c.label).join(', ')).join('. '))+'</desc>';
+  const host=$('#map');
+  if(!comps.length){host.innerHTML='<p class="dim">No components are declared in context.components, so there is nothing to map.</p>';return}
+  /* Drawn at the real pixel width so SVG text is never scaled below its stated size; a lane that needs more room scrolls. */
+  const bandH=56,nodeW=168,nodeH=32,left=112; const most=Math.max.apply(null,layers.map(l=>comps.filter(c=>c.layer===l).length).concat([1]));
+  mapW=Math.floor(host.clientWidth)||1086; const W=Math.max(mapW,left+most*(nodeW+24)); const H=layers.length*bandH;
+  let svg='<svg viewBox="0 0 '+W+' '+H+'" width="'+W+'" height="'+H+'" role="img" aria-labelledby="maptitle mapdesc"><title id="maptitle">Architecture map</title><desc id="mapdesc">'+esc(layers.map(l=>l+': '+comps.filter(c=>c.layer===l).map(c=>c.label).join(', ')).join('. '))+'</desc>';
+  svg+='<defs><marker id="maparrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto"><path class="arrowhead" d="M0,0 L8,4 L0,8 z"/></marker></defs>';
   layers.forEach((l,i)=>{
-    const y=i*bandH+8; svg+='<rect class="band" fill="'+tint(l)+'" x="0" y="'+y+'" width="'+W+'" height="'+(bandH-6)+'" rx="8"/><text class="bandlabel" x="14" y="'+(y+18)+'">'+esc(l)+'</text>';
-    const cs=comps.filter(c=>c.layer===l); const gap=(W-120)/Math.max(1,cs.length);
-    cs.forEach((c,j)=>{const x=110+j*gap+gap/2-80, cy=y+30; pos[c.id]={x:x+80,y:cy+22,l:x,r:x+160,t:cy,b:cy+44};});
+    const y=i*bandH; svg+=(i?'<line class="band" x1="0" y1="'+y+'" x2="'+W+'" y2="'+y+'"/>':'')+'<text class="bandlabel" x="0" y="'+(y+bandH/2+4)+'">'+esc(l)+'</text>';
+    const cs=comps.filter(c=>c.layer===l); const gap=(W-left)/Math.max(1,cs.length);
+    cs.forEach((c,j)=>{const x=Math.round(left+j*gap+gap/2-nodeW/2), t=y+(bandH-nodeH)/2; pos[c.id]={x:x+nodeW/2,y:t+nodeH/2,l:x,r:x+nodeW,t:t,b:t+nodeH};});
   });
-  svg+='<g id="edges">'+edges.map(([a,b])=>{const A=pos[a],B=pos[b]; if(!A||!B)return ''; const sy=A.y>B.y?A.t:A.b, ty=A.y>B.y?B.b:B.t; const mid=(sy+ty)/2; return '<path class="edge" data-e="'+esc(a)+'|'+esc(b)+'" d="M'+A.x+','+sy+' C'+A.x+','+mid+' '+B.x+','+mid+' '+B.x+','+ty+'"/>'}).join('')+'</g>';
-  svg+='<g id="nodes" role="group" aria-label="Components">'+comps.map(c=>{const p=pos[c.id]; const sub=c.sub||c.layer; return '<g class="node '+(c.exists===false?'new':'')+'" data-id="'+esc(c.id)+'" tabindex="0" role="button" aria-label="'+esc(c.label)+', '+esc(sub)+(c.exists===false?', new':'')+'"><rect x="'+p.l+'" y="'+p.t+'" width="160" height="44" rx="8"/><text x="'+(p.l+12)+'" y="'+(p.t+19)+'">'+esc(String(c.label||c.id).slice(0,24))+'</text><text class="sub" x="'+(p.l+12)+'" y="'+(p.t+34)+'">'+esc(String(sub).slice(0,30))+'</text>'+(c.exists===false?'<rect class="badgebg" x="'+(p.r-36)+'" y="'+(p.t-8)+'" width="30" height="16" rx="8"/><text class="badge" x="'+(p.r-29)+'" y="'+(p.t+4)+'">NEW</text>':'')+'</g>'}).join('')+'</g>';
-  svg+='<circle class="packet" r="5"/></svg>';
-  $('#map').innerHTML=svg;
-  $('#map').querySelectorAll('.node').forEach(nd=>{const open=()=>{const id=nd.dataset.id; const i=items.findIndex((it,k)=>k>0&&it.touches.includes(id)); if(i>0) go(i)}; nd.onclick=open; nd.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}}});
+  svg+='<g id="edges">'+edges.map(([a,b])=>{const A=pos[a],B=pos[b]; if(!A||!B)return ''; let d; if(A.y===B.y){d=A.x<B.x?'M'+A.r+','+A.y+' H'+(B.l-1):'M'+A.l+','+A.y+' H'+(B.r+1)} else {const sy=A.y>B.y?A.t:A.b, ty=A.y>B.y?B.b+1:B.t-1; const mid=(sy+ty)/2; d='M'+A.x+','+sy+' C'+A.x+','+mid+' '+B.x+','+mid+' '+B.x+','+ty} return '<path class="edge" data-e="'+esc(a)+'|'+esc(b)+'" d="'+d+'" marker-end="url(#maparrow)"/>'}).join('')+'</g>';
+  /* A new component is a dashed outline and a "+" in its label: one <rect> per node, so no selector can hit a second shape. */
+  svg+='<g id="nodes" role="group" aria-label="Components">'+comps.map(c=>{const p=pos[c.id]; const sub=c.sub||c.layer; const isNew=c.exists===false; return '<g class="node'+(isNew?' new':'')+'" data-id="'+esc(c.id)+'" tabindex="0" role="button" aria-label="'+esc(c.label)+', '+esc(sub)+(isNew?', new':'')+'"><title>'+esc(String(c.label||c.id)+', '+sub)+'</title><rect x="'+p.l+'" y="'+p.t+'" width="'+nodeW+'" height="'+nodeH+'" rx="4"/><text x="'+(p.l+12)+'" y="'+(p.t+21)+'">'+(isNew?'+ ':'')+esc(String(c.label||c.id).slice(0,isNew?19:21))+'</text></g>'}).join('')+'</g></svg>';
+  host.innerHTML=svg; mapHint();
+  host.querySelectorAll('.node').forEach(nd=>{const open=()=>{const id=nd.dataset.id; const i=items.findIndex((it,k)=>k>0&&it.touches.includes(id)); if(i>0) go(i)}; nd.onclick=open; nd.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();open()}}});
 }
+function mapHint(){const m=$('#map'),h=$('#maphint'); if(m&&h) h.hidden=!(m.scrollWidth>m.clientWidth+1)}
+window.addEventListener('resize',mapHint);
 function updateMap(){
   const it=items[cur]; const touched=cur===0?[]:it.touches;
   const approvedComps=new Set(steps.filter(s=>s.review.status==='approved').flatMap(s=>s.touches));
   $('#map').querySelectorAll('.node').forEach(nd=>{const id=nd.dataset.id; nd.classList.toggle('active',touched.includes(id)); nd.classList.toggle('done',!touched.includes(id)&&approvedComps.has(id));});
   $('#map').querySelectorAll('.edge').forEach(e=>{const [a,b]=e.dataset.e.split('|'); e.classList.toggle('active',touched.includes(a)&&touched.includes(b))});
-  if(!reduced&&cur>0){const e=$('#map').querySelector('.edge.active'); if(e){const pk=$('#map').querySelector('.packet'); const L=e.getTotalLength(); let t0=performance.now(); pk.style.opacity=1; (function anim(now){const k=Math.min(1,(now-t0)/600); const p=e.getPointAtLength(L*k); pk.setAttribute('cx',p.x); pk.setAttribute('cy',p.y); if(k<1)requestAnimationFrame(anim); else pk.style.opacity=0})(t0)}}
 }
+if(window.ResizeObserver) new ResizeObserver(()=>{const w=Math.floor($('#map').clientWidth); if(w&&mapW&&w!==mapW){buildMap();updateMap()}}).observe($('#map'));
 
 /* ---------- detail + side ---------- */
-function list(a){return a&&a.length?'<ul>'+a.map(x=>'<li class="mono">'+esc(x)+'</li>').join('')+'</ul>':'<span class="mono dim">—</span>'}
+function list(a,plain){return a&&a.length?'<ul>'+a.map(x=>'<li'+(plain?'':' class="mono"')+'>'+esc(x)+'</li>').join('')+'</ul>':'<span class="dim">none</span>'}
 function diffHtml(d){return '<pre class="diff mono">'+String(d).split('\n').map(l=>l.startsWith('+')?'<span class="add">'+esc(l)+'</span>':l.startsWith('-')?'<span class="del">'+esc(l)+'</span>':esc(l)).join('\n')+'</pre>'}
-function statusChip(s){const m={pending:['','pending'],approved:['ok','approved ✓'],deferred:['warn','deferred ⏸'],edited:['accent','edited by you'],changed:['warn','changed — re-review'],revising:['accent','revising…']}; const [c,t]=m[s.review.status]||['',s.review.status]; return '<span class="chip '+c+'">'+esc(t)+'</span>'}
+/* Review state and risk are the only marks: a word in the state colour inside a thin outline. Ids, kinds, layers and waves are plain text. */
+function statusChip(s){const m={pending:['','pending'],approved:['ok','approved'],deferred:['warn','deferred'],edited:['accent','edited by you'],changed:['warn','changed, review again'],revising:['accent','revising']}; const [c,t]=m[s.review.status]||['',s.review.status]; return '<span class="state mark '+c+'">'+esc(t)+'</span>'}
 function elapsedText(){const ms=revising?Math.max(0,Date.now()-revising.started):0; const s=Math.floor(ms/1000); return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function contextHtml(live){
+  return '<p class="stepmeta">Step 0, context</p><h2'+(live?' aria-live="polite"':'')+'>What exists today, and what this plan changes</h2><p>'+esc(ctx.summary||'')+'</p>'
+    +'<dl class="kv"><dt>Spec</dt><dd class="mono">'+esc(PLAN.spec||'none')+'</dd>'+(ctx.stack&&ctx.stack.length?'<dt>Stack</dt><dd>'+esc(ctx.stack.join(', '))+'</dd>':'')+'<dt>Constraints</dt><dd>'+list(PLAN.constraints||[],true)+'</dd><dt>Waves</dt><dd>'+list((PLAN.waves||[]).map(w=>w.id+' '+(w.title||'')+': '+(w.steps||[]).join(', ')),true)+'</dd></dl>'
+    +(live?'<p class="dim">Select a step in the table, or press <span class="kbd">J</span> and <span class="kbd">K</span> to move through the steps. Each step has its own review buttons'+(isLive()?'; Request change sends your text to the Claude session.':'; this page is static, so Request change composes a chat line you paste into the session.')+'</p>':'');
+}
+/* One step as HTML. live=true is the interactive card (toolbar, revising indicator); live=false is the read-only copy in "all steps" and in print. */
+function stepHtml(s,live){
+    const deps=s.depends_on.length?esc(s.depends_on.join(', ')):'none'; const w=waveOf(s.id);
+    const lvl=s.risk.level||'low'; const risk='<span class="state mark '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span> '+esc(s.risk.note||'');
+    const busy=live&&s.review.status==='revising'; const last=s.history[s.history.length-1]; const waiting=busy&&revising&&revising.waiting; const off=busy||link.readOnly||link.answered;
+    return '<p class="stepmeta"><span class="mono">'+esc(s.id)+'</span>, '+esc(s.kind)+(s.layer?' in the '+esc(s.layer)+' layer':'')+(w?', wave '+esc(w):'')+', '+(s.parallel?'can run in parallel':'runs in sequence')+(s.v>1?', plan version '+(live?'<span class="state accent" data-badge="version">v'+esc(s.v)+'</span>':'v'+esc(s.v)):'')+(live?'':'. Review state: '+statusChip(s))+'</p>'
+    +'<h2'+(live?' aria-live="polite"':'')+'>'+esc(s.title)+'</h2><p>'+esc(s.intent)+'</p>'
+    +(busy?(waiting?'<div class="banner" role="status" aria-live="polite">Waiting for Claude — check the session (no revision for 10 min). The request for '+esc(s.id)+' was sent; the step updates here when the plan is rebuilt.</div>':'<div class="revising" role="status" aria-live="polite"><svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/><circle class="arc" cx="20" cy="20" r="16"/></svg><div><b>Claude is revising '+esc(s.id)+'</b><br><span class="mono" id="elapsed">'+elapsedText()+'</span> elapsed. The step is rewritten, then plan.md and plan.html are rendered again.</div></div>'):'')
+    +(s.review.status==='changed'?'<div class="banner">Changed in v'+(last&&Number(last.v)||s.v)+': '+esc(last?(last.summary||('fields changed: '+(last.changed||[]).join(', '))):'')+' Review and approve again.</div>':'')
+    +(s.review.status==='edited'?'<div class="banner edit">Reviewer edit carried verbatim into plan.md: “'+esc(s.review.edited_text||s.review.note)+'”</div>':'')
+    +(live?'<div class="toolbar" role="group" aria-label="Review '+esc(s.id)+'">'
+    +'<button class="btn'+(s.review.status==='approved'?' on':'')+'" type="button" data-act="approve" aria-pressed="'+(s.review.status==='approved')+'"'+(off?' disabled':'')+'>'+(s.review.status==='approved'?'Approved':'Approve')+'</button>'
+    +'<button class="btn" type="button" data-act="change"'+(off?' disabled':'')+'>Request change</button>'
+    +'<button class="btn" type="button" data-act="edit"'+(off?' disabled':'')+'>Edit</button>'
+    +'<button class="btn" type="button" data-act="defer"'+(off?' disabled':'')+'>'+(s.review.status==='deferred'?'Take back the deferral':'Defer')+'</button>'
+    +'<span class="status">'+statusChip(s)+'</span></div>':'')
+    +'<dl class="kv">'+(V2?'<dt>Covers</dt><dd>'+((s.covers||[]).length?'<span class="mono">'+esc(s.covers.join(', '))+'</span>':'<span class="dim">no requirement</span>')+'</dd>':'')
+    +'<dt>Create</dt><dd>'+list(s.files.create)+'</dd><dt>Modify</dt><dd>'+list(s.files.modify)+'</dd><dt>Tests</dt><dd>'+list(s.files.test)+'</dd>'
+    +'<dt>Red</dt><dd><div class="mono">'+esc(s.red.test||'')+'</div>'+(s.red.code?'<pre class="cmd mono">'+esc(s.red.code)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.red.run||'')+'</div></dd>'
+    +'<dt>Green</dt><dd>'+(s.green.sketch?'<pre class="cmd mono">'+esc(s.green.sketch)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.green.run||s.red.run||'')+'</div></dd>'
+    +'<dt>Verify</dt><dd>'+s.verify.map(v=>'<pre class="cmd mono">$ '+esc(v)+'</pre>').join('')+'</dd>'
+    +'<dt>Risk and rollback</dt><dd>'+risk+'</dd><dt>Effort</dt><dd>'+num(s.effort.minutes)+' min</dd><dt>Depends on</dt><dd>'+deps+'</dd><dt>Touches</dt><dd>'+esc(s.touches.join(', ')||'none')+'</dd></dl>'
+    +(live&&last&&(last.before||(typeof last.diff==='string'&&last.diff))?'<h3 class="whathead">What changed from v'+(Number(last.v)-1)+' to v'+Number(last.v)+'</h3>'+changedHtml(last):'');
+}
 function renderDetail(){
   const d=$('#detailbody'); const it=items[cur]; const card=$('#detail');
   if(cur===0){
     card.setAttribute('aria-busy','false');
-    d.innerHTML='<div class="chips"><span class="chip">context</span><span class="chip">step 0</span></div><h2 aria-live="polite">What exists today, and what this plan changes</h2><p>'+esc(ctx.summary||'')+'</p>'
-    +'<dl class="kv"><dt>Spec</dt><dd class="mono">'+esc(PLAN.spec||'—')+'</dd>'+(ctx.stack&&ctx.stack.length?'<dt>Stack</dt><dd>'+esc(ctx.stack.join(', '))+'</dd>':'')+'<dt>Constraints</dt><dd>'+list(PLAN.constraints||[])+'</dd><dt>Waves</dt><dd>'+list((PLAN.waves||[]).map(w=>w.id+' '+(w.title||'')+' — '+(w.steps||[]).join(', ')))+'</dd></dl>'
-    +'<p class="dim">Press <span class="kbd">Space</span> or Play to walk the steps. Each step has a review toolbar'+(isLive()?'; Request change sends your text to the Claude session.':'; this page is static, so Request change composes a chat line you paste into the session.')+'</p>';
+    d.innerHTML=contextHtml(true);
   } else {
-    const s=it; const deps=s.depends_on.length?s.depends_on.map(x=>'<span class="chip">'+esc(x)+'</span>').join(' '):'<span class="chip">none</span>';
-    const lvl=s.risk.level||'low'; const risk='<span class="chip '+(lvl==='high'?'stop':lvl==='medium'?'warn':'ok')+'">'+esc(lvl)+'</span> '+esc(s.risk.note||'');
-    const busy=s.review.status==='revising'; const last=s.history[s.history.length-1]; const waiting=busy&&revising&&revising.waiting; const off=busy||link.readOnly;
+    const s=it; const busy=s.review.status==='revising';
     card.setAttribute('aria-busy',busy?'true':'false');
-    d.innerHTML='<div class="chips"><span class="chip">'+esc(s.id)+'</span><span class="chip">'+esc(s.kind)+'</span><span class="chip" style="background:'+tint(s.layer)+'">'+esc(s.layer)+'</span><span class="chip">'+(s.parallel?'parallel':'sequential')+'</span>'+(s.v>1?'<span class="chip accent" data-badge="version">v'+esc(s.v)+'</span>':'')+'</div>'
-    +'<h2 aria-live="polite">'+esc(s.title)+'</h2><p>'+esc(s.intent)+'</p>'
-    +(busy?(waiting?'<div class="banner" role="status" aria-live="polite">Waiting for Claude — check the session (no revision for 10 min). The request for '+esc(s.id)+' was sent; the step updates here when the plan is rebuilt.</div>':'<div class="revising" role="status" aria-live="polite"><svg class="ring" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/><circle class="arc" cx="20" cy="20" r="16"/></svg><div><b>Claude is revising '+esc(s.id)+'</b><br><span class="mono" id="elapsed">'+elapsedText()+'</span> · rewriting the step, re-rendering plan.md + plan.html</div></div>'):'')
-    +(s.review.status==='changed'?'<div class="banner">Changed in v'+(last&&Number(last.v)||s.v)+': '+esc(last?(last.summary||('fields changed: '+(last.changed||[]).join(', '))):'')+' — review and approve again.</div>':'')
-    +(s.review.status==='edited'?'<div class="banner edit">Reviewer edit carried verbatim into plan.md: “'+esc(s.review.edited_text||s.review.note)+'”</div>':'')
-    +'<dl class="kv"><dt>Create</dt><dd>'+list(s.files.create)+'</dd><dt>Modify</dt><dd>'+list(s.files.modify)+'</dd><dt>Tests</dt><dd>'+list(s.files.test)+'</dd>'
-    +'<dt>RED</dt><dd><div class="mono">'+esc(s.red.test||'')+'</div>'+(s.red.code?'<pre class="cmd mono">'+esc(s.red.code)+'</pre>':'')+'<div class="mono dim">$ '+esc(s.red.run||'')+'</div></dd>'
-    +'<dt>GREEN</dt><dd>'+esc(s.green.sketch||'')+'<div class="mono dim">$ '+esc(s.green.run||s.red.run||'')+'</div></dd>'
-    +'<dt>Verify</dt><dd>'+s.verify.map(v=>'<pre class="cmd mono">$ '+esc(v)+'</pre>').join('')+'</dd>'
-    +'<dt>Risk</dt><dd>'+risk+'</dd><dt>Effort</dt><dd>'+num(s.effort.minutes)+' min</dd><dt>Depends on</dt><dd>'+deps+'</dd><dt>Touches</dt><dd>'+esc(s.touches.join(', ')||'—')+'</dd></dl>'
-    +'<div class="toolbar" role="group" aria-label="Review '+esc(s.id)+'">'
-    +'<button class="btn'+(s.review.status==='approved'?' on':'')+'" type="button" data-act="approve" aria-pressed="'+(s.review.status==='approved')+'"'+(off?' disabled':'')+'>✓ Approve</button>'
-    +'<button class="btn" type="button" data-act="change"'+(off?' disabled':'')+'>✎ Request change</button>'
-    +'<button class="btn" type="button" data-act="edit"'+(off?' disabled':'')+'>✏ Edit</button>'
-    +'<button class="btn" type="button" data-act="defer"'+(off?' disabled':'')+'>'+(s.review.status==='deferred'?'▶ Un-defer':'⏸ Defer')+'</button>'
-    +'<span class="status">'+statusChip(s)+'</span></div>';
+    d.innerHTML=stepHtml(s,true);
     d.querySelectorAll('[data-act]').forEach(b=>b.onclick=()=>act(b.dataset.act));
   }
-  d.classList.remove('fade'); void d.offsetWidth; d.classList.add('fade');
-  renderSide();
+  renderSide(); renderAll();
 }
+/* Every step in reading order, read-only. Hidden on screen until "Expand all steps"; always shown in print. */
+function renderAll(){const a=$('#allsteps'); if(!a) return; a.innerHTML='<h2 class="label">All steps</h2><article class="card">'+contextHtml(false)+'</article>'+steps.map(s=>'<article class="card" data-step="'+esc(s.id)+'">'+stepHtml(s,false)+'</article>').join('')}
 function chart(key){const c=document.querySelector('#charts .chart[data-chart="'+key.replace(/"/g,'')+'"]'); if(!c) return null; const el=c.cloneNode(true); const id=cur>0?items[cur].id:null; const svg=el.querySelector('svg'); const t=el.querySelector('title'); if(svg&&t){svg.setAttribute('aria-label',t.textContent); svg.removeAttribute('aria-labelledby')} el.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id')); el.querySelectorAll('[data-step]').forEach(x=>{x.classList.toggle('cur',x.dataset.step===id); x.classList.toggle('deferred',!!byId[x.dataset.step]&&byId[x.dataset.step].review.status==='deferred')}); return el.outerHTML}
 function block(title,inner){return inner?'<div class="block">'+(title?'<h3>'+esc(title)+'</h3>':'')+inner+'</div>':''}
-function show(v){if(v==null) return '—'; if(typeof v==='string') return v; return JSON.stringify(v)}
+function show(v){if(v==null) return 'none'; if(typeof v==='string') return v; return JSON.stringify(v)}
 function changedHtml(h){
   const rows=(h.changed||[]).map(f=>'<tr><th scope="row" class="mono">'+esc(f)+'</th><td><span class="del">'+esc(show(h.before?h.before[f]:undefined))+'</span></td><td><span class="add">'+esc(show(h.after?h.after[f]:undefined))+'</span></td></tr>').join('');
   return '<div class="whatchanged" data-from="'+esc(Number(h.v)-1)+'" data-to="'+esc(h.v)+'">'+(h.summary?'<p>'+esc(h.summary)+'</p>':'')+(rows?'<table class="changes"><thead><tr><th>Field</th><th>v'+esc(Number(h.v)-1)+'</th><th>v'+esc(h.v)+'</th></tr></thead><tbody>'+rows+'</tbody></table>':'')+(typeof h.diff==='string'&&h.diff?diffHtml(h.diff):'')+'</div>';
@@ -1646,36 +2142,76 @@ function changedHtml(h){
 function renderSide(){
   const sd=$('#sidebody'); const it=items[cur]; let h='';
   if(cur===0){
-    h+=block('Blast radius (kg blast)',chart('blast_radius'));
+    h+=block('',chart('blast_radius'));
     const glance=[chart('tasks_per_wave'),chart('parallel_vs_sequential')].filter(Boolean).join('');
-    h+=block('Plan at a glance',glance?'<div class="charts">'+glance+'</div>':'');
+    h+=block('',glance?'<div class="charts">'+glance+'</div>':'');
     h+=block('',chart('effort_by_layer'));
     h+=block('',chart('risk_matrix'));
   } else {
     const s=it;
-    const last=s.history[s.history.length-1]; if(last&&(last.before||(typeof last.diff==='string'&&last.diff))) h+=block('What changed (v'+(Number(last.v)-1)+' → v'+Number(last.v)+')',changedHtml(last));
     if(s.diff_sketch) h+=block('Diff sketch',diffHtml(s.diff_sketch));
-    if(s.kind==='verify'||s.layer==='tests') h+=block('RED → GREEN cycle','<div class="inset"><svg viewBox="0 0 320 90" role="img" aria-label="Red, green, refactor cycle"><title>RED → GREEN → REFACTOR</title>'+[['RED','var(--stop)',30],['GREEN','var(--ok)',160],['REFACTOR','var(--accent)',290]].map(([t,c,x])=>'<circle cx="'+x+'" cy="40" r="26" fill="none" stroke="'+c+'" stroke-width="3"/><text x="'+x+'" y="44" text-anchor="middle" style="fill:'+c+'">'+t+'</text>').join('')+'<path d="M58,40 H132 M188,40 H262" stroke="var(--line)" stroke-width="2"/><path d="M290,66 Q160,110 30,66" fill="none" stroke="var(--line)" stroke-width="2" stroke-dasharray="4 3"/></svg><p class="mono dim" style="margin:4px 0 0">write the failing test · make it pass · simplify with tests green</p></div>');
-    h+=block('Step infographic',chart('step:'+s.id));
-    h+=block(s.kind==='rollout'?'Rollout order':'Where this step sits',chart('critical_path'));
-    if(!h) h='<p class="dim">No infographic for this step — nothing to chart.</p>';
+    if(s.kind==='verify'||s.layer==='tests') h+=block('Test cycle','<p class="dim">Write the failing test, make it pass, then simplify with the tests green.</p>');
+    h+=block('',chart('step:'+s.id));
+    h+=block('',chart('critical_path'));
+    if(!h) h='<p class="dim">This step has no figures to show.</p>';
   }
-  sd.innerHTML=h||'<p class="dim">Nothing to chart for this plan.</p>';
+  sd.innerHTML=h||'<p class="dim">This plan has no figures to show.</p>';
+}
+
+const REQ_ID_RE=/^R[1-9]\d{0,3}(?:\.[1-9]\d{0,3})?$/;
+function reqCmp(a,b){const x=a.slice(1).split('.').map(Number),y=b.slice(1).split('.').map(Number); return (x[0]-y[0])||((x[1]||0)-(y[1]||0))}
+let coverSig0=null, coverShown=null;   /* the plan version and the deferred steps the stored table, and the shown one, were built for */
+function coverSig(){return PLAN.version+'|'+steps.filter(s=>s.review.status==='deferred').map(s=>s.id).join(',')}
+function coverRows(){
+  const tasks={},crit={},out={};
+  steps.forEach(s=>{const name=s.id+(s.review.status==='deferred'?' (deferred)':''); (Array.isArray(s.covers)?s.covers:[]).forEach(c=>{if(typeof c!=='string'||!REQ_ID_RE.test(c)) return; const rid=c.split('.')[0];
+    if(!tasks[rid]) tasks[rid]=[]; if(!tasks[rid].includes(name)) tasks[rid].push(name); if(c!==rid){if(!crit[rid]) crit[rid]={}; if(!crit[rid][c]) crit[rid][c]=[]; crit[rid][c].push(s.id)}})});
+  Object.keys(tasks).forEach(rid=>{out[rid]=[tasks[rid].join(', '),Object.keys(crit[rid]||{}).sort(reqCmp).map(c=>c+': '+crit[rid][c].join(', ')).join('; ')]});
+  (Array.isArray(PLAN.deferred_requirements)?PLAN.deferred_requirements:[]).forEach(d=>{if(d&&typeof d==='object'&&typeof d.id==='string'&&REQ_ID_RE.test(d.id)&&!out[d.id]) out[d.id]=['not planned: '+String(d.reason==null?'':d.reason).split(/\s+/).filter(Boolean).join(' '),'']});
+  return out;
+}
+/* Requirement coverage (schema /2 only): the slot below is empty for a /1 plan, so no panel is built. The table comes from the
+   chart store; a row whose requirement has no step says so in words, because a colour alone does not reach every reader. */
+function renderCoverage(){
+  let h='';@@COVERAGE_JS@@
+  let sec=$('#coverage'); if(!h){if(sec) sec.remove(); return}
+  if(!sec){sec=document.createElement('section'); sec.className='card coverage'; sec.id='coverage'; sec.setAttribute('aria-label','Requirement coverage'); $('.lcol').insertBefore(sec,$('.side'))}
+  sec.innerHTML=h; const tb=sec.querySelector('table'); if(!tb) return;
+  /* The stored table is the one rendered with the page. After a newer plan version landed, or a deferral changed here, the rows are
+     built again from the plan in the page (the same rule as coverage_rows in plan-render); a requirement the stored table knew
+     that no step covers any more keeps its row and says "no step". */
+  const sig=coverSig(); if(coverSig0===null) coverSig0=sig; coverShown=sig;
+  if(sig!==coverSig0){
+    const now=coverRows(); Array.from(tb.querySelectorAll('tbody th')).forEach(th=>{const r=th.textContent.trim(); if(!now[r]) now[r]=['no step','']});
+    tb.querySelector('tbody').innerHTML=Object.keys(now).sort(reqCmp).map(r=>'<tr><th scope="row">'+esc(r)+'</th><td>'+esc(now[r][0])+'</td><td>'+esc(now[r][1])+'</td></tr>').join('')}
+  tb.insertAdjacentHTML('afterbegin','<thead><tr><th scope="col">Requirement</th><th scope="col">Steps</th><th scope="col">Criteria cited</th></tr></thead>');
+  let open=0; const warn=m=>'<span class="state warn">Warning:</span> '+esc(m);
+  sec.querySelectorAll('tbody tr').forEach(tr=>{const td=tr.querySelector('td'); if(!td) return; const t=td.textContent.trim(); const parts=t.split(', ');
+    if(t==='no step'){open++; tr.dataset.cover='none'; td.innerHTML=warn('no step covers this requirement. Cover it, or list it in deferred_requirements with a reason.')}
+    else if(t.indexOf('not planned:')===0){open++; tr.dataset.cover='none'; td.innerHTML=warn('no step covers this requirement. Not planned: '+t.slice(12).trim())}
+    else if(parts.every(p=>/ \(deferred\)$/.test(p))){open++; tr.dataset.cover='deferred'; td.innerHTML=warn('covered only by deferred steps.')+' '+esc(t)}
+    else tr.dataset.cover='yes'});
+  const rows=sec.querySelectorAll('tbody tr').length;
+  sec.insertAdjacentHTML('beforeend','<p class="hint" id="coveragenote">'+(open?open+' of '+rows+' requirements have no active step; each is marked with the word Warning.':'Every listed requirement has at least one active step.')+'</p>');
 }
 
 /* ---------- player ---------- */
 function dwellFor(i){ if(i===0) return 6000/speed; const s=items[i]; const words=((s.intent||'')+' '+(s.red.test||'')+' '+(s.green.sketch||'')+' '+s.verify.join(' ')).split(/\s+/).length; return Math.min(10,Math.max(4,4+0.5*words/40))*1000/speed }
 function nextPlayable(i){for(let k=i+1;k<n;k++){if(items[k].review&&items[k].review.status==='deferred') continue; return k} return i}
 function go(i){cur=Math.max(0,Math.min(n-1,i)); render(); if(playing) armDwell()}
-function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; renderHeader();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+' · context':'Step '+cur+' / '+(n-1)+' · '+items[cur].id+' '+(items[cur].layer||'')}
+function render(){const hs=$('#helperstep'); if(hs) hs.textContent=cur===0?'context':items[cur].id; if(coverSig0!==null&&coverSig()!==coverShown) renderCoverage(); renderHeader();renderTable();renderTimeline();updateMap();renderDetail(); $('#progress').textContent=cur===0?'Step 0 / '+(n-1)+', context':'Step '+cur+' / '+(n-1)+', '+items[cur].id+' '+(items[cur].layer||'')}
 function armDwell(){clearTimeout(timer); cancelAnimationFrame(raf); dwellLen=dwellFor(cur); dwellStart=performance.now(); timer=setTimeout(()=>{const nx=nextPlayable(cur); if(nx>cur) go(nx); else setPlaying(false)},dwellLen); const b=document.querySelector('.tl[aria-current="step"] .bar'); if(b&&!reduced){(function tick(){const k=Math.min(1,(performance.now()-dwellStart)/dwellLen); b.style.width=(k*100)+'%'; if(k<1&&playing) raf=requestAnimationFrame(tick)})()}}
-function setPlaying(p){playing=p; $('#play').textContent=p?'❚❚ Pause':'▶ Play'; $('#play').setAttribute('aria-pressed',p); if(p){ if(cur===n-1) cur=0; render(); armDwell()} else {clearTimeout(timer); cancelAnimationFrame(raf); const b=document.querySelector('.tl .bar'); if(b) b.style.width='0'}}
+/* Present mode: the stepped walkthrough (Play, Restart, Speed and the wave timeline) over the map and one step. Off by default. */
+function setPresent(on){presenting=!!on; if(presenting) root.dataset.view='present'; else {delete root.dataset.view; if(playing) setPlaying(false)} const b=$('#present'); b.setAttribute('aria-pressed',presenting); b.textContent=presenting?'Close presentation':'Present'}
+function setPlaying(p){if(p&&!presenting) setPresent(true); playing=p; $('#play').textContent=p?'Pause':'Play'; $('#play').setAttribute('aria-pressed',p); if(p){ if(cur===n-1) cur=0; render(); armDwell()} else {clearTimeout(timer); cancelAnimationFrame(raf); const b=document.querySelector('.tl .bar'); if(b) b.style.width='0'}}
 $('#play').onclick=()=>setPlaying(!playing); $('#prev').onclick=()=>go(cur-1); $('#next').onclick=()=>go(cur+1); $('#restart').onclick=()=>{setPlaying(false);go(0)};
-$('#speed').onclick=()=>{speed=speed===1?2:speed===2?0.5:1; $('#speed').textContent='Speed '+speed+'×'; if(playing) armDwell()};
+$('#speed').onclick=()=>{speed=speed===1?2:speed===2?0.5:1; $('#speed').textContent='Speed '+speed+'x'; if(playing) armDwell()};
+$('#present').onclick=()=>setPresent(!presenting);
 $('#helpbtn').onclick=()=>{const h=$('#help'); const o=h.hasAttribute('open'); if(o)h.removeAttribute('open'); else h.setAttribute('open',''); $('#helpbtn').setAttribute('aria-expanded',!o)};
+/* Theme: the tokens follow prefers-color-scheme; data-theme="light"|"dark" on <html> overrides it ("auto" matches neither). */
+$('#theme').value=root.dataset.theme==='light'||root.dataset.theme==='dark'?root.dataset.theme:'auto';
 $('#theme').onchange=e=>{root.dataset.theme=e.target.value};
-if(root.dataset.themeMode==='auto'&&matchMedia('(prefers-color-scheme: dark)').matches){root.dataset.theme='dark'}
-$('#theme').value=root.dataset.theme;
+$('#expandall').onclick=()=>{const a=$('#allsteps'); const on=a.hidden; a.hidden=!on; $('#expandall').setAttribute('aria-pressed',on); $('#expandall').textContent=on?'Collapse all steps':'Expand all steps'; if(on) a.scrollIntoView({block:'start'})};
 
 /* ---------- sheet + toast ---------- */
 function sheet({title,text,fields,ok,onok}){const s=$('#sheet'); $('#sheet-title').textContent=title; $('#sheet-text').textContent=text; $('#sheet-fields').innerHTML=fields||''; $('#sheet-ok').textContent=ok||'Send'; s.setAttribute('open',''); const f=s.querySelector('textarea,input'); if(f) f.focus(); else $('#sheet-ok').focus(); $('#sheet-ok').onclick=()=>{if(onok()!==false) close()}; $('#sheet-cancel').onclick=close; function close(){s.removeAttribute('open'); $('#detail').focus()}}
@@ -1687,7 +2223,7 @@ function copyText(text,label){const done=()=>toast((label||'Copied')+' — paste
 
 /* ---------- events: §6.2 schema; sent by the transport, or composed as a chat line ---------- */
 const log=[];
-function describe(ev){const t=ev.type; return t==='step.review'?ev.step+' → '+ev.status:t==='step.change_request'?'['+ev.step+'] '+ev.text:t==='plan.change_request'?'[plan] '+ev.text:t==='step.edit'?'['+ev.step+'] edit '+Object.keys(ev.fields||{}).join(', ')+': '+Object.values(ev.fields||{}).join(' ').slice(0,200):t==='plan.approved'?'plan v'+ev.v+' approved ('+Object.keys(ev.steps||{}).length+' steps)':t==='plan.rejected'?'plan v'+ev.v+' rejected: '+ev.reason:t}
+function describe(ev){const t=ev.type; return t==='step.review'?ev.step+' marked '+ev.status:t==='step.change_request'?'['+ev.step+'] '+ev.text:t==='plan.change_request'?'[plan] '+ev.text:t==='step.edit'?'['+ev.step+'] edit '+Object.keys(ev.fields||{}).join(', ')+': '+Object.values(ev.fields||{}).join(' ').slice(0,200):t==='plan.approved'?'plan v'+ev.v+' approved ('+Object.keys(ev.steps||{}).length+' steps'+(ev.choice==='approve-stay'?', stay on this branch':ev.choice==='approve-build'?', and build':'')+')':t==='plan.rejected'?'plan v'+ev.v+' rejected: '+ev.reason:t}
 function emit(ev){
   ev.id=log.length+1; ev.v=PLAN.version; log.push(ev);
   helperSay('you',describe(ev),ev.type);
@@ -1702,15 +2238,22 @@ function emit(ev){
   if(REVISING_TYPES.includes(ev.type)) beginRevising(ev.step||null);
   return ev;
 }
+/* What the reviewer reads after a click that the session acts on (tools/companion/PROTOCOL.md). */
+const SENT_TYPES=['plan.approved','plan.rejected','plan.change_request','step.change_request','step.edit'];
+function sendNote(text,cls){const el=$('#sendnote'); el.textContent=text; el.className='sendnote state'+(cls?' '+cls:'')}
 function sendLocal(ev,body){
+  if(LIVE&&typeof LIVE.nonce==='string') body=JSON.stringify(Object.assign({},ev,{nonce:LIVE.nonce}));
   fetch(liveUrl('events'),{method:'POST',headers:{'content-type':'application/json'},body}).then(r=>{
+    if(r.status===409) return r.json().then(j=>j&&j.source,()=>null).then(src=>{const m=src==='chat'?'Already answered in the terminal':'Already answered'; sendNote(m); toast(m); link.sentFinal=false; link.gateClosed=true; if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. '+ev.type+' was not recorded, and the controls are read-only.'); startPolling(0)});
+    if(r.status===403){const m='This page is out of date. Reload it.'; sendNote(m); toast(m); helperSay('sys',m+' '+ev.type+' was not recorded.'); link.sentFinal=false; if(revising&&!revising.confirmed) endRevising(); render(); return}
+    if(SENT_TYPES.includes(ev.type)&&r.ok){sendNote('Sent to Claude. If the session stays idle, reply in the terminal.','ok'); if(ev.type==='plan.approved'||ev.type==='plan.rejected'){link.answered=true; render()}}
     if(!r.ok){helperSay('sys','The companion refused '+ev.type+' ('+r.status+')'); toast('The companion refused the event ('+r.status+')'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()} startPolling(0); return}
     return r.json().then(j=>{if(j&&j.id!=null) ev.server_id=j.id},()=>{}).then(()=>{if(REVISING_TYPES.includes(ev.type)) startPolling(2000)});
   },()=>{helperSay('sys','Could not reach the companion — reply in chat instead'); toast('Could not reach the companion — reply in chat instead'); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function sendArtifact(ev){
   const doc=Object.assign({},ev);
-  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
+  link.queue=link.queue.then(()=>link.db.collection('events').add(doc)).then(ref=>{ev.server_id=ref.id; if(SENT_TYPES.includes(ev.type)) sendNote('Sent to Claude. If the session stays idle, reply in the terminal.','ok')},e=>{dbError(e,'send '+ev.type); if(REVISING_TYPES.includes(ev.type)&&revising&&!revising.confirmed){endRevising(); render()}});
 }
 function dbError(e,what){
   const code=e&&typeof e.code==='string'?e.code:'unavailable';
@@ -1735,6 +2278,11 @@ setInterval(()=>{ if(!revising) return; const el=$('#elapsed'); if(el) el.textCo
 function applyState(st){
   if(!st||typeof st!=='object') return;
   const ver=Number(st.version)||0; if(ver) link.stateVersion=ver;
+  /* st.gate is the companion's own view of the gate. An answer typed in the terminal (wait-event resolve) shows here
+     without a click; a gate opened again for a newer plan version makes the controls live again. */
+  const g=st.gate&&typeof st.gate==='object'?st.gate:null;
+  if(g&&g.state==='resolved'&&!link.gateClosed){link.gateClosed=true; if(!link.answered&&!link.sentFinal){const m=g.source==='chat'?'Answered in the terminal':'Answered on another page'; sendNote(m); if(revising&&!revising.confirmed) endRevising(); setReadOnly(m+'. The controls are read-only.')}}
+  else if(g&&g.state==='open'&&link.gateClosed){link.gateClosed=false; link.answered=false; link.sentFinal=false; link.readOnly=false; sendNote('')}
   if(typeof st.status==='string'&&ver>=PLAN.version&&(!link.sentFinal||ver>PLAN.version||st.status==='approved'||st.status==='rejected')) PLAN.status=st.status;
   const rv=st.revising&&typeof st.revising==='object'&&st.revising.step?st.revising:null;
   if(st.steps&&typeof st.steps==='object'){Object.keys(st.steps).forEach(id=>{const s=byId[id]; const v=st.steps[id]; if(!s||v==null) return; const status=typeof v==='string'?v:(v.review||v.status); if(rv&&String(rv.step)===id) return; if(status==='revising'){beginRevising(id,revising&&revising.step===id?revising.started:Date.now()); return} if(revising&&!revising.confirmed&&revising.step===id) return; if(status&&['pending','approved','deferred','edited','changed'].includes(status)) s.review.status=status})}
@@ -1772,10 +2320,10 @@ function applyPlan(np){
   items.length=1; steps.forEach(s=>items.push(s)); n=items.length; deriveContext(); buildMap();
   const rs=revising?revising.step:null; revising=null;
   const target=rs&&byId[rs]?rs:(changedIds[0]||curId); cur=Math.max(0,items.findIndex(it=>it.id===target)); if(cur<0) cur=0;
-  helperSay('claude','Plan v'+nv+' landed'+(changedIds.length?' — changed: '+changedIds.join(', '):' — no step changed')+(removed.length?' · removed: '+removed.join(', '):'')+'. Review the changed steps again.');
+  helperSay('claude','Plan v'+nv+' landed'+(changedIds.length?' — changed: '+changedIds.join(', '):' — no step changed')+(removed.length?'; removed: '+removed.join(', '):'')+'. Review the changed steps again.');
   toast('Plan v'+nv+' loaded'+(changedIds.length?' — '+changedIds.length+' step(s) changed':''));
   const note=$('#mdnote'); if(note) note.textContent='The plan document below is the v'+RENDERED_VERSION+' render; the page is at v'+nv+'. Reload the page for the rebuilt document.';
-  setPlaying(false); render();
+  setPlaying(false); render(); renderCoverage();
 }
 
 /* ---------- local transport: poll `state` (ETag), stream `events-stream`, fetch `plan.json` ---------- */
@@ -1790,6 +2338,7 @@ function openStream(){
   if(typeof window.EventSource!=='function') return;
   try{stream=new EventSource(liveUrl('events-stream'))}catch(e){return}
   stream.onmessage=e=>{let o; try{o=JSON.parse(e.data)}catch(_){return} handleStream(o)};
+  stream.onerror=()=>{if(link.answered&&PLAN.status==='approved'){sendNote('Done here. You can close this tab.','ok'); stream.close()}};
 }
 function handleStream(o){
   if(!o||typeof o!=='object') return;
@@ -1825,18 +2374,20 @@ function chatLine(scope,text){return (scope==='plan'?'plan':scope)+': '+text.rep
 /* ---------- review actions ---------- */
 function dependents(id){return steps.filter(s=>s.depends_on.includes(id)).map(s=>s.id)}
 function act(a){
-  if(cur===0) return; const s=items[cur]; if(s.review.status==='revising'||link.readOnly) return; setPlaying(false);
+  if(cur===0) return; const s=items[cur]; if(s.review.status==='revising'||link.readOnly||link.answered) return; setPlaying(false);
   if(a==='approve'){s.review.status=s.review.status==='approved'?'pending':'approved'; emit({type:'step.review',step:s.id,status:s.review.status}); render(); toast(s.id+' '+s.review.status+(isLive()?'':' (kept in this tab)')); return}
   if(a==='defer'){ if(s.review.status==='deferred'){s.review.status='pending'; emit({type:'step.review',step:s.id,status:'pending'}); render(); return}
     const deps=dependents(s.id); sheet({title:'Defer '+s.id+' to a later run?',text:(deps.length?'Dependents '+deps.join(', ')+' will be deferred too. ':'')+'The step stays in plan.md under “Deferred — not executed this run” and can be un-deferred.'+(isLive()?'':' This page is static: tell the session in chat, e.g. “'+s.id+': defer”.'),ok:'Defer',onok:()=>{[s.id,...deps].forEach(id=>{byId[id].review.status='deferred'; emit({type:'step.review',step:id,status:'deferred'})}); if(!isLive()) copyText(chatLine(s.id,'defer'+(deps.length?' (with '+deps.join(', ')+')':'')),'Chat line copied'); render()}}); return}
-  if(a==='edit'){sheet({title:'Edit '+s.id+' — intent',text:'Your text is carried verbatim into plan.md under “Reviewer edit”.'+(isLive()?' Claude integrates the edit and may adjust dependents if a file list changes.':' This page is static: the edit is kept in this tab and copied as a chat line for the session.'),fields:'<label for="ed">Intent</label><textarea id="ed" maxlength="2000">'+esc(s.review.edited_text||s.intent)+'</textarea>',ok:'Save edit',onok:()=>{const t=$('#ed').value.trim(); if(!t) return false; s.review.edited_text=t; s.review.status='edited'; s.review.note=t.slice(0,80)+(t.length>80?'…':''); emit({type:'step.edit',step:s.id,fields:{intent:t}}); if(!isLive()) copyText(chatLine(s.id,'edit intent — '+t),'Chat line copied'); render()}}); return}
-  if(a==='change'){sheet({title:'Request a change to '+s.id,text:isLive()?'Claude will revise this step and any step that depends on it, then re-render plan.md and plan.html. You stay on this page.':'This page is static and cannot reach the session. Your request is copied as a chat line (“'+s.id+': …”) — paste it into the Claude session, which will revise the step and re-render both documents.',fields:'<label for="cr">Adapt this step like…</label><textarea id="cr" maxlength="2000" placeholder="e.g. use a managed Redis instead of self-hosted"></textarea><div class="hint">≤ 2,000 characters · sent as untrusted text · Enter sends, Shift+Enter for a new line</div>',ok:isLive()?'Send to Claude':'Copy chat line',onok:()=>{const t=$('#cr').value.trim(); if(!t) return false; if(isLive()){emit({type:'step.change_request',step:s.id,text:t}); render()} else {emit({type:'step.change_request',step:s.id,text:t}); copyText(chatLine(s.id,t),'Chat line copied')}}}); return}
+  if(a==='edit'){sheet({title:'Edit the intent of '+s.id,text:'Your text is carried verbatim into plan.md under “Reviewer edit”.'+(isLive()?' Claude integrates the edit and may adjust dependents if a file list changes.':' This page is static: the edit is kept in this tab and copied as a chat line for the session.'),fields:'<label for="ed">Intent</label><textarea id="ed" maxlength="2000">'+esc(s.review.edited_text||s.intent)+'</textarea>',ok:'Save edit',onok:()=>{const t=$('#ed').value.trim(); if(!t) return false; s.review.edited_text=t; s.review.status='edited'; s.review.note=t.slice(0,80)+(t.length>80?'...':''); emit({type:'step.edit',step:s.id,fields:{intent:t}}); if(!isLive()) copyText(chatLine(s.id,'edit intent — '+t),'Chat line copied'); render()}}); return}
+  if(a==='change'){sheet({title:'Request a change to '+s.id,text:isLive()?'Claude will revise this step and any step that depends on it, then re-render plan.md and plan.html. You stay on this page.':'This page is static and cannot reach the session. Your request is copied as a chat line (“'+s.id+': ...”). Paste it into the Claude session, which will revise the step and re-render both documents.',fields:'<label for="cr">How should this step change?</label><textarea id="cr" maxlength="2000" placeholder="For example: use a managed Redis instead of self-hosted"></textarea><div class="hint">At most 2,000 characters, sent as untrusted text. Enter sends, Shift+Enter starts a new line.</div>',ok:isLive()?'Send to Claude':'Copy chat line',onok:()=>{const t=$('#cr').value.trim(); if(!t) return false; if(isLive()){emit({type:'step.change_request',step:s.id,text:t}); render()} else {emit({type:'step.change_request',step:s.id,text:t}); copyText(chatLine(s.id,t),'Chat line copied')}}}); return}
 }
-function approvePlan(){const map={}; steps.forEach(s=>{if(['pending','changed'].includes(s.review.status)) s.review.status='approved'; map[s.id]=s.review.status}); emit({type:'plan.approved',steps:map}); PLAN.status='approved'; link.sentFinal=true; render(); const d=steps.filter(s=>s.review.status==='deferred').map(s=>s.id); const m='Plan v'+PLAN.version+' approved ('+(steps.length-d.length)+' of '+steps.length+' steps'+(d.length?'; '+d.join(', ')+' deferred':'')+').'; toast(m); helperSay('sys',m+(isLive()?' The session continues to /orchestrate.':' Static page: tell the session in chat.')); if(!isLive()) copyText('plan: approved v'+PLAN.version+(d.length?' — defer '+d.join(', '):'')+(steps.some(s=>s.review.status==='edited')?' — edited: '+steps.filter(s=>s.review.status==='edited').map(s=>s.id+' ('+s.review.edited_text.replace(/\s+/g,' ').slice(0,200)+')').join('; '):''),'Approval line copied')}
-$('#approveplan').onclick=()=>{const open=steps.filter(s=>['pending','changed'].includes(s.review.status)); const busy=steps.some(s=>s.review.status==='revising'); if(busy){toast('A revision is in progress — wait for it to land');return} if(!open.length) return approvePlan(); sheet({title:'Approve plan v'+PLAN.version+'?',text:open.length+' of '+steps.length+' steps are not reviewed yet ('+open.map(s=>s.id).join(', ')+'). Approving the plan marks them approved; deferred steps stay deferred. Nothing runs until the session sees the approval.',ok:'Approve all and continue',onok:approvePlan})};
+function approvePlan(choice){choice=APPROVE_IDS[choice]?choice:'approve'; const map={}; steps.forEach(s=>{if(['pending','changed'].includes(s.review.status)) s.review.status='approved'; map[s.id]=s.review.status}); emit({type:'plan.approved',steps:map,choice:choice}); PLAN.status='approved'; link.sentFinal=true; render(); const d=steps.filter(s=>s.review.status==='deferred').map(s=>s.id); const m='Plan v'+PLAN.version+' approved ('+(steps.length-d.length)+' of '+steps.length+' steps'+(d.length?'; '+d.join(', ')+' deferred':'')+').'; toast(m); const how=choice==='approve-stay'?' — stay on this branch':choice==='approve-build'?' — and build':''; helperSay('sys',m+(isLive()?' The session continues from here.':' Static page: tell the session in chat.')); if(!isLive()) copyText('plan: approved v'+PLAN.version+how+(d.length?' — defer '+d.join(', '):'')+(steps.some(s=>s.review.status==='edited')?' — edited: '+steps.filter(s=>s.review.status==='edited').map(s=>s.id+' ('+s.review.edited_text.replace(/\s+/g,' ').slice(0,200)+')').join('; '):''),'Approval line copied')}
+function askApprove(choice){const open=steps.filter(s=>['pending','changed'].includes(s.review.status)); const busy=steps.some(s=>s.review.status==='revising'); if(busy){toast('A revision is in progress — wait for it to land');return} if(!open.length) return approvePlan(choice); sheet({title:'Approve plan v'+PLAN.version+'?',text:open.length+' of '+steps.length+' steps are not reviewed yet ('+open.map(s=>s.id).join(', ')+'). Approving the plan marks them approved; deferred steps stay deferred. Nothing runs until the session sees the approval.',ok:'Approve all and continue',onok:()=>approvePlan(choice)})}
+/* Only the buttons the companion asked for are shown; the first option is the primary one and sits last in the row. */
+(function(){const host=$('#approves'); Object.keys(APPROVE_IDS).forEach(o=>{const b=document.getElementById(APPROVE_IDS[o]); b.hidden=!OPTIONS.includes(o); b.classList.toggle('primary',OPTIONS[0]===o); b.onclick=()=>askApprove(o)}); OPTIONS.slice().reverse().forEach(o=>host.appendChild(document.getElementById(APPROVE_IDS[o])))})();
 $('#reject').onclick=()=>{sheet({title:'Reject plan v'+PLAN.version+'?',text:isLive()?'This archives the version to history/plan.v'+PLAN.version+'.rejected.json with your reason, writes a decision record, and returns to the spec. Nothing is executed.':'This page is static: the reason is copied as a chat line `plan: rejected — <reason>` for you to paste; nothing is archived from here.',fields:'<label for="rr">Reason (required)</label><textarea id="rr" maxlength="2000"></textarea>',ok:'Reject plan',onok:()=>{const r=$('#rr').value.trim(); if(!r) return false; emit({type:'plan.rejected',reason:r}); PLAN.status='rejected'; link.sentFinal=true; render(); if(!isLive()) copyText('plan: rejected — '+r,'Rejection line copied'); toast('Plan v'+PLAN.version+' rejected: '+r.slice(0,80))}})};
 
-/* ---------- helper (✦ link to the Claude session) ---------- */
+/* ---------- helper (the Ask Claude panel: the link to the Claude session) ---------- */
 const hl=$('#helperlog');
 function helperSay(who,text,kind){const d=document.createElement('div'); d.className='msg '+who; if(kind) d.dataset.event=kind; d.innerHTML=(who==='sys'?'':'<span class="who">'+(who==='you'?'You':'Claude')+'</span>')+'<span>'+esc(text)+'</span>'; hl.appendChild(d); hl.scrollTop=hl.scrollHeight; if(who!=='you'){const ln=$('#livenote'); if(ln) ln.textContent=(who==='claude'?'Claude: ':'')+text} return d}
 function helperOpen(o){const was=$('#helper').hidden; $('#helper').hidden=!o; $('#helperbtn').setAttribute('aria-expanded',o); if(o){$('#helperstep').textContent=cur===0?'context':items[cur].id; $('#helpertext').focus()} else if(!was&&$('#helper').contains(document.activeElement)) $('#helperbtn').focus()}
@@ -1847,9 +2398,9 @@ $('#helperform').onsubmit=e=>{e.preventDefault(); const t=$('#helpertext').value
   if(isLive()){ if(s){ if(s.review.status==='revising'){helperSay('sys',s.id+' is already being revised — wait for it to land'); return} emit({type:'step.change_request',step:s.id,text:t}); render()} else emit({type:'plan.change_request',text:t}) }
   else { emit(s?{type:'step.change_request',step:s.id,text:t}:{type:'plan.change_request',text:t}); const line=chatLine(s?s.id:'plan',t); helperSay('sys','Chat line: '+line); copyText(line,'Chat line copied') }
 };
-if(link.kind==='local'){$('#helperintro').textContent='Talk to the Claude session that wrote this plan. Ask for a change, a clarification or a re-plan; the answer lands here and the plan rebuilds in place.'; $('#helperhint').textContent='Enter sends · Shift+Enter new line · sent as untrusted text'; helperSay('sys','Connected to the session that wrote this plan.'); startPolling(0); openStream()}
-else if(link.kind==='pending'){$('#helperintro').textContent='This page runs as a Claude Artifact. Toolbar actions are written to the artifact database; the session that published it reads them and rebuilds the plan in place.'; $('#helperhint').textContent='Enter sends · Shift+Enter new line · sent as untrusted text'; helperSay('sys','Connecting to the artifact database…'); startArtifact()}
-else {$('#helperintro').textContent='This page was rendered as a static file. Review marks are kept in this tab so you can tally them; Send composes the chat line and copies it to the clipboard for you to paste into the Claude session.'; $('#helperhint').textContent='Enter copies the chat line · Shift+Enter new line'; helperSay('sys','Static page — nothing is sent anywhere. Paste the copied lines into the Claude session that wrote this plan.'); if(MODE==='artifact') helperSay('sys','Artifact without a database — reply in chat')}
+if(link.kind==='local'){$('#helperintro').textContent='Talk to the Claude session that wrote this plan. Ask for a change, a clarification or a re-plan; the answer lands here and the plan rebuilds in place.'; $('#helperhint').textContent='Enter sends, Shift+Enter starts a new line. Sent as untrusted text.'; helperSay('sys','Connected to the session that wrote this plan.'); startPolling(0); openStream()}
+else if(link.kind==='pending'){$('#helperintro').textContent='This page runs as a Claude Artifact. Toolbar actions are written to the artifact database; the session that published it reads them and rebuilds the plan in place.'; $('#helperhint').textContent='Enter sends, Shift+Enter starts a new line. Sent as untrusted text.'; helperSay('sys','Connecting to the artifact database.'); startArtifact()}
+else {$('#helperintro').textContent='This page was rendered as a static file. Review marks are kept in this tab so you can tally them; Send composes the chat line and copies it to the clipboard for you to paste into the Claude session.'; $('#helperhint').textContent='Enter copies the chat line, Shift+Enter starts a new line.'; helperSay('sys','Static page — nothing is sent anywhere. Paste the copied lines into the Claude session that wrote this plan.'); if(MODE==='artifact') helperSay('sys','Artifact without a database — reply in chat')}
 helperSay('claude','Plan v'+PLAN.version+' has '+steps.length+' steps in '+(PLAN.waves||[]).length+' waves. Review each step, or say what to change.');
 
 /* ---------- plan document dialog (pre-rendered by plan-render; no runtime library) ---------- */
@@ -1863,10 +2414,10 @@ $('#mddlg').addEventListener('keydown',e=>{if(e.key==='Escape') $('#md-close').c
 
 /* ---------- keyboard ---------- */
 document.addEventListener('keydown',e=>{ if($('#sheet').hasAttribute('open')||$('#mddlg').hasAttribute('open')) return; const tag=e.target.tagName; if(tag==='TEXTAREA'||tag==='INPUT'||tag==='SELECT'||tag==='BUTTON'||tag==='A'||e.target.isContentEditable) return; if(e.metaKey||e.ctrlKey||e.altKey) return;
-  const k=e.key; if(k===' '){e.preventDefault();setPlaying(!playing)} else if(k==='ArrowRight'){go(cur+1)} else if(k==='ArrowLeft'){go(cur-1)} else if(k==='r'||k==='R'){$('#restart').click()} else if(k==='s'||k==='S'){$('#speed').click()} else if(k==='a'||k==='A'){act('approve')} else if(k==='c'||k==='C'){act('change')} else if(k==='e'||k==='E'){act('edit')} else if(k==='d'||k==='D'){act('defer')} else if(k==='h'||k==='H'){helperOpen($('#helper').hidden)} else if(k==='?'){$('#helpbtn').click()} });
+  const k=e.key; if(k===' '){e.preventDefault();setPlaying(!playing)} else if(k==='ArrowRight'){go(cur+1)} else if(k==='ArrowLeft'){go(cur-1)} else if(k==='j'||k==='J'){go(cur+1)} else if(k==='k'||k==='K'){go(cur-1)} else if(k==='p'||k==='P'){setPresent(!presenting)} else if(k==='Escape'){if(presenting) setPresent(false)} else if(k==='r'||k==='R'){$('#restart').click()} else if(k==='s'||k==='S'){$('#speed').click()} else if(k==='a'||k==='A'){act('approve')} else if(k==='c'||k==='C'){act('change')} else if(k==='e'||k==='E'){act('edit')} else if(k==='d'||k==='D'){act('defer')} else if(k==='h'||k==='H'){e.preventDefault();helperOpen($('#helper').hidden)} else if(k==='?'){$('#helpbtn').click()} });
 
-buildMap(); render();
-window.__magicianPage={version:()=>PLAN.version,link:()=>link.kind,log:()=>log.slice()};
+buildMap(); render(); renderCoverage();
+window.__magicianPage={version:()=>PLAN.version,link:()=>link.kind,log:()=>log.slice(),view:()=>presenting?'present':'review'};
 })();
 </script>
 </body>
@@ -1940,6 +2491,9 @@ def workflow_prompt(plan: dict, s: dict) -> str:
     o += [f"- {c}" for c in cons] or ["- (none)"]
     if skipped:
         o += ["", f"Note: {', '.join(skipped)} is deferred this run; treat its outputs as absent."]
+    if is_v2(plan) and covers_of(s):
+        o += ["", f"This task covers {', '.join(covers_of(s))} of the spec {plan.get('spec', '')}. Read those requirement "
+              "lines and their acceptance criteria there before you write the test; the test proves them."]
     o += ["", task_block(plan, s).rstrip("\n"), "",
           f"RETURN JSON: {{task:\"{s['id']}\" (Task {nums[s['id']]}), green (bool), commit (sha or subject), "
           f"files_changed[], summary (≤ {MAX_SUMMARY} chars, distilled — no logs), obstacles[] "
@@ -1970,12 +2524,12 @@ def render_workflow(plan: dict) -> str:
          "  ],",
          "}",
          "",
-         f"// Generated by plan-render from plan.json ({SCHEMA} v{plan.get('version', '')}, sha256:{plan_hash(plan)}).",
+         f"// Generated by plan-render from plan.json ({schema_of(plan)} v{plan.get('version', '')}, sha256:{plan_hash(plan)}).",
          "// One phase per wave; parallel() for the steps marked Parallel: YES, then the sequential steps in",
          "// dependency order; deferred steps are omitted. Pass to the Workflow tool as {script}. No Date.now(),",
          "// Math.random(), new Date() or import() — they throw in the Workflow runtime.",
          "",
-         "// Return budget (skills/weave/references/template.md): bounded strings, files_changed[], obstacles[].",
+         "// Return budget (skills/build/references/template.md): bounded strings, files_changed[], obstacles[].",
          "const S = (n) => ({ type: 'string', maxLength: n })",
          "const OBSTACLE = { type: 'object', additionalProperties: false,   // lore/obstacles.md, 8 fields",
          "  properties: { STATUS: { type: 'string', enum: ['BLOCKED', 'DEGRADED', 'NEEDS_CONTEXT'] }, OBSTACLE: S(200),",
@@ -2159,30 +2713,58 @@ def write_atomic(path: str, data: str) -> None:
         raise
 
 
+def check_all(plan, raw: bytes, path: str) -> tuple[list[str], list[str]]:
+    """(violations, trace warnings): the plan's own rules, then (schema /2) the trace against the spec."""
+    problems = check(plan, raw)
+    twarn: list[str] = []
+    if is_v2(plan):
+        tbad, twarn = trace_check(plan, path)
+        problems += tbad
+    return problems, twarn
+
+
 def cmd_check(args) -> int:
     plan, raw = load(args.plan)
-    problems = check(plan, raw)
+    problems, twarn = check_all(plan, raw, args.plan)
     for p in problems:
         print(p)
     if problems:
         print(f"plan-render: {len(problems)} violation(s) in {args.plan}", file=sys.stderr)
         return 2
-    _warn(plan)
-    print(f"ok: {args.plan} is a valid {SCHEMA} plan "
+    _warn(plan, twarn)
+    print(f"ok: {args.plan} is a valid {schema_of(plan)} plan "
           f"(v{plan.get('version')}, {len(steps_of(plan))} steps, {len(plan.get('waves', []))} waves)")
     return 0
 
 
 def _checked(args) -> dict:
     plan, raw = load(args.plan)
-    problems = check(plan, raw)
+    problems, twarn = check_all(plan, raw, args.plan)
     if problems:
         for p in problems:
             print(p)
         print(f"plan-render: {len(problems)} violation(s) in {args.plan} — nothing rendered", file=sys.stderr)
         sys.exit(2)
-    _warn(plan)
+    _warn(plan, twarn)
+    args.uncovered = uncovered_should(twarn)
     return plan
+
+
+def cmd_stamp(args) -> int:
+    """Schema /2: write spec_sha256 and spec_lines from the spec's requirement lines as they are now."""
+    plan, raw = load(args.plan)
+    if not is_v2(plan):
+        die(f"{args.plan}: stamp needs a {SCHEMA_2} plan (a {SCHEMA} plan has no spec hash)", 2)
+    parsed, why = read_spec(plan, args.plan)
+    if parsed is None:
+        die(why + " — nothing written", 2)
+    if not parsed["reqs"]:
+        die(f"spec: no requirement lines under a \"## Requirements\" heading in {plan.get('spec')!r} — nothing written", 2)
+    new, data = stamped(plan, raw, parsed)
+    if data != raw:
+        write_atomic(args.plan, data.decode("utf-8"))
+    print(f"spec_sha256 {new['spec_sha256']} ({len(parsed['lines'])} requirement lines) -> {_shown_path(args.plan)}")
+    return 0
 
 
 def cmd_md(args) -> int:
@@ -2197,7 +2779,8 @@ def cmd_md(args) -> int:
 
 def cmd_html(args) -> int:
     plan = _checked(args)
-    out = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport)
+    out = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport,
+                      uncovered=args.uncovered)
     if args.output:
         write_atomic(args.output, out)
     else:
@@ -2237,8 +2820,8 @@ def cmd_diff(args) -> int:
     return 0
 
 
-def _warn(plan: dict) -> None:
-    for w in warnings_of(plan):
+def _warn(plan: dict, extra: list[str] | tuple = ()) -> None:
+    for w in warnings_of(plan) + list(extra):
         print(f"plan-render: warning: {w}", file=sys.stderr)
 
 
@@ -2254,7 +2837,13 @@ def newest_history_version(hist: str) -> int:
 
 def cmd_all(args) -> int:
     plan, raw = load(args.plan)
-    problems = check(plan, raw)
+    restamp = None
+    if is_v2(plan) and "spec_sha256" not in plan:
+        parsed, _ = read_spec(plan, args.plan)
+        if parsed is not None and parsed["reqs"]:      # first render: record the spec the plan was made from
+            plan, raw = stamped(plan, raw, parsed)
+            restamp = raw
+    problems, twarn = check_all(plan, raw, args.plan)
     folder = os.path.dirname(os.path.abspath(args.plan))
     hist = os.path.join(folder, "history")
     snap = os.path.join(hist, f"plan.v{plan.get('version')}.json")
@@ -2275,13 +2864,17 @@ def cmd_all(args) -> int:
             print(p)
         print(f"plan-render: {len(problems)} violation(s) — nothing rendered", file=sys.stderr)
         return 2
-    _warn(plan)
+    _warn(plan, twarn)
     md_text = render_md(plan)                      # render everything first, then write all files
-    html_text = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport)
+    html_text = render_html(plan, theme=args.theme, static=args.static, mermaid=args.mermaid, transport=args.transport,
+                            uncovered=uncovered_should(twarn))
     wf_text = checked_workflow(plan)
     md_path = os.path.join(folder, "plan.md")
     html_path = os.path.join(folder, "plan.html")
     wf_path = os.path.join(folder, "plan.workflow.js")
+    if restamp is not None:
+        write_atomic(args.plan, restamp.decode("utf-8"))
+        print("plan-render: wrote spec_sha256 and spec_lines to plan.json", file=sys.stderr)
     write_atomic(md_path, md_text)
     write_atomic(html_path, html_text)
     write_atomic(wf_path, wf_text)
@@ -2309,6 +2902,9 @@ def main(argv=None) -> int:
     p = sub.add_parser("check", help="validate plan.json; exit 2 with one line per violation")
     p.add_argument("plan")
     p.set_defaults(fn=cmd_check)
+    p = sub.add_parser("stamp", help="schema /2: write spec_sha256 and spec_lines from the spec's requirement lines")
+    p.add_argument("plan")
+    p.set_defaults(fn=cmd_stamp)
     p = sub.add_parser("md", help="render plan.md")
     p.add_argument("plan")
     p.add_argument("-o", "--output")

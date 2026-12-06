@@ -58,7 +58,7 @@
   "secret-aws": {
     "expect": "secret: possible AWS access key",
     "patch": [
-      {"path": ["steps", 7, "green", "sketch"], "set": "export AWS_KEY=AKIAABCDEFGHIJKLMNOP"}
+      {"path": ["steps", 7, "green", "sketch"], "set": "export AWS_KEY=@@AWS_ACCESS_KEY@@"}
     ]
   },
   "secret-credential": {
@@ -76,7 +76,7 @@
   "secret-token-value": {
     "expect": "secret: possible GitHub token",
     "patch": [
-      {"path": ["steps", 2, "green", "sketch"], "set": "use ghp_A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4A1b2C3d4x"}
+      {"path": ["steps", 2, "green", "sketch"], "set": "use @@GITHUB_TOKEN@@"}
     ]
   },
   "home-path": {

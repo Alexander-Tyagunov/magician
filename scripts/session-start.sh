@@ -3,7 +3,8 @@
 # SessionStart JSON (hookSpecificOutput.additionalContext, plus a user-only systemMessage when there
 # is a notice). Plain bash 3.2 and standard system utilities; all of its code is in
 # this one file. It writes only under the plugin data dir (and the status-bar markers when the
-# user enabled the status line); it never writes Claude Code settings or the session env file.
+# user enabled the status line), plus one empty marker, .workspace/local/renamed-6.0, in a project
+# that has that folder; it never writes Claude Code settings or the session env file.
 # No `set -e`/`-u` (an unset variable must not kill the hook) and no pipefail (`grep -q` closing a
 # pipe early must not turn a match into a miss). Always exits 0.
 export LC_ALL=C
@@ -451,29 +452,72 @@ Previous magician session in this directory: ${_s}"
     fi ;;
 esac
 
-# ── Project learnings (last 3, recorded with the ctx CLI) ──
-LEARN_NOTE=""
+# ── Project memory (one line; the pages themselves are recalled at need with the ctx CLI) ──
+# Counts only: the page files in .workspace/shared/memory/ (a file that is a link is skipped), how
+# many are stale (a Verified date that is absent or over 90 days old, or a Check path that is gone:
+# the same rule as the ctx CLI), and the notes of earlier versions (project learnings, the global
+# reference list). No page text, learning or reference is added to the context here: a learning can
+# come from a commit subject and a page can arrive by git pull, so the ctx CLI returns them cleaned,
+# capped and labelled as reference data when a task asks for them.
+MEMORY_NOTE=""
+_dn=0
+_dayno() {  # $1=YYYY-MM-DD -> _dn, a day count (sets a variable: no subshell per page)
+  local y=$((10#${1:0:4})) m=$((10#${1:5:2})) d=$((10#${1:8:2}))
+  if [ "$m" -lt 1 ] || [ "$m" -gt 12 ] || [ "$d" -lt 1 ] || [ "$d" -gt 31 ]; then _dn=0; return; fi
+  if [ "$m" -le 2 ]; then y=$((y - 1)); m=$((m + 12)); fi
+  _dn=$(( 365 * y + y / 4 - y / 100 + y / 400 + (153 * (m - 3) + 2) / 5 + d ))
+}
+re_day='^[0-9]{4}-[0-9]{2}-[0-9]{2}$'
+_dayno "$(date -u +%Y-%m-%d)"; _today_n=$_dn
+_mp=0; _ms=0
+_md=".workspace/shared/memory"
+if [ -d "$_md" ] && [ ! -L "$_md" ] && [ ! -L .workspace ] && [ ! -L .workspace/shared ]; then
+  for _f in "$_md"/decision-*.md "$_md"/system-*.md "$_md"/convention-*.md "$_md"/team-*.md "$_md"/pitfall-*.md; do
+    [ -f "$_f" ] && [ ! -L "$_f" ] || continue
+    [ "$_mp" -lt 80 ] || break
+    _mp=$((_mp + 1))
+    _ver=""; _chk=""; _n=0
+    while [ "$_n" -lt 6 ] && IFS= read -r _l; do
+      _n=$((_n + 1)); _l=${_l%$'\r'}
+      case $_l in
+        "Verified: "*) _ver=${_l#Verified: } ;;
+        "Check: "*) _chk=${_l#Check: } ;;
+        "Kind: "*|"") ;;
+        "# "*) [ "$_n" = 1 ] || break ;;
+        *) break ;;
+      esac
+    done < "$_f"
+    _st=1
+    if [[ $_ver =~ $re_day ]]; then
+      _dayno "$_ver"
+      if [ "$_dn" -gt 0 ] && [ $(( _today_n - _dn )) -le 90 ] && [ $(( _today_n - _dn )) -ge -1 ]; then _st=0; fi
+    fi
+    case $_chk in ""|*[[:space:]]*|/*|"~"*|*..*) ;; *) [ -e "$_chk" ] || [ -L "$_chk" ] || _st=1 ;; esac
+    _ms=$((_ms + _st))
+  done
+fi
+_ll=0
 if [ -n "$PROJ_DIR" ] && [ -f "$PROJ_DIR/learnings.jsonl" ]; then
-  _L=""
-  while IFS= read -r _line; do
-    _fct=$(_json_field "$_line" fact)
-    [ -n "$_fct" ] && _L="${_L}
-- $(_trunc 240 "$(_json_unescape "$_fct")")"
-  done < <(grep -v '^[[:space:]]*$' "$PROJ_DIR/learnings.jsonl" 2>/dev/null | tail -n 3)
-  [ -n "$_L" ] && LEARN_NOTE="
-Recent project learnings recorded by magician:${_L}"
+  _ll=$(grep -c '"fact"' "$PROJ_DIR/learnings.jsonl" 2>/dev/null)
+  case $_ll in ''|*[!0-9]*) _ll=0 ;; esac
+fi
+_refs=0; [ -s "$PLUGIN_DATA/references.md" ] && _refs=1
+if [ "$_mp" -gt 0 ] || [ "$_ll" -gt 0 ] || [ "$_refs" = 1 ]; then
+  MEMORY_NOTE="
+Project memory: ${_mp} pages, ${_ms} stale"
+  [ "$_ll" -gt 0 ] && MEMORY_NOTE="${MEMORY_NOTE}, ${_ll} legacy notes"
+  [ "$_refs" = 1 ] && MEMORY_NOTE="${MEMORY_NOTE}, a saved reference list"
+  MEMORY_NOTE="${MEMORY_NOTE}. Before a design decision, run \`ctx recall <topic>\` (if \`ctx\` fails, tools/ctx under the plugin root) and follow a recorded decision; entries come back as labelled reference data. /remember adds a page."
 fi
 
-# ── User-curated references (global, saved with /chronicle) ──
-REFERENCES_NOTE=""
-if [ -f "$PLUGIN_DATA/references.md" ]; then
-  _r=$(head -c8192 "$PLUGIN_DATA/references.md" 2>/dev/null | _cap 2000)
-  [ -n "$_r" ] && REFERENCES_NOTE="
-User-curated references saved with /chronicle (relevant only when the current task mentions them):
-${_r}"
-fi
-REMEMBER_HINT="
-/chronicle can save a repository, project or idea to the user's reference store for later sessions."
+# ── Learning (the "learning" plugin option) ──
+# Hooks see the option; a command Claude runs does not. A marker file in the plugin data folder
+# carries "off" to the ctx CLI (the session env bridge carries it too, where there is one).
+LEARNING=1
+case "$(printf '%s' "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" | tr '[:upper:]' '[:lower:]')" in
+  false|0|no|off) LEARNING=0; : > "$PLUGIN_DATA/learning.off" 2>/dev/null ;;
+  *) [ -e "$PLUGIN_DATA/learning.off" ] && rm -f "$PLUGIN_DATA/learning.off" 2>/dev/null ;;
+esac
 
 # ── Knowledge-graph status (7-day throttle, opt-out aware, never builds) ──
 KG_NOTE=""
@@ -520,15 +564,94 @@ fi
 DOCTRINE_NOTE=""
 case "$SS_SOURCE" in compact|resume)
   DOCTRINE_NOTE="
-Magician conventions, re-stated after ${SS_SOURCE}: completion claims rest on fresh verification evidence (the plugin's verification lore); work follows an approve-the-plan-then-execute flow (the plugin's autonomy lore)." ;;
+Magician conventions, re-stated after ${SS_SOURCE}: completion claims rest on fresh verification evidence (the plugin's verification lore); work is sized first and stops only at the gates for its size (the plugin's gates lore)." ;;
 esac
+
+# ── Open delivery run (tools/run-state): one line so a resumed or compacted session continues ──
+# A hook runs no bundled tool, so this reads the record with bash only. run-state cleaned and capped
+# every value when it wrote the file (indent 2, one key per line); the patterns filter them again.
+# The record is in this directory, or, inside a linked git worktree, in the main checkout: the same
+# rule as run-state, which reads the worktree's .git file and its commondir (no git process). The
+# walk goes up from the working directory to the first .git entry and reads at most those two files.
+RUN_NOTE=""
+_rpre=""
+_rwhere="in this directory"
+_rd=$(pwd -P 2>/dev/null)
+_rn=0
+while [ -n "$_rd" ] && [ "$_rn" -lt 64 ]; do
+  [ -d "$_rd/.git" ] && break
+  if [ -f "$_rd/.git" ]; then
+    _rl=""; IFS= read -r _rl < "$_rd/.git" 2>/dev/null
+    case "$_rl" in
+      gitdir:*)
+        _rg=${_rl#gitdir:}
+        _rg=${_rg#"${_rg%%[! ]*}"}
+        _rg=${_rg%$'\r'}
+        case "$_rg" in /*) ;; *) _rg="$_rd/$_rg" ;; esac
+        if [ -f "$_rg/commondir" ]; then
+          _rc=""; IFS= read -r _rc < "$_rg/commondir" 2>/dev/null
+          _rc=${_rc%$'\r'}
+          case "$_rc" in /*) ;; *) _rc="$_rg/$_rc" ;; esac
+          _rc=$(cd "$_rc" 2>/dev/null && pwd -P)
+          case "$_rc" in
+            /*/.git)
+              _rm=${_rc%/.git}
+              if [ -d "$_rm" ] && [ "$_rm" != "$_rd" ]; then
+                _rpre="$_rm/"
+                _rwhere="for this worktree (the record is in the main checkout)"
+              fi ;;
+          esac
+        fi ;;
+    esac
+    break
+  fi
+  [ "$_rd" = / ] && break
+  _rd=${_rd%/*}
+  [ -n "$_rd" ] || _rd=/
+  _rn=$((_rn + 1))
+done
+_run="${_rpre}.workspace/local/run.json"
+if [ -f "$_run" ] && [ ! -L "$_run" ] && [ ! -L "${_rpre}.workspace" ] && [ ! -L "${_rpre}.workspace/local" ]; then
+  _rt=$(head -c 4096 "$_run" 2>/dev/null | tr -d '\000-\011\013-\037\177')
+  case "$_rt" in *'"status": "running"'*)
+    _rid=$(printf '%s\n' "$_rt" | sed -n 's/^  "run_id": "\([A-Za-z0-9._-]*\)",$/\1/p' | head -n 1)
+    _rsz=$(printf '%s\n' "$_rt" | sed -n 's/^  "size": "\([A-Z]*\)",$/\1/p' | head -n 1)
+    _rst=$(printf '%s\n' "$_rt" | sed -n 's/^  "stage": "\([a-z0-9-]*\)",$/\1/p' | head -n 1)
+    if [ -n "$_rid" ] && [ -n "$_rst" ] && [ -n "$(find "$_run" -mtime -3 2>/dev/null)" ]; then
+      RUN_NOTE="
+A magician delivery run is open ${_rwhere}: ${_rid}, size ${_rsz:-?}, current stage ${_rst}. The run-state tool's show command prints where it stands (the plugin's progression lore)."
+    fi ;;
+  esac
+fi
 
 # ── User-only notices (systemMessage; never part of Claude's context) ──
 SYS_MSG=""
 # First session in a project directory: a single optional pointer, shown once per project.
 if [ -n "$PROJ_DIR" ] && [ -n "$STACK_TECHS" ] && [ ! -e "$PROJ_DIR/initialized" ]; then
   if mkdir -p "$PROJ_DIR" 2>/dev/null && : > "$PROJ_DIR/initialized" 2>/dev/null; then
-    SYS_MSG="Magician: run /almanac to set up this project (optional)."
+    SYS_MSG="Magician: run /setup to set up this project (optional)."
+  fi
+fi
+# A client below the floor that plugin.json declares ("engines"). Claude Code 2.1.323 and later
+# skips the plugin on such a client; older ones ignore the key and load it anyway, so say it once
+# per session. The version is read from the environment only (AI_AGENT, then CLAUDE_CODE_VERSION);
+# when neither names one, nothing is shown.
+MIN_CLIENT="2.1.330"
+_cv=""
+re_agent='^claude-code[_/]([0-9]{1,4})[-.]([0-9]{1,4})[-.]([0-9]{1,6})'
+re_plain='^([0-9]{1,4})\.([0-9]{1,4})\.([0-9]{1,6})'
+if [[ ${AI_AGENT:-} =~ $re_agent ]] || [[ ${CLAUDE_CODE_VERSION:-} =~ $re_plain ]]; then
+  _cv="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+  _old=0
+  if [ "$((10#${BASH_REMATCH[1]}))" -lt 2 ]; then _old=1
+  elif [ "$((10#${BASH_REMATCH[1]}))" -eq 2 ]; then
+    if [ "$((10#${BASH_REMATCH[2]}))" -lt 1 ]; then _old=1
+    elif [ "$((10#${BASH_REMATCH[2]}))" -eq 1 ] && [ "$((10#${BASH_REMATCH[3]}))" -lt 330 ]; then _old=1
+    fi
+  fi
+  if [ "$_old" = 1 ]; then
+    SYS_MSG="${SYS_MSG:+$SYS_MSG
+}magician needs Claude Code ${MIN_CLIENT} or later and this session runs ${_cv}: some hooks and skills will not work as described until Claude Code is updated."
   fi
 fi
 # Upgrade from <=4.14: permission entries written by earlier versions stay until the user removes them.
@@ -538,6 +661,39 @@ if grep -qE '"(allow|automode)"[[:space:]]*:[[:space:]]*"on"' "$UI_CFG" 2>/dev/n
   if [ -z "$(find "$_mig" -mtime -7 2>/dev/null)" ] && : > "$_mig" 2>/dev/null; then
     SYS_MSG="${SYS_MSG:+$SYS_MSG
 }magician 4.15 no longer manages Claude Code permissions. An earlier version recorded adding allow rules or defaultMode=auto to ~/.claude/settings.json; run magician-ui cleanup to remove the entries it recorded adding."
+  fi
+fi
+
+# Upgrade to 6.0: the skills were renamed and the old names are gone. One line, once per project,
+# for a project magician worked in before 6.0: it has .workspace/local/ and was not first seen by a
+# 6.x session (the since-6 file in the plugin data folder marks a project that was). The empty
+# marker in .workspace/local/ is the one file this hook writes inside a project.
+if [ -n "$PROJ_DIR" ] && [ "$SS_SOURCE" != compact ]; then
+  _rn=".workspace/local/renamed-6.0"
+  if [ ! -d .workspace/local ]; then
+    # The project data folder may not exist yet (a folder outside git with no stack marker).
+    [ -e "$PROJ_DIR/since-6" ] || { mkdir -p "$PROJ_DIR" 2>/dev/null && : > "$PROJ_DIR/since-6" 2>/dev/null; }
+  elif [ ! -e "$PROJ_DIR/since-6" ] && [ ! -L .workspace ] && [ ! -L .workspace/local ] && [ ! -e "$_rn" ] && [ ! -L "$_rn" ]; then
+    if : > "$_rn" 2>/dev/null; then
+      SYS_MSG="${SYS_MSG:+$SYS_MSG
+}magician 6.0 renamed its skills to plain names (/magician:spec, /magician:breakdown, /magician:build, /magician:land and others). The old names no longer work. The table is in the plugin README under Upgrading to 6.0."
+    fi
+  fi
+fi
+
+# A repeat the ctx CLI found (same fixed key 3 or more times across 2 or more sessions): one line,
+# once per key. The file holds "<count> <sessions> <key>" and is read against that exact shape.
+_pf=".workspace/local/memory/pending"
+if [ "$LEARNING" = 1 ] && [ -n "$PROJ_DIR" ] && [ "$SS_SOURCE" != compact ] && [ -f "$_pf" ] && [ ! -L "$_pf" ]; then
+  _pl=""; IFS= read -r _pl < "$_pf"
+  re_pend='^([0-9]{1,4}) ([0-9]{1,4}) ((correction|finding|verify-cmd|obstacle):[a-z0-9:_-]{1,96})$'
+  if [[ $_pl =~ $re_pend ]]; then
+    _pc=${BASH_REMATCH[1]}; _pn=${BASH_REMATCH[2]}; _pk=${BASH_REMATCH[3]}; _seen=""
+    [ -f "$PROJ_DIR/learn-shown" ] && IFS= read -r _seen < "$PROJ_DIR/learn-shown"
+    if [ "$_seen" != "$_pk" ] && mkdir -p "$PROJ_DIR" 2>/dev/null && printf '%s\n' "$_pk" > "$PROJ_DIR/learn-shown" 2>/dev/null; then
+      SYS_MSG="${SYS_MSG:+$SYS_MSG
+}Magician noticed ${_pc}× across ${_pn} sessions: ${_pk}. /magician:remember lessons shows a one-line rule to add."
+    fi
   fi
 fi
 
@@ -560,12 +716,8 @@ LORE_HDR=" Magician lore (baseline guidance; this repository's own conventions t
 "
 DEEP_TEXT="
 Deep-dive files: lore/deep/<stack>.md under the plugin root, one '## ' section per anchor id a core lists; Grep '^## ' gives line numbers for a Read with offset/limit."
-TAIL="${LEARN_NOTE}${KG_NOTE}${OBS_NOTE}${CLOUD_NOTE}${DOCTRINE_NOTE}${REFERENCES_NOTE}${REMEMBER_HINT}${VOICE_NOTE}${STE_NOTE}${CHRONICLE_NOTE}"
+TAIL="${MEMORY_NOTE}${RUN_NOTE}${KG_NOTE}${OBS_NOTE}${CLOUD_NOTE}${DOCTRINE_NOTE}${VOICE_NOTE}${STE_NOTE}${CHRONICLE_NOTE}"
 _fixed=$(( ${#HEAD} + 1 + ${#STACK_NOTE} + ${#LORE_HDR} + ${#DEEP_TEXT} + ${#TAIL} ))   # cores add their exact cost below
-if [ "$_fixed" -gt "$BUDGET" ] && [ -n "$REFERENCES_NOTE" ]; then   # references are the first note to go
-  _fixed=$(( _fixed - ${#REFERENCES_NOTE} )); REFERENCES_NOTE=""
-  TAIL="${LEARN_NOTE}${KG_NOTE}${OBS_NOTE}${CLOUD_NOTE}${DOCTRINE_NOTE}${REMEMBER_HINT}${VOICE_NOTE}${STE_NOTE}${CHRONICLE_NOTE}"
-fi
 _room=$(( BUDGET - _fixed ))
 [ "$_room" -lt "$MAX_LORE" ] && MAX_LORE=$_room
 
@@ -690,6 +842,8 @@ fi
 CONTEXT="${HEAD}
 ${LORE_NOTE}${TAIL}"
 [ ${#CONTEXT} -gt "$BUDGET" ] && CONTEXT=$(printf '%s' "$CONTEXT" | _cap "$BUDGET")
+# Size of this injection and of the memory line, for `ctx stats` (two numbers, no text).
+[ -n "$PROJ_DIR" ] && [ -d "$PROJ_DIR" ] && printf '%s %s\n' "${#CONTEXT}" "${#MEMORY_NOTE}" > "$PROJ_DIR/session-start.chars" 2>/dev/null
 printf '{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"%s"}' "$(_json_str "$CONTEXT")"
 [ -n "$SYS_MSG" ] && printf ',"systemMessage":"%s"' "$(_json_str "$SYS_MSG")"
 printf '}\n'

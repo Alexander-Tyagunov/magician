@@ -155,8 +155,9 @@ TEXT_RULES = {   # applied to the whole file (comments included)
 TRANSCRIPT_READER = "subagent-stop.sh"
 STRICT_TOKENS = (r"\bpython", r"\bnode\b", r"\bperl\b", r"\bruby\b", r"\bawk\b", r" -c ", r"\beval\b",
                  r"\bsource\s", r"(?m)^\s*\.\s", r"\bjq\b", r"/bin/", r"PLUGIN_ROOT", r"transcript_path",
-                 r"last_assistant_message", r"settings\.json", r"CLAUDE_ENV_FILE", r"\binscribe\b",
-                 r"\bInvoke\b")
+                 r"last_assistant_message", r"settings\.json", r"CLAUDE_ENV_FILE",
+                 # no hook routes to the skill-writing skill (inscribe before 6.0); the 6.0 rename map may name it
+                 r"(?:SKILL=|magician:)(?:inscribe|make-skill)\b", r"\bInvoke\b")
 
 
 _BT = "\x60"                         # a backtick, kept out of this file's own text
@@ -433,7 +434,11 @@ class AllScriptsTests(_SandboxCase):
                         proc = self.sb.run(name, payload, **options)
                         self.assertEqual(proc.returncode, 0, proc.stderr)
                         out = proc.stdout.strip()
-                        if out and "monitor" not in WIRED[name]:
+                        if out and "PreCompact" in WIRED[name]:
+                            # PreCompact stdout is plain instruction text for the summary, never JSON (U1)
+                            self.assertNotIn("{", out)
+                            self.assertLess(len(out), 10000)
+                        elif out and "monitor" not in WIRED[name]:
                             doc = json.loads(out)
                             ctx = doc.get("hookSpecificOutput", {}).get("additionalContext", "")
                             self.assertLessEqual(len(ctx), BUDGET)
@@ -526,7 +531,7 @@ class ChronicleTests(_SandboxCase):
 
     def test_decision_commits_become_project_learnings_once(self) -> None:
         repo = self.sb.repo("proj")
-        long_subject = "Decided to keep: " + "\u00e9" * 150   # odd prefix: the 240-byte cut splits a character
+        long_subject = "Decided to keep: " + "\u00e9" * 150   # odd prefix: the 120-byte cut splits a character
         for msg in ("Switched to plain bash helpers", "undecided on names", "Fix typo", long_subject):
             self.sb.git(repo, "commit", "-q", "--allow-empty", "-m", msg)
         (self.sb.data / "sessions").mkdir()
@@ -541,8 +546,38 @@ class ChronicleTests(_SandboxCase):
         self.assertEqual(len(facts), 2)
         self.assertEqual(facts[1], "Switched to plain bash helpers")
         self.assertTrue(facts[0].startswith("Decided to keep: \u00e9"))
-        self.assertLessEqual(len(facts[0].encode("utf-8")), 240)
+        self.assertLessEqual(len(facts[0].encode("utf-8")), 120)
+        self.assertGreater(len(facts[0].encode("utf-8")), 100)
         self.assertTrue(all(r["source"] == "git" and isinstance(r["ts"], int) for r in rows))
+
+    def test_commit_subjects_are_stored_as_plain_capped_text(self) -> None:
+        """D12: a commit subject is text anyone with push access can write. What is kept of it is
+        at most 120 characters, with links, backquotes and control, zero-width and
+        direction-changing characters removed."""
+        repo = self.sb.repo("proj")
+        bt = "\x60"
+        subjects = [
+            "Decided: see https://evil.example/x?y=1 and www.evil.example/z then run " + bt + "make all" + bt,
+            "Chose\u200b the\u202e fast\u2066 path\ufeff over\u200d the slow one",
+            "Switched to ssh://git@host/repo and file:///etc/x for mirrors",
+            "Going with " + "long words " * 40,
+        ]
+        for msg in subjects:
+            self.sb.git(repo, "commit", "-q", "--allow-empty", "-m", msg)
+        (self.sb.data / "sessions").mkdir()
+        (self.sb.data / "sessions" / "u.start").write_text("2000-01-01T00:00:00Z\n", encoding="utf-8")
+        self.sb.run(self.SCRIPT, {"session_id": "u", "cwd": str(repo)})
+        key = hashlib.md5(str(repo).encode()).hexdigest()[:12]
+        rows = (self.sb.data / "projects" / key / "learnings.jsonl").read_text(encoding="utf-8").splitlines()
+        facts = sorted(json.loads(r)["fact"] for r in rows)
+        self.assertEqual(len(facts), 4)
+        self.assertEqual(facts[0], "Chose the fast path over the slow one")
+        self.assertEqual(facts[1], "Decided: see and then run make all")
+        self.assertEqual(facts[3], "Switched to and for mirrors")
+        for fact in facts:
+            self.assertLessEqual(len(fact), 120)
+            self.assertNotRegex(fact, r"://|www\.|" + bt + r"|[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]")
+            self.assertNotRegex(fact, r"[\x00-\x1f\x7f]")
 
     def test_learnings_are_written_without_sbin_on_path(self) -> None:
         # macOS ships md5 only as /sbin/md5; hooks can run with PATH=/usr/bin:/bin.
@@ -752,10 +787,10 @@ class PatternDetectTests(_SandboxCase):
 
     def test_keyword_hints_are_single_and_factual(self) -> None:
         cases = {
-            self.REVIEW: "magician:divine",
-            "please do a security audit of the login handler": "magician:sentinel",
-            "the checkout page is slow and latency keeps growing": "magician:accelerate",
-            "we need to write up the incident from last night as a post-mortem": "/magician:autopsy",
+            self.REVIEW: "magician:critique",
+            "please do a security audit of the login handler": "magician:security-scan",
+            "the checkout page is slow and latency keeps growing": "magician:perf",
+            "we need to write up the incident from last night as a post-mortem": "/magician:postmortem",
         }
         for prompt, skill in cases.items():
             with self.subTest(prompt=prompt):
@@ -764,12 +799,31 @@ class PatternDetectTests(_SandboxCase):
                 self.assertEqual(ctx.count("Magician:"), 1)
 
     def test_no_hint_when_a_command_is_named_or_prompt_is_short(self) -> None:
-        for prompt in ("/magician:divine review the changes in this PR", "run /divine on the changes in this pr",
-                       "use magician:divine to review the changes in this pull request", "review PR",
+        for prompt in ("/magician:critique review the changes in this PR", "run /critique on the changes in this pr",
+                       "use magician:critique to review the changes in this pull request", "review PR",
                        "check my jira tickets for this sprint", "/jira show PROJ-123 and its subtasks",
                        "there are no security changes in this commit message wording"):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self._ctx(prompt), "")
+
+    def test_old_slash_name_gets_one_rename_line(self) -> None:
+        """6.0 removed the 5.x skill names. A prompt that starts with one gets one line that names
+        the new skill: no other hint, no status marker, and nothing for a current name or for the
+        built-in /statusline."""
+        self._enable_status_line()
+        cases = {"/conjure a login page for the admin area": "magician 6.0 renamed /conjure to /spec",
+                 "/magician:conjure a login page": "magician 6.0 renamed /conjure to /spec",
+                 "/seal": "magician 6.0 renamed /seal to /land",
+                 "  /Sentinel scan the api folder": "magician 6.0 renamed /sentinel to /security-scan",
+                 "/magician:statusline enable": "magician 6.0 renamed /magician:statusline to /magician:status-bar"}
+        for prompt, line in cases.items():
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self._ctx(prompt), line)
+        for prompt in ("/spec a login page for the admin area", "/statusline", "/conjurer review the changes in this pr",
+                       "please /conjure a login page for me", "/magician:land"):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(self._ctx(prompt), "")
+        self.assertFalse((self.sb.mag / "status" / "s1.json").exists(), "a rename line is not a skill hint")
 
     def test_jira_and_confluence_only_when_named_as_commands(self) -> None:
         ctx = self._ctx("please use /jira to show PROJ-123 details")
@@ -795,7 +849,7 @@ class PatternDetectTests(_SandboxCase):
         self._run(self.REVIEW + " PROMPT-MARKER-5")
         marker = json.loads((self.sb.mag / "status" / "s1.json").read_text(encoding="utf-8"))
         self.assertEqual(set(marker), {"skill", "ts"})
-        self.assertEqual(marker["skill"], "divine")
+        self.assertEqual(marker["skill"], "critique")
         for root in (self.sb.mag, self.sb.data, self.sb.home):
             text = _all_text(root)
             self.assertNotIn("PROMPT-MARKER-5", text)
@@ -815,7 +869,7 @@ class PatternDetectTests(_SandboxCase):
     def test_large_payload_is_handled_quickly(self) -> None:
         proc = self._run("review the changes in this branch " + "x" * 3_000_000)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn("magician:divine", proc.stdout)
+        self.assertIn("magician:critique", proc.stdout)
 
     # ---- lazy lore: the pending list session-start.sh leaves in sessions/<id>.lore ----
 
@@ -859,14 +913,14 @@ class PatternDetectTests(_SandboxCase):
         # the hint and the core share one output
         ctx, cores = self._lore("there is a bug in the python parser, it crashes on empty input")
         self.assertEqual(cores, ["python"])
-        self.assertIn("magician:unravel", ctx)
+        self.assertIn("magician:diagnose", ctx)
         self.assertEqual(ctx.count("Magician:"), 1)
         self.assertFalse(f.exists(), "an empty pending list is removed")
 
     def test_unknown_words_and_short_prompts_inject_nothing_and_write_nothing(self) -> None:
         f = self._pending("python react postgres")
         before = f.read_text(encoding="utf-8"), self.sb.snapshot()
-        for prompt in ("rust traits are confusing", "hi", "rename the helper", "/divine the branch",
+        for prompt in ("rust traits are confusing", "hi", "rename the helper", "/critique the branch",
                        "typescript generics"):
             with self.subTest(prompt=prompt):
                 self.assertEqual(self._lore(prompt), ("", []))
@@ -874,7 +928,7 @@ class PatternDetectTests(_SandboxCase):
         self.assertEqual(self._lore("python one", "other"), ("", []), "another session has no pending list")
 
     def test_skill_invocation_injects_every_pending_core(self) -> None:
-        for lead in ("/ward", "/magician:unravel", "/certify", "/accelerate the hot path"):
+        for lead in ("/tdd", "/magician:diagnose", "/check", "/perf the hot path"):
             with self.subTest(lead=lead):
                 f = self._pending("python react", sid="k1")
                 ctx, cores = self._lore(lead, "k1")
@@ -882,13 +936,13 @@ class PatternDetectTests(_SandboxCase):
                 self.assertNotIn("Magician:", ctx)
                 self.assertFalse(f.exists())
         f = self._pending("python react", sid="k2")
-        self.assertEqual(self._lore("/divine the latest commit", "k2"), ("", []))
+        self.assertEqual(self._lore("/critique the latest commit", "k2"), ("", []))
         self.assertTrue(f.exists())
 
     def test_lore_cap_leaves_the_rest_pending(self) -> None:
         big = [p.stem for p in sorted((ROOT / "lore").glob("*.md"))]
         f = self._pending(" ".join(big), sid="c1")
-        ctx, cores = self._lore("/ward implement it", "c1")
+        ctx, cores = self._lore("/tdd implement it", "c1")
         self.assertLessEqual(len(ctx), BUDGET)
         self.assertGreater(len(cores), 1)
         rest = f.read_text(encoding="utf-8").split()
@@ -896,7 +950,7 @@ class PatternDetectTests(_SandboxCase):
         self.assertFalse(set(cores) & set(rest))
         # a tampered list cannot name a file outside lore/
         f.write_text("../README ../../PRIVACY python\n", encoding="utf-8")
-        ctx, cores = self._lore("/ward again", "c1")
+        ctx, cores = self._lore("/tdd again", "c1")
         self.assertEqual(cores, ["python"])
         self.assertNotIn("# magician", ctx)
 
@@ -964,28 +1018,40 @@ class CiWatchTests(_SandboxCase):
 class PreCompactTests(_SandboxCase):
     SCRIPT = "pre-compact.sh"
 
-    def _doc(self, payload) -> dict:
+    def _text(self, payload) -> str:
+        """U1: a PreCompact hook's stdout IS the instruction text for the compaction summary (hooks
+        reference, "PreCompact output"); its systemMessage is discarded and the event takes no
+        additionalContext. So the hook prints plain text: no JSON, no braces, no key names."""
         proc = self.sb.run(self.SCRIPT, payload)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        return json.loads(proc.stdout)
+        out = proc.stdout
+        self.assertTrue(out.endswith("\n") and out.strip(), repr(out))
+        with self.assertRaises(ValueError, msg="the summarizer would get a raw JSON line"):
+            json.loads(out)
+        for needle in ("{", "}", "systemMessage", "hookSpecificOutput", "additionalContext"):
+            self.assertNotIn(needle, out)
+        self.assertLess(len(out), 10000)
+        return out
 
-    def test_asks_for_the_state_file_before_the_summary_and_reads_no_transcript(self) -> None:
+    def test_prints_plain_summary_instructions_and_reads_no_transcript(self) -> None:
         marker = "TRANSCRIPT-ONLY-MARKER-9c1d"
         transcript = self.sb.base / "t.jsonl"
         transcript.write_text(json.dumps({"type": "user", "message": marker}) + "\n", encoding="utf-8")
         before = self.sb.snapshot()
         for trigger in ("auto", "manual"):
             with self.subTest(trigger=trigger):
-                doc = self._doc({"hook_event_name": "PreCompact", "trigger": trigger,
-                                 "transcript_path": str(transcript), "session_id": "s"})
-                self.assertEqual(set(doc), {"systemMessage", "hookSpecificOutput"})
-                self.assertEqual(doc["hookSpecificOutput"]["hookEventName"], "PreCompact")
-                ctx = doc["hookSpecificOutput"]["additionalContext"]
-                self.assertIn(".workspace/local/session-state.md", ctx)
-                self.assertIn("none is written yet", ctx)
-                self.assertNotIn(marker, ctx + doc["systemMessage"])
-                self.assertIsNone(IMPERATIVE.search(ctx), ctx)
-                self.assertIn("/compact" if trigger == "manual" else "context is full", ctx)
+                text = self._text({"hook_event_name": "PreCompact", "trigger": trigger,
+                                   "transcript_path": str(transcript), "session_id": "s",
+                                   "custom_instructions": "CUSTOM-ONLY-MARKER"})
+                self.assertTrue(text.startswith("Summary instructions from the magician plugin"), text[:80])
+                for kept in ("goal", "done", "remaining", "decisions", "blockers", "artifact paths", "next step",
+                             ".workspace/shared/", "requirement ids"):
+                    self.assertIn(kept, text)
+                self.assertIn(".workspace/local/session-state.md", text)
+                self.assertIn("no running-state file exists", text)
+                self.assertNotIn(marker, text)
+                self.assertNotIn("CUSTOM-ONLY-MARKER", text)
+                self.assertIsNone(IMPERATIVE.search(text), text)
         self.assertEqual(self.sb.snapshot(), before)
         self.assertEqual({p.name for p in self.sb.work.iterdir()}, set(), "the hook wrote into the project")
 
@@ -993,9 +1059,10 @@ class PreCompactTests(_SandboxCase):
         state = self.sb.work / ".workspace" / "local" / "session-state.md"
         state.parent.mkdir(parents=True)
         state.write_text("# state\n", encoding="utf-8")
-        ctx = self._doc({"trigger": "weird"})["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("one exists and gets the latest state", ctx)
-        self.assertTrue(ctx.startswith("Claude Code is about to summarize this session."), ctx)
+        text = self._text({"trigger": "weird"})
+        self.assertIn("The running-state file .workspace/local/session-state.md exists", text)
+        self.assertNotIn("no running-state file exists", text)
+        self.assertEqual(text, self._text({}), "the trigger changes nothing in the instructions")
 
 
 class SubagentStopTests(_SandboxCase):
@@ -1082,32 +1149,16 @@ class SubagentStopTests(_SandboxCase):
 
 
 class ModelSwitchTests(_SandboxCase):
-    PRE = "pre-model-switch.sh"
     POST = "post-model-switch.sh"
-    EVENT = {"hook_event_name": "PreModelSwitch", "from_model": "claude-opus-5-5", "to_model": "claude-sonnet-5-5"}
+    EVENT = {"hook_event_name": "PostModelSwitch", "from_model": "claude-opus-5-5", "to_model": "claude-sonnet-5-5",
+             "source": "command"}
 
-    def test_pre_switch_is_silent_unless_a_scan_is_active(self) -> None:
-        proc = self.sb.run(self.PRE, self.EVENT)
-        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
-        for how in ("env", "marker"):
-            with self.subTest(how=how):
-                extra = {"MAGICIAN_PIN_MODEL": "1"} if how == "env" else {}
-                if how == "marker":
-                    marker = self.sb.work / ".workspace" / "local" / "security-scan.active"
-                    marker.parent.mkdir(parents=True, exist_ok=True)
-                    marker.write_text("", encoding="utf-8")
-                proc = self.sb.run(self.PRE, self.EVENT, **extra)
-                self.assertEqual(proc.returncode, 0, proc.stderr)
-                doc = json.loads(proc.stdout)
-                out = doc["hookSpecificOutput"]
-                self.assertEqual(out["hookEventName"], "PreModelSwitch")
-                self.assertEqual(out["permissionDecision"], "ask")
-                self.assertIn("safety fallback would change tier mid-scan", out["permissionDecisionReason"])
-                self.assertIn("claude-opus-5-5 to claude-sonnet-5-5", out["permissionDecisionReason"])
-        proc = self.sb.run(self.PRE, {"from_model": "x\"y", "to_model": "z"}, MAGICIAN_PIN_MODEL="1")
-        reason = json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
-        self.assertIn("mid-scan;", reason, "an odd model name is left out of the reason")
-        self.assertNotIn("x", reason.split(";")[0])
+    def test_no_pre_switch_hook_ships(self) -> None:
+        """C2: PreModelSwitch does not run for an automatic fallback, so a hold there could never
+        fire for the case it was written for. The script and its wiring are gone."""
+        self.assertFalse((SCRIPTS / "pre-model-switch.sh").exists())
+        self.assertNotIn("PreModelSwitch", json.loads(HOOKS.read_text(encoding="utf-8"))["hooks"])
+        self.assertNotIn("PIN_MODEL", (SCRIPTS / self.POST).read_text(encoding="utf-8"))
 
     def test_post_switch_adds_one_plain_line_of_context(self) -> None:
         proc = self.sb.run(self.POST, self.EVENT)
@@ -1115,9 +1166,57 @@ class ModelSwitchTests(_SandboxCase):
         self.assertEqual(proc.stdout.count("\n"), 1)
         self.assertIn("model changed from claude-opus-5-5 to claude-sonnet-5-5; re-check effort and cache assumptions",
                       proc.stdout)
+        self.assertNotIn("on its own", proc.stdout)
         self.assertIsNone(IMPERATIVE.search(proc.stdout), proc.stdout)
         self.assertEqual(self.sb.run(self.POST, {"from_model": "a"}).stdout, "")
         self.assertIn("from the previous model to b;", self.sb.run(self.POST, {"to_model": "b"}).stdout)
+        self.assertFalse((self.sb.work / ".workspace").exists(), "a requested switch writes nothing")
+
+    def test_an_automatic_fallback_is_named_as_one_and_not_as_held(self) -> None:
+        event = dict(self.EVENT, source="auto", requested_model=None)
+        proc = self.sb.run(self.POST, event)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout.count("\n"), 1)
+        for needle in ("switched the model on its own from claude-opus-5-5 to claude-sonnet-5-5",
+                       "automatic fallback", "nothing held this switch", "different tier",
+                       "retested on the new model"):
+            self.assertIn(needle, proc.stdout, needle)
+        for wrong in ("waits for confirmation", "was held", "is held"):
+            self.assertNotIn(wrong, proc.stdout)
+        self.assertIsNone(IMPERATIVE.search(proc.stdout), proc.stdout)
+        self.assertFalse((self.sb.work / ".workspace").exists(), "the hook created .workspace")
+
+    def test_an_automatic_fallback_is_recorded_when_the_workspace_exists(self) -> None:
+        local = self.sb.work / ".workspace" / "local"
+        local.mkdir(parents=True)
+        for _ in range(2):
+            self.sb.run(self.POST, dict(self.EVENT, source="auto"))
+        self.sb.run(self.POST, self.EVENT)                               # a requested switch: not recorded
+        lines = (local / "model-switches.log").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertRegex(line, r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ auto claude-opus-5-5 -> claude-sonnet-5-5$")
+        self.assertEqual(sorted(p.name for p in local.iterdir()), ["model-switches.log"])
+
+    def test_the_log_is_not_written_through_a_link(self) -> None:
+        local = self.sb.work / ".workspace" / "local"
+        local.mkdir(parents=True)
+        target = self.sb.work / "elsewhere.txt"
+        target.write_text("keep\n", encoding="utf-8")
+        (local / "model-switches.log").symlink_to(target)
+        proc = self.sb.run(self.POST, dict(self.EVENT, source="auto"))
+        self.assertIn("on its own", proc.stdout)
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep\n")
+
+    def test_resume_and_no_change_print_nothing(self) -> None:
+        self.assertEqual(self.sb.run(self.POST, dict(self.EVENT, source="resume")).stdout, "")
+        same = {"from_model": "claude-opus-5-5", "to_model": "claude-opus-5-5", "source": "auto"}
+        self.assertEqual(self.sb.run(self.POST, same).stdout, "")
+
+    def test_odd_field_values_never_reach_the_line(self) -> None:
+        proc = self.sb.run(self.POST, {"from_model": "x\"; rm y", "to_model": "b", "source": "auto"})
+        self.assertNotIn("rm y", proc.stdout)
+        self.assertIn("from the previous model to b", proc.stdout)
 
 
 class SetupInitTests(_SandboxCase):
@@ -1127,10 +1226,8 @@ class SetupInitTests(_SandboxCase):
         repo = self.sb.repo("proj")
         (repo / ".gitignore").write_text("node_modules/", encoding="utf-8")   # no trailing newline
         proc = self.sb.run(self.SCRIPT, {"hook_event_name": "Setup", "trigger": "init"}, cwd=repo)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        msg = json.loads(proc.stdout)["systemMessage"]
-        self.assertIn("created .workspace/shared/ and .workspace/local/", msg)
-        self.assertIn(".gitignore now lists .workspace/local/", msg)
+        # U3: Claude Code discards a Setup hook's JSON fields, so the hook prints nothing; its work is the folders.
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
         for d in ("shared/decisions", "shared/specs", "shared/plans", "shared/research", "shared/postmortems", "local"):
             self.assertTrue((repo / ".workspace" / d).is_dir(), d)
         self.assertEqual((repo / ".gitignore").read_text(encoding="utf-8"),
@@ -1146,8 +1243,7 @@ class SetupInitTests(_SandboxCase):
                          "# Magician workspace (local machine only)\n.workspace/local/\n")
         private = self.sb.repo("private")
         (private / ".gitignore").write_text(".workspace/\n", encoding="utf-8")
-        msg = json.loads(self.sb.run(self.SCRIPT, {}, cwd=private).stdout)["systemMessage"]
-        self.assertIn("already covers .workspace/local/", msg)
+        self.assertEqual(self.sb.run(self.SCRIPT, {}, cwd=private).stdout, "")
         self.assertEqual((private / ".gitignore").read_text(encoding="utf-8"), ".workspace/\n")
 
     def test_silent_outside_a_repo_root(self) -> None:
@@ -1163,21 +1259,20 @@ class SetupInitTests(_SandboxCase):
         self.assertFalse((repo / ".workspace").exists())
 
 
-class StopFailureTests(_SandboxCase):
-    SCRIPT = "stop-failure.sh"
+class DiscardedOutputTests(unittest.TestCase):
+    """U3: no hook prints a field its event discards. StopFailure ignores everything a hook prints
+    except terminalSequence, so the 5.0 stop-failure hook (one systemMessage) could never be seen
+    and is gone; Setup and PreCompact discard systemMessage."""
 
-    def test_points_at_compact_and_the_state_file(self) -> None:
-        proc = self.sb.run(self.SCRIPT, {"hook_event_name": "StopFailure", "error": "max_output_tokens"})
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        doc = json.loads(proc.stdout)
-        self.assertEqual(set(doc), {"systemMessage"})
-        self.assertIn("/compact", doc["systemMessage"])
-        self.assertIn("written to .workspace/local/session-state.md survives", doc["systemMessage"])
-        state = self.sb.work / ".workspace" / "local" / "session-state.md"
-        state.parent.mkdir(parents=True)
-        state.write_text("# s\n", encoding="utf-8")
-        doc = json.loads(self.sb.run(self.SCRIPT, {}).stdout)
-        self.assertIn("holds the running state", doc["systemMessage"])
+    def test_no_stop_failure_hook_and_no_discarded_system_message(self) -> None:
+        hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertNotIn("StopFailure", hooks)
+        self.assertFalse((ROOT / "scripts" / "stop-failure.sh").exists())
+        for name in ("setup-init.sh", "pre-compact.sh"):
+            code = "\n".join(l for l in (ROOT / "scripts" / name).read_text(encoding="utf-8").splitlines()
+                             if not l.lstrip().startswith("#"))
+            self.assertNotIn("systemMessage", code, name)
+            self.assertNotIn("hookSpecificOutput", code, name)
 
 
 class SteLintHookTests(_SandboxCase):
@@ -1213,6 +1308,46 @@ class SteLintHookTests(_SandboxCase):
         proc = self.sb.run(self.SCRIPT, self._payload(self.spec))
         self.assertEqual((proc.returncode, proc.stdout), (0, ""))
         self.assertEqual(self.spec.read_text(encoding="utf-8"), self.PROSE)
+
+    def test_off_ends_before_any_process_starts_and_costs_one_bash_start(self) -> None:
+        """S10: the hook stays synchronous (its findings are for the same turn), so with STE-lite off,
+        the default, it has to cost nothing: it ends on builtins alone, before it reads the event.
+        Proof 1: with a PATH that holds no program at all it still exits 0 with nothing on stderr.
+        Proof 2: no command substitution, pipe or external command sits above the exit line.
+        Proof 3: its median wall time is within a few ms of a bash process that does nothing."""
+        import statistics
+        import time
+        script = ROOT / "scripts" / self.SCRIPT
+        empty = self.sb.base / "no-programs"
+        empty.mkdir()
+        env = {"PATH": str(empty), "HOME": str(self.sb.base / "nohome")}
+        payload = json.dumps(self._payload(self.spec))
+        proc = subprocess.run([BASH, str(script)], input=payload, text=True, capture_output=True,
+                              env=env, cwd=str(self.proj), timeout=20, check=False)
+        self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        text = script.read_text(encoding="utf-8")
+        head = text[:text.index('[ "$STE" = on ] || exit 0')]
+        code = "\n".join(l for l in head.splitlines() if not l.lstrip().startswith("#"))
+        self.assertNotIn("$(", code)
+        self.assertNotIn("`", code)
+        self.assertNotRegex(code, r"(?m)(^|[;&|]\s*)(cat|head|tr|sed|grep|awk|jq|git|python3?|node)\b")
+        nothing = self.sb.base / "nothing.sh"
+        nothing.write_text("exit 0\n", encoding="utf-8")
+
+        def median(path) -> float:
+            times = []
+            for _ in range(25):
+                start = time.perf_counter()
+                subprocess.run([BASH, str(path)], input=payload, text=True, capture_output=True,
+                               env=env, cwd=str(self.proj), timeout=20, check=False)
+                times.append((time.perf_counter() - start) * 1000.0)
+            return statistics.median(times)
+
+        base = median(nothing)
+        if base > 20.0:
+            self.skipTest(f"slow runner: an empty bash process takes {base:.1f} ms")
+        took = median(script)
+        self.assertLess(took, base + max(5.0, base), f"off path {took:.1f} ms vs empty bash {base:.1f} ms")
 
     def test_on_and_under_shared_workspace_reports_findings(self) -> None:
         for tool in ("Write", "Edit"):
@@ -1261,6 +1396,45 @@ class SteLintHookTests(_SandboxCase):
         (self.sb.mag / "cli-ui.json").write_text('{"ste": false}', encoding="utf-8")
         self.assertEqual(self.sb.run(self.SCRIPT, self._payload(self.spec)).stdout, "")
 
+    def test_off_by_default_the_hook_starts_no_process_and_reads_no_event(self) -> None:
+        """D20: the hook runs on every Write and Edit, so with STE-lite off it leaves in its first
+        lines. The switch is read with shell builtins before the event is read: with an empty PATH
+        (no cat, no head, no grep to start) it still exits 0 in silence, and a traced run shows
+        that no command at all was started."""
+        text = (SCRIPTS / self.SCRIPT).read_text(encoding="utf-8")
+        code = _code(text)
+        gate = code.index('[ "$STE" = on ] || exit 0')
+        self.assertLess(gate, code.index("INPUT=$(cat"), "the event is read before the switch is checked")
+        self.assertNotRegex(code[:gate], r"\$\(|\s\|\s|\bhead\b|\bgrep\b|\btr\b|\bcat\b|\bsed\b",
+                            "a process is started before the switch is checked")
+        (self.sb.mag / "cli-ui.json").write_text('{"ste": false, "voice": "bard"}', encoding="utf-8")
+        for extra in ({}, {"MAGICIAN_STE": "0"}, {"MAGICIAN_STE": "off"}):
+            with self.subTest(extra=extra):
+                proc = self.sb.run(self.SCRIPT, self._payload(self.spec), path="/nonexistent", **extra)
+                self.assertEqual((proc.returncode, proc.stdout, proc.stderr), (0, "", ""))
+        trace = subprocess.run([BASH, "-x", str(SCRIPTS / self.SCRIPT)], input=json.dumps(self._payload(self.spec)),
+                               text=True, capture_output=True, cwd=str(self.sb.work), timeout=30,
+                               env=dict(self.sb.env(), PATH="/nonexistent"))
+        self.assertEqual(trace.returncode, 0)
+        self.assertNotIn("command not found", trace.stderr)
+        self.assertNotIn("++", trace.stderr, "a command substitution ran with STE-lite off")
+
+    def test_every_documented_switch_spelling_still_turns_it_on(self) -> None:
+        for value in ("1", "on", "ON", "true", "True", "yes"):
+            with self.subTest(env=value):
+                self.assertIn("W4", self._ctx(self.sb.run(self.SCRIPT, self._payload(self.spec), MAGICIAN_STE=value)))
+        mag = self.sb.work / ".magician"
+        mag.mkdir(exist_ok=True)
+        for value in ("on", "on\n", "ON\n", "1", "true \n"):
+            with self.subTest(file=value):
+                (mag / "ste").write_text(value, encoding="utf-8")
+                self.assertIn("W4", self._ctx(self.sb.run(self.SCRIPT, self._payload(self.spec))))
+        (mag / "ste").write_text("off\n", encoding="utf-8")
+        self.assertEqual(self.sb.run(self.SCRIPT, self._payload(self.spec)).stdout, "")
+        (mag / "ste").unlink()
+        (self.sb.mag / "cli-ui.json").write_text('{\n  "voice": "bard",\n  "ste" : true\n}\n', encoding="utf-8")
+        self.assertIn("W4", self._ctx(self.sb.run(self.SCRIPT, self._payload(self.spec))))
+
     def test_clean_prose_and_bad_events_are_silent(self) -> None:
         self.spec.write_text("Use the cache before the build.\n", encoding="utf-8")
         proc = self.sb.run(self.SCRIPT, self._payload(self.spec), MAGICIAN_STE="1")
@@ -1288,6 +1462,17 @@ class CloudSessionTests(_SandboxCase):
                 self.assertNotIn("s3cr3t", proc.stderr)
         self.assertFalse(self.sb.envfile.exists())
         self.assertFalse((self.sb.data / "tools").exists())
+        self.assertFalse((self.sb.data / "conn").exists(), "no token file in a cloud session")
+        # Cloud containers set the variable to the word true; the credential hook honours that
+        # spelling too, so a token is never written to a cloud container's disk.
+        proc = self.sb.run("userconfig-env.sh", {"session_id": "c", "source": "startup"}, CLAUDE_CODE_REMOTE="true", **opts)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.assertIn("cloud session", proc.stderr)
+        self.assertFalse(self.sb.envfile.exists())
+        self.assertFalse((self.sb.data / "conn").exists())
+        proc = self.sb.run("userconfig-env.sh", {"session_id": "c", "source": "startup"}, **opts)
+        self.assertEqual((self.sb.data / "conn" / "jira.token").read_text(encoding="utf-8"), "tok-s3cr3t")
+        self.assertNotIn("s3cr3t", self.sb.envfile.read_text(encoding="utf-8"))
         proc = self.sb.run("tools-path.sh", {}, CLAUDE_CODE_REMOTE="0")
         self.assertTrue((self.sb.data / "tools").exists(), "the launcher hook stays on outside the cloud")
 
@@ -1299,6 +1484,151 @@ class CloudSessionTests(_SandboxCase):
         self.assertEqual(ctx.count(str(ROOT)), 1)
         proc = self.sb.run("session-start.sh", {"session_id": "c", "source": "startup"})
         self.assertNotIn("Cloud session", json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"])
+
+
+class LearningSignalHookTests(_SandboxCase):
+    """6.0 (amendment A9): the hooks write learning signals as fixed keys and counts only. A row is
+    {key, kind, session, day}; no hook stores prompt text, and the "learning" option turns each off."""
+
+    SIGNALS = (".workspace", "local", "memory", "signals.jsonl")
+    ROW_KEYS = {"key", "kind", "session", "day"}
+
+    def _rows(self, root: Path) -> list:
+        f = root.joinpath(*self.SIGNALS)
+        return [json.loads(l) for l in f.read_text(encoding="utf-8").splitlines()] if f.exists() else []
+
+    # ---- Stop: one row per session ----
+    def test_stop_counts_a_session_once(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        for _ in range(3):
+            proc = self.sb.run("chronicle-stop.sh", {"session_id": "sess-1", "cwd": str(self.sb.work)})
+            self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+        self.sb.run("chronicle-stop.sh", {"session_id": "sess-2", "cwd": str(self.sb.work),
+                                          "last_assistant_message": "REPLY-MARKER"})
+        rows = self._rows(self.sb.work)
+        self.assertEqual([(r["key"], r["kind"], r["session"]) for r in rows],
+                         [("session", "session", "sess-1"), ("session", "session", "sess-2")])
+        for r in rows:
+            self.assertEqual(set(r), self.ROW_KEYS)
+            self.assertRegex(r["day"], r"^\d{4}-\d\d-\d\d$")
+        self.assertNotIn("REPLY-MARKER", _all_text(self.sb.work))
+
+    def test_stop_respects_each_switch_and_needs_a_workspace(self) -> None:
+        proc = self.sb.run("chronicle-stop.sh", {"session_id": "s", "cwd": str(self.sb.work)})
+        self.assertEqual(proc.returncode, 0)
+        self.assertFalse((self.sb.work / ".workspace").exists(), "the hook created .workspace")
+        (self.sb.work / ".workspace").mkdir()
+        for value in ("false", "0", "off"):
+            self.sb.run("chronicle-stop.sh", {"session_id": "s", "cwd": str(self.sb.work)},
+                        CLAUDE_PLUGIN_OPTION_LEARNING=value)
+        self.assertEqual(self._rows(self.sb.work), [], "learning off: no row")
+        self.assertTrue((self.sb.data / "chronicle").is_dir(), "session history is a separate switch")
+        before = _tree(self.sb.data)
+        self.sb.run("chronicle-stop.sh", {"session_id": "t", "cwd": str(self.sb.work)},
+                    CLAUDE_PLUGIN_OPTION_SESSION_HISTORY="false")
+        self.assertEqual(_tree(self.sb.data), before, "history off: the plugin data folder is untouched")
+        self.assertEqual([r["session"] for r in self._rows(self.sb.work)], ["t"], "and learning still counts")
+        self.sb.run("chronicle-stop.sh", {"session_id": "u", "cwd": str(self.sb.work)},
+                    CLAUDE_PLUGIN_OPTION_SESSION_HISTORY="false", CLAUDE_PLUGIN_OPTION_LEARNING="false")
+        self.assertEqual(len(self._rows(self.sb.work)), 1)
+
+    def test_stop_does_not_write_through_a_link(self) -> None:
+        (self.sb.work / ".workspace" / "local" / "memory").mkdir(parents=True)
+        target = self.sb.base / "elsewhere.jsonl"
+        target.write_text("", encoding="utf-8")
+        self.sb.work.joinpath(*self.SIGNALS).symlink_to(target)
+        self.sb.run("chronicle-stop.sh", {"session_id": "s", "cwd": str(self.sb.work)})
+        self.assertEqual(target.read_text(encoding="utf-8"), "")
+
+    # ---- SubagentStop: a hashed key, never the text ----
+    def _agent(self, text: str, sid: str = "s1", agent: str = "magician:reviewer", **env: str) -> None:
+        t = self.sb.base / "agent.jsonl"
+        t.write_text(json.dumps({"type": "assistant", "text": text}) + "\n", encoding="utf-8")
+        proc = self.sb.run("subagent-stop.sh", {"hook_event_name": "SubagentStop", "agent_type": agent,
+                                                "transcript_path": str(t), "session_id": sid,
+                                                "cwd": str(self.sb.work)}, **env)
+        self.assertEqual((proc.returncode, proc.stdout), (0, ""))
+
+    def test_blocked_run_adds_a_key_that_holds_no_text(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        self._agent("STATUS: BLOCKED - Staging DB refused connection 3 on port 5432", "s1")
+        self._agent("STATUS: BLOCKED - staging db refused connection 17 on port 6543", "s2")   # same signature
+        self._agent("STATUS: DEGRADED: no network", "s2", agent="magician:sentinel")
+        self._agent("STATUS: DONE - all good", "s3")
+        rows = self._rows(self.sb.work)
+        self.assertEqual(len(rows), 3, "a clean run is no signal")
+        for r in rows:
+            self.assertEqual(set(r), self.ROW_KEYS)
+            self.assertEqual(r["kind"], "obstacle")
+            self.assertRegex(r["key"], r"^obstacle:magician:(reviewer|sentinel):(blocked|degraded):[0-9a-f]{8}$")
+        self.assertEqual(rows[0]["key"], rows[1]["key"], "digits and letter case do not change the signature")
+        self.assertNotEqual(rows[0]["key"], rows[2]["key"])
+        self.assertEqual([r["session"] for r in rows], ["s1", "s2", "s2"])
+        text = self.sb.work.joinpath(*self.SIGNALS).read_text(encoding="utf-8").lower()
+        for leaked in ("staging", "refused", "network", "5432"):
+            self.assertNotIn(leaked, text)
+        sig = re.sub(rb"[0-9]+", b"#", b"staging db refused connection 3 on port 5432")[:80]
+        want = hashlib.md5(b"magician:reviewer BLOCKED: " + sig).hexdigest()[:8]
+        self.assertTrue(rows[0]["key"].endswith(":" + want), "tools/ctx recomputes the same hash from obstacles.jsonl")
+
+    def test_subagent_signal_respects_the_switch_and_the_session_id(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        self._agent("STATUS: BLOCKED db down", "s1", CLAUDE_PLUGIN_OPTION_LEARNING="false")
+        self._agent("STATUS: BLOCKED db down", "../../x")
+        self._agent("STATUS: BLOCKED db down", "")
+        self.assertEqual(self._rows(self.sb.work), [])
+        log = (self.sb.work / ".workspace" / "local" / "obstacles.jsonl").read_text(encoding="utf-8")
+        self.assertEqual(log.count("BLOCKED"), 3, "the obstacle log itself is unchanged by the switch")
+
+    # ---- UserPromptSubmit: a pointer, nothing stored ----
+    CORRECTION = "I told you twice already, write the failing test before the code THE-PROMPT-MARKER"
+
+    def _prompt(self, prompt: str, **env: str) -> str:
+        proc = self.sb.run("pattern-detect.sh", {"session_id": "p1", "hook_event_name": "UserPromptSubmit",
+                                                 "prompt": prompt, "cwd": str(self.sb.work)}, **env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        if not proc.stdout:
+            return ""
+        ctx = json.loads(proc.stdout)["hookSpecificOutput"]["additionalContext"]
+        self.assertIsNone(IMPERATIVE.search(ctx), ctx)
+        return ctx
+
+    def test_correction_shaped_prompt_gets_one_pointer_and_stores_nothing(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        before = (self.sb.snapshot(), _tree(self.sb.work))
+        for prompt in (self.CORRECTION, "you keep adding comments to every function in this file",
+                       "as i said before, no new dependencies in this package please",
+                       "stop renaming my variables when you touch a file", "how many times do we have to go over this"):
+            with self.subTest(prompt=prompt[:30]):
+                ctx = self._prompt(prompt)
+                self.assertEqual(ctx.count("Magician:"), 1)
+                self.assertIn("ctx signal correction <slug>", ctx)
+                self.assertIn("it stores no prompt text", ctx)
+                self.assertLessEqual(len(ctx), 500)
+                self.assertNotIn("THE-PROMPT-MARKER", ctx)
+        self.assertEqual((self.sb.snapshot(), _tree(self.sb.work)), before, "the prompt hook wrote a file")
+        self.assertEqual(self._rows(self.sb.work), [], "only the model, through ctx, records a correction")
+
+    def test_correction_pointer_names_exactly_the_ctx_vocabulary(self) -> None:
+        (self.sb.work / ".workspace").mkdir()
+        ctx = self._prompt(self.CORRECTION)
+        listed = set(re.search(r"one fixed word \(([^)]*)\)", ctx).group(1).split(", "))
+        out = subprocess.run([shutil.which("python3") or "python3", str(ROOT / "tools" / "ctx"), "signal", "--list"],
+                             capture_output=True, text=True, timeout=30, env={"PATH": _PATH, "HOME": str(self.sb.home)})
+        vocab = set(re.search(r"(?m)^correction: (.*)$", out.stdout).group(1).split(", "))
+        self.assertEqual(listed, vocab)
+
+    def test_no_pointer_without_a_workspace_with_learning_off_or_beside_a_skill_hint(self) -> None:
+        self.assertEqual(self._prompt(self.CORRECTION), "", "no .workspace folder: nothing to record into")
+        (self.sb.work / ".workspace").mkdir()
+        for value in ("false", "0", "off", "False"):
+            self.assertEqual(self._prompt(self.CORRECTION, CLAUDE_PLUGIN_OPTION_LEARNING=value), "")
+        ctx = self._prompt("i told you to review the changes in this pull request before we merge")
+        self.assertIn("magician:critique", ctx)
+        self.assertNotIn("ctx signal", ctx, "at most one hint per prompt")
+        for plain in ("please add a retry to the upload client and cover it with a test",
+                      "run the tests again and show me the output", "/tdd i told you to write the test first"):
+            self.assertNotIn("ctx signal", self._prompt(plain), plain)
 
 
 if __name__ == "__main__":

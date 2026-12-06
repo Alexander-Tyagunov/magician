@@ -2,8 +2,10 @@
 
 Runs when `confluence whoami` says Confluence isn't configured or its settings aren't loaded. Confluence
 settings live in magician's **plugin configuration**. Claude Code shows the form, keeps the API token in the
-system's secure credential store (never in `settings.json`), and magician loads the values into each new
-session. **You never see, type, or handle the token.**
+system's secure credential store (never in `settings.json`), and magician loads the base URL and email into
+each new session. At session start magician also writes the token to a file only the user's account can read,
+in its data folder (`conn/confluence.token`); the `confluence` command reads it there. An environment variable,
+when set, wins. **You never see, type, or handle the token.**
 
 <HARD-GATE>
 Never ask for, type, echo, generate, store, or write a token value in chat, files, commands, or settings.
@@ -16,11 +18,11 @@ it may still hold a token from the old setup.
 
 ## Steps
 
-1. **Confirm intent** (AskUserQuestion): "Set up Confluence access now? It's a one-time step: create a
-   token, then save it in magician's plugin settings." Options: *Set it up* / *Not now* (skip this time) /
-   *No, I don't use Confluence — don't ask again*. On the last option, record the opt-out per
-   [lore/integration-prefs.md](../../lore/integration-prefs.md) (`"confluence":"disabled"`) and confirm you
-   won't bring it up again unless they ask. Don't continue setup.
+1. **Do not ask whether to set up.** A direct Confluence request is the answer: say in one line that Confluence is not
+   configured, then walk the steps below. When the run came from a proactive suggestion, say nothing and skip
+   Confluence. If the user says they do not use Confluence, record the opt-out per
+   [lore/integration-prefs.md](../../lore/integration-prefs.md) (`"confluence":"disabled"`), confirm you won't
+   bring it up again unless they ask, and stop the setup.
 
 2. **Tell the user what the form asks for.** They type the values into the form, not into chat:
    - **Confluence base URL**: Cloud is `https://<site>.atlassian.net/wiki` (include `/wiki`). Server/DC is the

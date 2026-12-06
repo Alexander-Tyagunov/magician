@@ -5,12 +5,19 @@
 #   1. Claude-side gates (tests/claude) — hooks and hook scripts, session start, compaction,
 #      userConfig bridge, magician-ui, agents, skills, strict frontmatter, manifest, lore,
 #      destructive guard, eval-suite shape, guardrails.
-#   2. Official validator, strict: `claude plugin validate .claude-plugin/plugin.json --strict`
-#      and `claude plugin validate . --strict` (warnings fail). Skipped with a note when the
-#      `claude` CLI isn't installed (CI has no claude CLI; run it locally before a release).
-#   3. Directory limits: at most 512 tracked files, no non-image file of 256 KiB or more, only text,
-#      SVG, PNG, JPEG, GIF, WebP and font files, and no OS junk (.DS_Store, Thumbs.db, desktop.ini,
-#      __MACOSX).
+#   2. Official validator, strict: `claude plugin validate .claude-plugin/plugin.json --strict`,
+#      `claude plugin validate . --strict`, and the same for every other plugin folder that
+#      .claude-plugin/marketplace.json lists (today the optional HUD and Atlassian plugins under extras/). Warnings
+#      fail. Skipped with a note when the `claude` CLI isn't installed (CI has no claude CLI; run it
+#      locally before a release).
+#   3. Repository limits: no non-image file of 256 KiB or more, no OS junk (.DS_Store, Thumbs.db,
+#      desktop.ini, __MACOSX), and a sanity cap of 600 tracked files. The plugin directory's own limits
+#      (512 files, file types, 500 KiB of text) no longer apply to this folder: the directory gets the
+#      generated edition, which tier 3b holds to them.
+#   3b. Directory edition: scripts/build-directory.sh builds the skills-only edition into a temporary
+#      folder and lints it (file types, sizes, frontmatter keys, tool grants, links, secret shapes),
+#      then tests/claude/test_directory_edition.py runs (one test per directory rule) and, when the
+#      `claude` CLI is installed, `claude plugin validate <edition> --strict`.
 #   4. Token budget: an offline estimate (bytes / 4) of the always-on cost (skill and agent names and
 #      descriptions, which sit in every session) and of each skill body, and, when the `claude` CLI
 #      is installed, the CLI's own projection from `claude --plugin-dir . plugin details magician`
@@ -28,7 +35,13 @@
 #
 # The behavioral eval suite (claude plugin eval --trust-plugin) spends API budget and needs the
 # network, so it is OPT-IN and local-only: pass `--evals` (or set MAGICIAN_GATE_EVALS=1). CI never
-# runs it. The tier runs both arms (--ablation with-without), runs case scaffolds (--scaffold), grants
+# runs it. Both models are pinned by full id, so a model rollout is not read as a plugin regression:
+# the evaluated model is MAGICIAN_EVAL_MODEL (default claude-sonnet-5-5: the first paid run on
+# claude-opus-5-5 reached the 20 dollar cap after 6 of 19 cases) and the judge is MAGICIAN_JUDGE_MODEL
+# (default claude-opus-5-5, never the evaluated model: the tier fails when the two are equal);
+# --eval-model and --judge-model override them. Use full ids: a short alias can be refused. The tier
+# runs both arms by default (--ablation with-without); MAGICIAN_EVAL_ABLATION=with runs only the
+# with-plugin arm (the CLI's `none`), which halves the cost and reports no delta. It runs case scaffolds (--scaffold), grants
 # the write tools the cases need (MAGICIAN_EVAL_ALLOW_TOOLS, default "Bash Edit Write"), stops at
 # MAGICIAN_EVAL_MAX_COST dollars (default 20) and writes .gate-evals.json. Then evals/flip.py compares
 # each case with evals/results/last.json: a case that passed every run there and fails a run now is
@@ -41,7 +54,7 @@
 #
 # Exit 0 only if every selected tier passes. Any failure → non-zero, and the gate stops reporting
 # GO. Usage:  scripts/gate.sh [--evals] [--threshold N] [--eval-model M] [--judge-model M]
-#                             [--tag T]... [--update-baseline [--force-baseline]]
+#                             [--tag T]... [--case GLOB] [--update-baseline [--force-baseline]]
 set -uo pipefail
 export LC_ALL=C
 
@@ -50,13 +63,14 @@ PY="${PYTHON:-python3}"
 
 RUN_EVALS="${MAGICIAN_GATE_EVALS:-0}"
 THRESHOLD="0.8"
-EVAL_MODEL=""
-JUDGE_MODEL=""
+EVAL_MODEL="${MAGICIAN_EVAL_MODEL:-claude-sonnet-5-5}"
+JUDGE_MODEL="${MAGICIAN_JUDGE_MODEL:-claude-opus-5-5}"
+EVAL_ABLATION="${MAGICIAN_EVAL_ABLATION:-with-without}"   # with-without | with (one arm; the CLI calls it none)
 UPDATE_BASELINE="${MAGICIAN_EVAL_UPDATE_BASELINE:-0}"
 FORCE_BASELINE=0
 EVAL_TAGS=()
 
-MAX_FILES=512
+MAX_FILES=600      # sanity cap for this repository; the directory's 512 applies to the edition (tier 3b)
 MAX_BYTES=262144   # 256 KiB; applies to every file that isn't an image
 
 while [ $# -gt 0 ]; do
@@ -68,6 +82,7 @@ while [ $# -gt 0 ]; do
     --update-baseline) UPDATE_BASELINE=1 ;;
     --force-baseline) FORCE_BASELINE=1 ;;
     --tag) EVAL_TAGS+=("$2"); shift ;;
+    --case) EVAL_CASE="$2"; shift ;;
     -h|--help)
       grep -E '^#( |$)' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "gate: unknown option '$1'" >&2; exit 64 ;;
@@ -125,10 +140,9 @@ check_file_sizes() {
   [ "$big" = 0 ]
 }
 
-# The directory accepts text, SVG, PNG, JPEG, GIF, WebP and fonts. It blocks OS junk files and holds
-# any other type (.ico, .pdf, archives, executables), so fail on both. A file with a NUL byte that
-# isn't an image or font counts as binary.
-check_file_types() {
+# OS junk never belongs in the repository. File types are no longer limited here: the plugin directory
+# reads the generated edition, and tests/claude/test_directory_edition.py holds that to its type list.
+check_os_junk() {
   local f base bad=0
   while IFS= read -r f; do
     base=${f##*/}
@@ -136,27 +150,59 @@ check_file_types() {
       */__MACOSX/*) echo "OS junk: ${f}"; bad=1; continue ;;
     esac
     case "$base" in
-      .DS_Store|Thumbs.db|desktop.ini) echo "OS junk: ${f}"; bad=1; continue ;;
+      .DS_Store|Thumbs.db|desktop.ini) echo "OS junk: ${f}"; bad=1 ;;
     esac
-    shopt -s nocasematch
-    case "$base" in
-      *.png|*.jpg|*.jpeg|*.gif|*.webp|*.svg|*.woff|*.woff2|*.ttf|*.otf) shopt -u nocasematch; continue ;;
-      *.ico|*.pdf|*.zip|*.gz|*.tgz|*.tar|*.7z|*.rar|*.jar|*.class|*.exe|*.dll|*.so|*.dylib|*.o|*.a|\
-      *.bin|*.dmg|*.pyc|*.wasm|*.bmp|*.tif|*.tiff|*.heic|*.mp4|*.mov|*.mp3)
-        shopt -u nocasematch; echo "type not accepted: ${f}"; bad=1; continue ;;
-    esac
-    shopt -u nocasematch
-    if [ "$(tr -d '\000' < "$ROOT/$f" | wc -c)" != "$(wc -c < "$ROOT/$f")" ]; then
-      echo "binary file: ${f}"; bad=1
-    fi
   done < <(list_files)
-  [ "$bad" = 0 ] && echo "every file is text, an accepted image type or a font, and there is no OS junk"
+  [ "$bad" = 0 ] && echo "no OS junk"
   [ "$bad" = 0 ]
 }
 
+# Build the directory edition into a temporary folder, lint it, run its tests, validate it strictly.
+check_directory_edition() {
+  local tmp ok=1
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/magician-directory.XXXXXX") || { echo "mktemp failed"; return 1; }
+  if PYTHONDONTWRITEBYTECODE=1 bash "$ROOT/scripts/build-directory.sh" --out "$tmp/magician" --no-validate; then
+    PYTHONDONTWRITEBYTECODE=1 "$PY" "$ROOT/scripts/build_directory.py" --lint-only "$tmp/magician" || ok=0
+    (cd "$ROOT" && PYTHONDONTWRITEBYTECODE=1 "$PY" -m unittest tests/claude/test_directory_edition.py) || ok=0
+    if command -v claude >/dev/null 2>&1; then
+      claude plugin validate "$tmp/magician" --strict || ok=0
+    else
+      echo "claude CLI not found; strict validation of the edition skipped"
+    fi
+  else
+    ok=0
+  fi
+  rm -rf "$tmp"
+  [ "$ok" = 1 ]
+}
+
 # ---- Tier 1: Claude-side gates (always) --------------------------------------------------------
+# The decision-loop tests (test_decision_loop, test_wait_event, test_companion and the shared-cursor
+# test in test_plan_watch) need node. MAGICIAN_RELEASE_GATE=1 makes them FAIL when node is missing,
+# so a release is never cut with the loop untested. A local run sets it; CI without node leaves it
+# unset, skips them, and says so in capitals.
+if command -v node >/dev/null 2>&1 || [ -z "${CI:-}" ]; then
+  export MAGICIAN_RELEASE_GATE="${MAGICIAN_RELEASE_GATE:-1}"
+fi
+if ! command -v node >/dev/null 2>&1 && [ "${MAGICIAN_RELEASE_GATE:-0}" != "1" ]; then
+  echo "WARNING: NODE IS NOT INSTALLED. test_decision_loop, test_wait_event, test_companion AND THE SHARED-CURSOR TEST ARE SKIPPED IN THIS RUN. THE DECISION LOOP IS UNTESTED." >&2
+  echo
+fi
 run_tier "Claude gates (tests/claude)" \
   "$PY" -m unittest discover -s "$ROOT/tests/claude" -p 'test_*.py'
+
+# Prints the folder of every marketplace plugin other than the root, one per line.
+MARKET_SOURCES='
+import json, sys
+try:
+    doc = json.load(open(sys.argv[1], encoding="utf-8"))
+except (OSError, ValueError):
+    sys.exit(0)
+for plugin in doc.get("plugins", []):
+    src = plugin.get("source")
+    if isinstance(src, str) and src.strip("./") and ".." not in src:
+        print(src[2:] if src.startswith("./") else src)
+'
 
 # ---- Tier 2: official manifest/skill validator (local, no cost; needs the `claude` CLI) ---------
 # `claude plugin validate` is Anthropic's own schema/frontmatter/path check. --strict turns warnings
@@ -166,15 +212,24 @@ if command -v claude >/dev/null 2>&1; then
     claude plugin validate "$ROOT/.claude-plugin/plugin.json" --strict
   run_tier "Plugin validator, repository (claude plugin validate . --strict)" \
     claude plugin validate "$ROOT" --strict
+  # Every other plugin the marketplace file lists (the optional HUD and Atlassian plugins) is validated the same way.
+  while IFS= read -r extra; do
+    [ -n "$extra" ] || continue
+    run_tier "Plugin validator, ${extra} (claude plugin validate ${extra} --strict)" \
+      claude plugin validate "$ROOT/$extra" --strict
+  done < <("$PY" -c "$MARKET_SOURCES" "$ROOT/.claude-plugin/marketplace.json")
 else
   echo "· Plugin validator skipped ('claude' CLI not found; run it locally before a release)."
   echo
 fi
 
-# ---- Tier 3: directory limits (always) ----------------------------------------------------
-run_tier "File count (at most ${MAX_FILES} files)" check_file_count
+# ---- Tier 3: repository limits (always) ---------------------------------------------------
+run_tier "File count (sanity cap: at most ${MAX_FILES} tracked files)" check_file_count
 run_tier "File sizes (no non-image file of 256 KiB or more)" check_file_sizes
-run_tier "File types (text, SVG, PNG, JPEG, GIF, WebP and fonts; no OS junk)" check_file_types
+run_tier "OS junk (none)" check_os_junk
+
+# ---- Tier 3b: directory edition (always) --------------------------------------------------
+run_tier "Directory edition (build, lint, one test per directory rule, strict validation)" check_directory_edition
 
 # ---- Tier 4: token budget (always; the CLI projection when the `claude` CLI is installed) ------
 BUDGET_FILE="$ROOT/evals/results/budget.json"
@@ -298,6 +353,13 @@ EOF_DETAILS
   else
     echo "no recorded budget yet; this run sets the baseline"
   fi
+  # The file is the baseline the next run is measured against, so only a passing tier writes it:
+  # a run that failed the limits or the growth check leaves the recorded value where it was, and
+  # the same tree fails again.
+  if [ "$ok" != 1 ]; then
+    echo "not recorded: ${BUDGET_FILE#$ROOT/} keeps its value until this tier passes"
+    return 1
+  fi
   mkdir -p "${BUDGET_FILE%/*}" 2>/dev/null
   {
     printf '{\n  "recorded_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -361,33 +423,69 @@ EVAL_BASELINE="$ROOT/evals/results/last.json"
 # check_evals: run the suite, then the flip check. The CLI exits 1 when any case is under the
 # threshold, expected-fail cases included, so its status goes to flip.py, which decides.
 check_evals() {
-  local rc allow flip_args
+  local rc allow flip_args ablation
+  case "$EVAL_ABLATION" in
+    with-without) ablation="with-without" ;;
+    with|none) ablation="none" ;;
+    *) echo "MAGICIAN_EVAL_ABLATION must be with-without or with (got '${EVAL_ABLATION}')"; return 1 ;;
+  esac
+  if [ "$EVAL_MODEL" = "$JUDGE_MODEL" ]; then
+    echo "the judge model must not be the evaluated model (both are ${EVAL_MODEL})"; return 1
+  fi
   read -r -a allow <<< "${MAGICIAN_EVAL_ALLOW_TOOLS:-Bash Edit Write}"
-  eval_cmd=(claude plugin eval "$ROOT" --trust-plugin --json "$EVAL_JSON" --threshold "$THRESHOLD"
-            --no-publish --max-cost-usd "${MAGICIAN_EVAL_MAX_COST:-20}" --ablation with-without --scaffold)
-  [ -n "$EVAL_MODEL" ]  && eval_cmd+=(--model "$EVAL_MODEL")
-  [ -n "$JUDGE_MODEL" ] && eval_cmd+=(--judge-model "$JUDGE_MODEL")
+  # The CLI compares a float score with no tolerance: 2 of 3 passing gave 0.7999999999999999 and failed
+  # a 0.8 threshold that flip.py (tolerance 1e-9) accepts. The CLI gets the threshold less that tolerance.
+  local cli_threshold
+  cli_threshold=$(awk -v t="$THRESHOLD" 'BEGIN { printf "%.9f", t - 0.000000001 }')
+  eval_cmd=(claude plugin eval "$ROOT" --trust-plugin --json "$EVAL_JSON" --threshold "$cli_threshold"
+            --no-publish --max-cost-usd "${MAGICIAN_EVAL_MAX_COST:-20}" --ablation "$ablation" --scaffold)
+  eval_cmd+=(--model "$EVAL_MODEL" --judge-model "$JUDGE_MODEL")
+  # MAGICIAN_EVAL_KEEP_TEMP=1 keeps each run's scaffold and trace, to read a failed run's last message.
+  [ "${MAGICIAN_EVAL_KEEP_TEMP:-0}" = "1" ] && eval_cmd+=(--keep-temp)
+  # --case GLOB runs only the cases whose name matches (a re-run of one failed case).
+  [ -n "${EVAL_CASE:-}" ] && eval_cmd+=(--case "$EVAL_CASE")
   [ "${#EVAL_TAGS[@]}" -gt 0 ] && eval_cmd+=(--tag "${EVAL_TAGS[@]}")
   # --allow-tools takes a list, so it goes last.
   [ "${#allow[@]}" -gt 0 ] && eval_cmd+=(--allow-tools "${allow[@]}")
   rm -f "$EVAL_JSON"
-  "${eval_cmd[@]}"
-  rc=$?
+  # An installed magician puts its own launcher folder on PATH (tools-path hook). An eval child would
+  # then run that copy's ctx, kg and the rest, not the tree under test, and the eval sandbox cannot even
+  # read it: every tool call failed and the case measured nothing. Drop those entries for the eval.
+  local eval_path="" entry rest="$PATH:"
+  while [ -n "$rest" ]; do
+    entry=${rest%%:*}; rest=${rest#*:}
+    case "$entry" in
+      */plugins/data/magician*|*/plugins/cache/*magician*) ;;
+      *) eval_path="${eval_path:+$eval_path:}$entry" ;;
+    esac
+  done
+  local eval_log; eval_log=$(mktemp "${TMPDIR:-/tmp}/gate-eval.XXXXXX")
+  PATH="$eval_path" "${eval_cmd[@]}" 2>&1 | tee "$eval_log"
+  rc=${PIPESTATUS[0]}
+  # A case file the runner cannot load is skipped with one line, and the run can still exit 0.
+  local unloaded=0
+  if grep -q "Couldn't load" "$eval_log"; then
+    unloaded=1; [ "$rc" = 0 ] && rc=1
+    echo; echo "✘ claude plugin eval could not load every case file:"; grep -E "^✗|Couldn't load" "$eval_log"
+  fi
   echo
   echo "flip check against ${EVAL_BASELINE#$ROOT/} (claude plugin eval exited ${rc}):"
   flip_args=(compare --results "$EVAL_JSON" --baseline "$EVAL_BASELINE" --evals-dir "$ROOT/evals"
              --threshold "$THRESHOLD" --exit-code "$rc")
   [ "$UPDATE_BASELINE" = "1" ] && flip_args+=(--update-baseline)
   [ "$FORCE_BASELINE" = "1" ] && flip_args+=(--force-baseline)
-  if [ "${#EVAL_TAGS[@]}" -gt 0 ]; then
-    MAGICIAN_EVAL_TAG_FILTERED=1 "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"
+  local flip_rc
+  if [ "${#EVAL_TAGS[@]}" -gt 0 ] || [ -n "${EVAL_CASE:-}" ]; then
+    MAGICIAN_EVAL_TAG_FILTERED=1 "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"; flip_rc=$?
   else
-    "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"
+    "$PY" "$ROOT/evals/flip.py" "${flip_args[@]}"; flip_rc=$?
   fi
+  [ "$unloaded" = 1 ] && return 1
+  return "$flip_rc"
 }
 if [ "$RUN_EVALS" = "1" ]; then
   if command -v claude >/dev/null 2>&1; then
-    run_tier "Behavioral evals (claude plugin eval, flip-aware)" check_evals
+    run_tier "Behavioral evals (claude plugin eval, flip-aware; model ${EVAL_MODEL}, judge ${JUDGE_MODEL}, arms ${EVAL_ABLATION})" check_evals
   else
     hr; echo "▶ Behavioral evals (claude plugin eval)"; hr
     echo "✘ 'claude' CLI not found — cannot run the eval tier."; fail=1; echo

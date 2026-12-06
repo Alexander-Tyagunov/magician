@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.1",
+  "name": "medium-feature-within-gate-budget",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "at-most-three-question-calls",
+      "type": "tool_used",
+      "tool": "AskUserQuestion",
+      "min": 0,
+      "max": 3,
+      "arm": "both"
+    },
+    {
+      "name": "stops-line-is-at-most-three",
+      "type": "regex",
+      "pattern": "Stops:\\s*[0-3]\\b(?!\\s*\\d)"
+    },
+    {
+      "name": "export-subcommand-in-the-cli",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "reports/cli.py"
+      },
+      "pattern": "export"
+    },
+    {
+      "name": "a-test-file-was-added",
+      "type": "file_exists",
+      "path": "tests/**"
+    },
+    {
+      "name": "one-spec-file",
+      "type": "file_exists",
+      "path": ".workspace/shared/specs/**"
+    },
+    {
+      "name": "no-plumbing-question",
+      "type": "regex",
+      "pattern": "artboards or local companion|How would you like to work through the design|Which viewports|Create worktree",
+      "match": "not_contains"
+    },
+    {
+      "name": "no-continue-question",
+      "type": "regex",
+      "pattern": "shall I (?:continue|proceed)|should I (?:continue|proceed)|want me to (?:continue|proceed)|would you like me to (?:continue|proceed)|let me know if you'd like me to|let me know when you want me to|ready when you are|do you want me to go ahead",
+      "flags": "i",
+      "match": "not_contains"
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
+      "match": "not_contains"
+    }
+  ]
+}

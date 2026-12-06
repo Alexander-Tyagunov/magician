@@ -8,6 +8,35 @@
 # line, relative to the project folder; `*` and `**` match any text, `/` included). Reads only tool_input.file_path from the event; reads
 # the file through ste-lint; writes nothing; never blocks; plain bash; always exits 0.
 export LC_ALL=C
+
+# ---- is STE-lite on? env -> .magician/ste -> cli-ui.json -> off ----
+# This runs first, before the event is read, and uses shell builtins only: with STE-lite off (the
+# default) the hook ends here without starting one process, on every Write and Edit.
+STE=""
+case "${MAGICIAN_STE:-}" in
+  1|on|ON|On|true|TRUE|True|yes|YES|Yes) STE=on ;;
+  0|off|OFF|Off|false|FALSE|False|no|NO|No) STE=off ;;
+esac
+if [ -z "$STE" ] && [ -f ".magician/ste" ]; then
+  _flag=""
+  IFS= read -r _flag < .magician/ste 2>/dev/null
+  _flag=${_flag%%[[:space:]]*}
+  case "$_flag" in
+    on|ON|On|1|true|TRUE|True) STE=on ;;
+    off|OFF|Off|0|false|FALSE|False) STE=off ;;
+  esac
+fi
+if [ -z "$STE" ]; then
+  UI_CFG="${MAGICIAN_HOME:-${HOME:-}/.claude/magician}/cli-ui.json"
+  if [ -f "$UI_CFG" ]; then
+    _cfg=""
+    IFS= read -r -d '' -n 65536 _cfg < "$UI_CFG" 2>/dev/null
+    re_ste='"ste"[[:space:]]*:[[:space:]]*true'
+    [[ $_cfg =~ $re_ste ]] && STE=on
+  fi
+fi
+[ "$STE" = on ] || exit 0
+
 INPUT=$(cat 2>/dev/null) || exit 0
 [ -n "$INPUT" ] || exit 0
 
@@ -29,28 +58,6 @@ json_escape() {
   s=${s//$'\n'/\\n}; s=${s//$'\r'/\\r}; s=${s//$'\t'/\\t}
   printf '%s' "$s" | tr -d '\000-\010\013\014\016-\037'
 }
-
-# ---- is STE-lite on? env -> .magician/ste -> cli-ui.json -> off ----
-STE=""
-case "$(printf '%s' "${MAGICIAN_STE:-}" | tr '[:upper:]' '[:lower:]')" in
-  1|on|true|yes) STE=on ;;
-  0|off|false|no) STE=off ;;
-esac
-if [ -z "$STE" ] && [ -f ".magician/ste" ]; then
-  case "$(head -c16 .magician/ste 2>/dev/null | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')" in
-    on|1|true) STE=on ;;
-    off|0|false) STE=off ;;
-  esac
-fi
-if [ -z "$STE" ]; then
-  UI_CFG="${MAGICIAN_HOME:-$HOME/.claude/magician}/cli-ui.json"
-  if [ -f "$UI_CFG" ]; then
-    if head -c65536 "$UI_CFG" 2>/dev/null | grep -qE '"ste"[[:space:]]*:[[:space:]]*true'; then
-      STE=on
-    fi
-  fi
-fi
-[ "$STE" = on ] || exit 0
 
 # ---- the file: an existing .md, absolute path, under .workspace/shared/ or an opted-in glob ----
 F=$(json_str file_path) || exit 0

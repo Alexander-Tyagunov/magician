@@ -1,7 +1,4 @@
 {
-  "modules": [
-    "../mods/register.js"
-  ],
   "hooks": {
     "SessionStart": [
       {
@@ -109,17 +106,6 @@
         ]
       }
     ],
-    "PreModelSwitch": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/pre-model-switch.sh",
-            "timeout": 10
-          }
-        ]
-      }
-    ],
     "PostModelSwitch": [
       {
         "hooks": [
@@ -149,18 +135,6 @@
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/chronicle-stop.sh",
             "async": true
-          }
-        ]
-      }
-    ],
-    "StopFailure": [
-      {
-        "matcher": "max_output_tokens",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/scripts/stop-failure.sh",
-            "timeout": 10
           }
         ]
       }

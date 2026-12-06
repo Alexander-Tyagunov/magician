@@ -1,0 +1,55 @@
+# Engine: one native Workflow
+
+For a plan with more than 8 tasks, and for a batch or sweep of similar units: N stories or tickets, a set of features or endpoints, a codebase-wide migration. **Don't hand-roll dozens of `Agent` calls.** Compose a single **native `Workflow`** that delivers all of them, and run it via the `Workflow` tool, with the guardrails below. The shared rules (plan reading, session state, the per-task quality loop, worker questions, check, the signal) are in [`../SKILL.md`](../SKILL.md).
+
+Contents: Phase 0 (scope, ground, plan, the go) · Adaptive within guardrails (the shapes and the six non-negotiables) · Run it · Effort and models.
+
+`/migrate` is a common **upstream caller**: its Jira stories become `args.units` (id/goal/AC only; Phase 0 derives each unit's `kg` scope and blast). Its parity contract adds **evaluator criteria**: diff each build against the contract's *behavioral* golden, never the environmental baseline.
+
+The full, copy-and-adapt Workflow template (schemas, stages, kg grounding, the verify + remediate loop) is in **[template.md](template.md)**.
+
+## Phase 0 — scope, ground and plan
+
+1. **Enumerate the units.** The N things to deliver (tickets, files, features). Pull ticket detail via `magician:jira` if relevant; read a plan from `.workspace/shared/plans/` if one exists.
+   **Fold first.** When all units together touch 3 files or fewer and about 300 changed lines or fewer, do not compose a Workflow: run them in order in the main loop, one `/tdd` cycle each ([lore/fold-first.md](../../../lore/fold-first.md)). The guardrails below still apply.
+2. **Ground in the codebase (kg, not grep).** `kg check`. With no index, ground with targeted `Grep`/`Read` and say in one line that `kg init` in each repo the work touches would make every worker cheaper (kg is per-repo, see [knowledge-graph/references/retrieval.md](../../knowledge-graph/references/retrieval.md#multi-repo-cross-repo-work)). Do not ask about it. For each unit, `kg query`/`kg blast` to scope the files it touches and its blast radius (pass these as `file:line` pointers into worker prompts; never paste whole files). A hand-rolled Workflow script must ground via kg too — don't fan out grep/whole-file-read loops.
+3. **Pick the structure** (adaptive, see below) and the per-stage model and effort.
+
+   **A plan folder as the composed workflow.** When the plan is a `/breakdown` folder that holds `plan.workflow.js` (rendered by `plan-render workflow` next to `plan.json`; one `phase()` per wave, one `agent()` with a `schema` per step, deferred steps omitted, literal `meta`), that file *is* the composition: skip the structure choice, read it, pass its contents as the `Workflow` script and run it under the same write gates — the plan's approved `verify` commands are each agent's definition of done. Re-render (`plan-render all`) rather than hand-editing it when the plan changes; a `meta.description` version that differs from `plan.json.version` is stale. The Workflow tool is pre-approved by this skill; add no question of your own. Nothing is copied into `.claude/workflows/`. The script has one implement agent per step, each with the context contract and the return `schema`; the per-task quality loop of `SKILL.md` still runs on its results. When the run completes, tick the `- [ ]` boxes of every step its results report as done. For a batch of units that has no plan yet, compose as below and, when the units are large enough to deserve a reviewed plan each, emit a `plan.json` with one step per unit so the `/breakdown` page reviews the batch.
+4. **Go, once, and only for a plan nobody approved.** When `$ARGUMENTS` names a plan folder whose `plan.json` has `status: approved`, the approval already happened: say "Plan v<n> is approved, starting" and run. Otherwise show the units, the structure, the guardrails and the rough agent count, then call **AskUserQuestion** with header: "Run" and options: **Start** (run all units now), **Plan first** (write a plan with one step per unit and review it before anything runs). A request that already says to go ("just run it") is the answer: do not ask.
+
+The gates of this engine: the go above, one batched call for worker questions per phase, and the write gates below. Everything else runs without asking ([lore/autonomy.md](../../../lore/autonomy.md)).
+
+## Adaptive within guardrails
+
+Choose the shape that fits (Anthropic agent patterns), tuning depth, agent count, and model/effort to the task:
+
+- **Per-item `pipeline()`** *(default for N similar units)* — each unit flows implement → check → review independently, no barrier; wall-clock = slowest single chain.
+- **`parallel()` barrier** — when a step needs *all* prior results (cross-unit dedup, a consolidation pass, "0 found → skip").
+- **Orchestrator-worker** — decompose first, then fan out workers over the decomposition.
+- **Evaluator-optimizer loop** *(built into the default template)* — review → remediate → re-check → re-review until clean, bounded by a round cap + `budget.remaining()`. The pipeline ships a clean changeset, not a to-do list. For **parity/mirror** deliveries (units must mirror a gold 1:1), encode `single_purpose`/no-folding + `mirrors_gold` acceptance in the evaluator schema ([template.md](template.md) → *Adapting it*) — a generic review green-lights folding; for a full comprehend→parity job use `/migrate`.
+
+You **may deviate** from any single skill's canned steps to fit the task. You may **not** drop these non-negotiables, whatever shape you pick:
+
+<HARD-GATE>
+1. **TDD per unit** — a failing test first, then green, then refactor (the `/tdd` discipline).
+2. **kg grounding** — workers locate code via `kg query`/`kg blast` and receive `file:line` pointers; no whole-file pastes.
+3. **check before "done"** — tests + types + lint + build pass for each unit before it counts as delivered, and the code matches the project's conventions ([lore/code-standards.md](../../../lore/code-standards.md)) — style the reviewer would flag (async/await vs `.then`, etc.) is caught here, not after review.
+4. **Review before ship, then remediate in-pipeline** — multi-lens (`magician:reviewer`/`sentinel`/`simplifier`/`verifier`) + adversarial verify on every Critical/High finding, then the bounded remediate loop (fix → re-check → re-review) resolves confirmed findings before the pipeline reports done. A plan's `plan.workflow.js` has one implement agent per step and no review stage: its review is the caller's review phase (`/critique --fix` after the run), and the signal says "not reviewed".
+5. **Write gates** — the Workflow may read, implement on a branch/worktree, and test; it must **not** push, open/merge PRs, or do anything destructive without explicit user confirmation. Keep commits one-per-unit and surface them.
+6. **No context loss** — every worker prompt is fully self-contained (Goal/Scope/Inputs/Constraints/Return per [lore/subagent-context.md](../../../lore/subagent-context.md)); pass artifact **paths**, not dumps; workers return distilled summaries (~1–2k tokens), not raw output. Write a running `.workspace/local/session-state.md` (goal · done/remaining units · decisions · blockers · artifact paths) and have every worker read it first, so a compaction mid-run loses nothing.
+</HARD-GATE>
+
+## Run it
+
+Adapt the template into a `Workflow({script})` call. Keep the script's `meta` a pure literal; group stages with `phase()`; give every `agent()` a `schema` with bounded strings (summary ≤ 1200 chars, `files_changed[]`, `obstacles[]` — the template's `IMPL`/`CERT`/`FINDINGS`/`VERDICT`), a `label`, and a `stallMs`, so you receive distilled results, never raw logs. Siblings of a `parallel()` are held for a short stagger (about 5 seconds by default) to reuse the first agent's cached prefix — put the shared prompt text first and the per-unit text last. Isolate file-mutating parallel workers with `isolation: 'worktree'` only when they'd otherwise collide. Read each phase's results before the next decision — you stay in the loop. A worker that needs a human decision puts the question in its `obstacles[].NEXT` and continues or stops; it never waits. After each phase, collect those questions, merge duplicates, and ask them in ONE `AskUserQuestion` ([lore/obstacles.md](../../../lore/obstacles.md)).
+
+For very large or open-ended scope, run `/build` in successive Workflows (one phase each) rather than one giant script, so you review between phases. For a long **unattended** delivery, pair with **`/goal`** so Claude keeps driving across turns until every unit is delivered + certified.
+
+When a unit lands something that breaks what another Claude Code session is building on, and cross-session messaging is available, send that session one self-contained sentence with artifact **paths**. Feature-detect and skip silently; the pipeline never waits on a peer. See [lore/cross-session.md](../../../lore/cross-session.md).
+
+## Effort and models
+
+Stages run on the latest code-optimal tier; narrow lenses on small diffs can take a cheaper tier. Effort: `medium` for implementation turns, `high` for check/review/security turns; on Bedrock/Vertex/gateways hold one level (an effort change drops the cache there). The hardest units go to `xhigh`; `max` is session-only and an opt-in for frontier problems. Suggest a model upgrade rather than switching silently if the session is on an older one ([lore/models.md](../../../lore/models.md)).
+
+**Size the fan-out to the units, not the appetite.** Current models spawn subagents readily; on small units that costs more than it returns. One stage agent per unit is the default — split a unit across agents only when its tracks are genuinely independent, and keep spawn counts low. The review lenses and the adversarial verify are the checks; don't add agents on top of them to re-check the same work. See [lore/model-behavior.md](../../../lore/model-behavior.md).

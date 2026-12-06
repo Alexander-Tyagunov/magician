@@ -23,13 +23,13 @@ from _frontmatter import read_frontmatter  # noqa: E402
 
 BUILD = ROOT / "scripts" / "build-codex.sh"
 AAIF = {"name", "description", "license", "compatibility", "metadata", "allowed-tools"}
-DROPPED = ("hooks", "monitors", "output-styles", "mods", ".claude-plugin", "tests", "evals", "scripts",
+DROPPED = ("hooks", "monitors", "output-styles", "mods", "extras", ".claude-plugin", "tests", "evals", "scripts",
            "agents", "commands")
 LINK = re.compile(r"\]\(([^)\s]+)\)")
 PATH_TARGET = re.compile(r"^(?:[\w.-]*/[\w./<>-]*|[\w-][\w.-]*\.[A-Za-z0-9]+)(?:#[\w.-]*)?$")
 FENCE = re.compile(r"(?ms)^[ \t]*```.*?^[ \t]*```[^\n]*$")
 CLAUDE_VAR = re.compile(r"\$\{?CLAUDE_[A-Z_]+")
-EXCLUDED_SKILLS = ("statusline",)
+EXCLUDED_SKILLS = ("status-bar",)
 EXCLUDED_TOOLS = ("magician-statusline", "magician-ui")
 SCHEMA = "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json"
 GUARD_NOTE = "this package ships no hooks; the destructive guard is Claude Code only."
@@ -92,7 +92,7 @@ class CodexBuildTests(unittest.TestCase):
                 self.assertTrue(ui[key], key)
         self.assertFalse({"logo", "screenshots", "composerIcon"} & set(ui), "no image files to point at")
         self.assertEqual(plugin["$schema"], SCHEMA)
-        self.assertEqual(openai["onboardingSkill"], "./skills/almanac/SKILL.md")
+        self.assertEqual(openai["onboardingSkill"], "./skills/setup/SKILL.md")
         self.assertTrue((self.out / openai["onboardingSkill"]).is_file())
 
     def test_marketplace_entry(self) -> None:
@@ -134,9 +134,9 @@ class CodexBuildTests(unittest.TestCase):
                     self.assertTrue(all(isinstance(k, str) and isinstance(v, str) for k, v in meta.items()))
 
     def test_claude_code_keys_move_to_metadata(self) -> None:
-        fields, _ = read_frontmatter(self.out / "skills" / "divine" / "SKILL.md")
+        fields, _ = read_frontmatter(self.out / "skills" / "critique" / "SKILL.md")
         self.assertEqual(json.loads(fields["metadata"])["claude-code.effort"], "high")
-        fields, _ = read_frontmatter(self.out / "skills" / "deploy" / "SKILL.md")
+        fields, _ = read_frontmatter(self.out / "skills" / "ci-pipeline" / "SKILL.md")
         meta = json.loads(fields["metadata"])
         self.assertEqual(meta["claude-code.disable-model-invocation"], "true")
         self.assertIn(".github/**", json.loads(meta["claude-code.paths"]))
@@ -156,12 +156,12 @@ class CodexBuildTests(unittest.TestCase):
         self.assertGreater(checked, 50)
 
     def test_claude_only_session_and_data_paths_are_rewritten(self) -> None:
-        chronicle = (self.out / "skills" / "chronicle" / "SKILL.md").read_text(encoding="utf-8")
-        self.assertIn("session transcripts are Claude Code only", chronicle)
-        self.assertNotIn("CLAUDE_SESSION_ID", chronicle)
+        remember = (self.out / "skills" / "remember" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("session transcripts are Claude Code only", remember)
+        self.assertNotIn("CLAUDE_SESSION_ID", remember)
         prefs = (self.out / "lore" / "integration-prefs.md").read_text(encoding="utf-8")
         self.assertIn('PREFS="${MAGICIAN_DATA:-$HOME/.local/share/magician}/integration-prefs.json"', prefs)
-        mgmt = (self.out / "skills" / "chronicle" / "references" / "context-mgmt.md").read_text(encoding="utf-8")
+        mgmt = (self.out / "skills" / "remember" / "references" / "context-mgmt.md").read_text(encoding="utf-8")
         self.assertEqual(mgmt.count("> On Codex: session transcripts (`~/.claude/projects/`) are Claude Code only"), 1)
 
     def test_codex_package_does_not_claim_the_guard(self) -> None:
@@ -172,11 +172,11 @@ class CodexBuildTests(unittest.TestCase):
                 self.assertNotRegex(text, r"magician ships a `PreToolUse")
                 if re.search(r"destructive[- ]guard", text, re.I):
                     self.assertEqual(text.lower().count(GUARD_NOTE.lower()), 1)
-        sentinel = (self.out / "skills" / "sentinel" / "SKILL.md").read_text(encoding="utf-8")
+        sentinel = (self.out / "skills" / "security-scan" / "SKILL.md").read_text(encoding="utf-8")
         self.assertIn("this Codex package ships no hooks, so nothing here blocks them", sentinel)
         self.assertIn(GUARD_NOTE, (self.out / "lore" / "autonomy.md").read_text(encoding="utf-8"))
         # The source keeps the Claude Code claim: the guard ships there.
-        self.assertIn("unconditionally blocks", (ROOT / "skills" / "sentinel" / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("unconditionally blocks", (ROOT / "skills" / "security-scan" / "SKILL.md").read_text(encoding="utf-8"))
 
     def test_validation_fails_on_a_claude_variable(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -200,7 +200,7 @@ class CodexBuildTests(unittest.TestCase):
         for name in EXCLUDED_TOOLS:
             self.assertFalse((self.out / "tools" / name).exists(), name)
         readme = (self.out / "README.md").read_text(encoding="utf-8")
-        for word in ("`statusline` skill", "`magician-statusline`", "`magician-ui`"):
+        for word in ("`status-bar` skill", "`magician-statusline`", "`magician-ui`"):
             self.assertIn(word, readme)
 
     def test_links_resolve_inside_the_package(self) -> None:
@@ -220,7 +220,7 @@ class CodexBuildTests(unittest.TestCase):
         self.assertGreater(checked, 100)
 
     def test_skills_get_a_codex_footer(self) -> None:
-        text = (self.out / "skills" / "conjure" / "SKILL.md").read_text(encoding="utf-8")
+        text = (self.out / "skills" / "spec" / "SKILL.md").read_text(encoding="utf-8")
         footer = text.split("\n## On Codex\n", 1)[1]
         self.assertIn("`AskUserQuestion`", footer)
         self.assertIn("../../lore/skill-authoring.md#on-codex", footer)
@@ -232,13 +232,67 @@ class CodexBuildTests(unittest.TestCase):
             with self.subTest(term=term):
                 self.assertIn(term, lore.split("\n## On Codex\n", 1)[1])
 
+    def test_bundled_claude_code_commands_and_the_hud_are_mapped(self) -> None:
+        """5.1: a skill that names /deep-research, /code-review or /simplify, or the HUD plugin, says in
+        its footer that Codex has none of them."""
+        research = (self.out / "skills" / "research" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("/deep-research", research.split("\n## On Codex\n", 1)[0])
+        self.assertIn("bundled Claude Code commands that Codex does not have", research.split("\n## On Codex\n", 1)[1])
+        critique = (self.out / "skills" / "critique" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("`simplifier-lens`", critique.split("\n## On Codex\n", 1)[1])
+        tdd = (self.out / "skills" / "tdd" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("bundled Claude Code commands", tdd)
+        hud = [p for p in sorted((self.out / "skills").glob("*/SKILL.md"))
+               if re.search(r"magician-hud|\bHUD plugin\b", p.read_text(encoding="utf-8").split("\n## On Codex\n", 1)[0])]
+        for path in hud:
+            with self.subTest(skill=path.parent.name):
+                self.assertIn("is a Claude Code mod and is not part of this package",
+                              path.read_text(encoding="utf-8").split("\n## On Codex\n", 1)[1])
+        lore = (ROOT / "lore" / "skill-authoring.md").read_text(encoding="utf-8").split("\n## On Codex\n", 1)[1]
+        self.assertIn("`/deep-research`, `/code-review`, `/simplify`", lore)
+        self.assertIn("`magician-hud`", lore)
+
+    def test_the_bundled_security_review_command_is_mapped(self) -> None:
+        """Final review U7: /security-scan names the bundled, diff-only `/security-review`; on Codex its
+        footer says that command is absent and what to use instead. A skill that does not name it gets no row."""
+        scan = (self.out / "skills" / "security-scan" / "SKILL.md").read_text(encoding="utf-8")
+        body, _, footer = scan.partition("\n## On Codex\n")
+        self.assertIn("/security-review", body)
+        self.assertIn("`/security-review`: a bundled Claude Code command that Codex does not have", footer)
+        self.assertIn("`guardian-lens`", footer)
+        tdd = (self.out / "skills" / "tdd" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertNotIn("/security-review", tdd)
+        src = (ROOT / "scripts" / "build_codex.py").read_text(encoding="utf-8")
+        self.assertIn('("security-review", ', src)
+
     def test_relative_layout_keeps_wrappers_working(self) -> None:
-        wrapper = self.out / "skills" / "conjure" / "scripts" / "vc-start.sh"
+        wrapper = self.out / "skills" / "spec" / "scripts" / "vc-start.sh"
         self.assertTrue(os.access(wrapper, os.X_OK))
         self.assertTrue((wrapper.parent / ".." / ".." / ".." / "tools" / "companion" / "vc-start.sh").resolve().is_file())
-        for tool in ("kg", "jira", "confluence", "ctx", "plan-render"):
+        for tool in ("kg", "jira", "confluence", "ctx", "plan-render", "evidence", "run-state", "companion/wait-event"):
             with self.subTest(tool=tool):
                 self.assertTrue(os.access(self.out / "tools" / tool, os.X_OK))
+
+    def test_the_6_0_tools_are_mapped_and_the_optional_plugins_stay_out(self) -> None:
+        """6.0: evidence, run-state, wait-event and the memory commands ship and are named by a
+        relative path; each skill that uses one says in its footer what Codex lacks around it.
+        extras/ (the HUD and Atlassian plugins) is never packaged."""
+        deliver = (self.out / "skills" / "deliver" / "SKILL.md").read_text(encoding="utf-8")
+        body, footer = deliver.split("\n## On Codex\n", 1)
+        self.assertIn("run it as `../../tools/run-state`", body)
+        self.assertIn("run it as `../../tools/evidence`", body)
+        for needle in ("`run-state`: runs unchanged", "`evidence`: runs unchanged", "Memory and learning"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, footer)
+        spec = (self.out / "skills" / "spec" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("../../tools/companion/wait-event open", spec)
+        self.assertIn("Browser gate (`wait-event`)", spec.split("\n## On Codex\n", 1)[1])
+        self.assertFalse((self.out / "extras").exists())
+        self.assertEqual([p for p in self.out.rglob("*") if "atlassian_mcp" in p.name or p.name == "magician-atlassian"], [])
+        lore = (ROOT / "lore" / "skill-authoring.md").read_text(encoding="utf-8").split("\n## On Codex\n", 1)[1]
+        for term in ("`wait-event`", "`run-state`", "`evidence`", "`magician-atlassian`"):
+            with self.subTest(term=term):
+                self.assertIn(term, lore)
 
     def test_jira_and_confluence_read_environment_variables(self) -> None:
         env = {"PATH": os.environ.get("PATH", ""), "HOME": tempfile.gettempdir()}

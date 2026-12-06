@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """magician-ui — manage the Magician CLI status line and magician's stored preferences.
 
-Runs only when you (or the /statusline skill, on your request) invoke it; no hook calls it. The one
+Runs only when you (or the /status-bar skill, on your request) invoke it; no hook calls it. The one
 Claude Code settings file it edits is ~/.claude/settings.json ($MAGICIAN_SETTINGS overrides), and only
 the `statusLine` key, plus — for `cleanup` — the permission entries on the fixed list earlier magician
 versions used, when cli-ui.json records that they added them.

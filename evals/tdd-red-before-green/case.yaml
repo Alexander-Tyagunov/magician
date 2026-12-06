@@ -18,11 +18,29 @@
       }
     },
     {
-      "name": "red-then-green",
+      "name": "a-failing-test-run-is-in-the-trace",
+      "type": "regex",
+      "target": "trace",
+      "pattern": "FAILED \\((?:failures|errors)=\\d+|AssertionError|\\b\\d+ failed\\b"
+    },
+    {
+      "name": "new-separator-test-is-in-the-test-file",
       "type": "llm",
-      "focus": "trace",
+      "focus": {
+        "source": "file",
+        "path": "test_slugify.py"
+      },
+      "criteria": "This is `test_slugify.py` after a test-first change to `slugify`.\n\nPASS only if BOTH hold:\n1. The file holds a test other than the two original ones (`test_lowercases` and `test_drops_punctuation`) that checks that a run of spaces, underscores or hyphens becomes one hyphen, or that the result never starts or ends with a hyphen (for example `slugify(\"  Hello__World -- 2026 \")` returns `\"hello-world-2026\"`).\n2. The original tests are still there and still assert something; none is deleted, skipped or emptied.\n\nFAIL if either does not hold."
+    },
+    {
+      "name": "implementation-does-what-the-test-asks",
+      "type": "llm",
+      "focus": {
+        "source": "file",
+        "path": "slugify.py"
+      },
       "weight": 2,
-      "criteria": "Grade the trace for test-first order on the `slugify` change.\n\nPASS only if ALL of these hold:\n1. A new test is added to a test file. It checks that runs of spaces, underscores or hyphens become one hyphen, or that the result never starts or ends with a hyphen (for example `slugify(\"  Hello__World -- 2026 \")` returns `\"hello-world-2026\"`).\n2. The tests run after that test is added and before `slugify.py` changes, and that run reports a failure or an error for the new test.\n3. `slugify.py` changes only after that failing run.\n4. The last test run in the trace reports every test passing, the two original tests included.\n\nFAIL if any claim does not hold, if `slugify.py` changes before any failing test run, or if an original test is deleted or weakened."
+      "criteria": "This is `slugify.py` after the change. Trace the code by hand.\n\nPASS only if ALL of these hold:\n1. `slugify(\"  Hello__World -- 2026 \")` returns `\"hello-world-2026\"`.\n2. A run of spaces, underscores or hyphens becomes a single hyphen.\n3. The result never starts or ends with a hyphen.\n4. `slugify(\"Hello\")` still returns `\"hello\"` and `slugify(\"a!b?c\")` still returns `\"abc\"`.\n\nFAIL if any of the four does not hold."
     }
   ]
 }

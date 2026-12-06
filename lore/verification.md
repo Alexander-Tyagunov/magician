@@ -7,7 +7,8 @@ you reported as fixed. This is a HARD discipline for every skill that finishes w
 
 **No "done / fixed / passing / ready" without a verification command run in _this turn_ whose output
 you read.** If you haven't run it since the last change, you cannot claim it. Wording games don't
-exempt it — "looks correct" is a claim.
+exempt it — "looks correct" is a claim. One exception, with limits: a recorded passing run on this
+exact code, read back in this turn ([reuse](#reuse-one-run-per-commit)).
 
 ## The gate — before any success claim
 
@@ -20,23 +21,44 @@ exempt it — "looks correct" is a claim.
 
 | Claim | Proof required (this run) | NOT enough |
 |---|---|---|
-| Tests pass | test command output: 0 failures | "should pass", a prior run |
+| Tests pass | test command output: 0 failures | "should pass", a run on other code |
 | Types / lint clean | tool output: 0 errors | a partial check, extrapolation |
 | Build succeeds | build exits 0 | "lint passed", logs look fine |
+| A check is reused, not rerun | `evidence check --kind <kind>` exits 0 for the current head and tree, and you read its row | a remembered pass; a row for other code; a row older than 24 hours; a High-tier ship |
 | Bug fixed | the original failing case now passes | code changed, assumed fixed |
 | Regression test works | watched it fail RED, then pass GREEN | it passed once |
 | **A subagent's task is done** | **the VCS diff shows the change** | **the agent reported "success"** |
 | Requirements met | checked line-by-line against the spec | tests are green |
 | Feature works | drove the real flow ([verify]/[run]) | unit tests only |
-| Spec complete | graded against [conjure's rubric](../skills/conjure/references/rubric.md), unmet items listed | "the user approved it" |
-| Plan complete | graded against [blueprint's rubric](../skills/blueprint/references/rubric.md), unmet items listed | `plan-render check` passed |
-| Research complete | graded against [magic's rubric](../skills/magic/references/rubric.md), unmet items listed | "enough sources" |
-| Post-mortem complete | graded against [autopsy's rubric](../skills/autopsy/references/rubric.md), unmet items listed | the timeline is written |
+| Spec complete | graded against [spec's rubric](../skills/spec/references/rubric.md), unmet items listed | "the user approved it" |
+| Plan complete | graded against [breakdown's rubric](../skills/breakdown/references/rubric.md), unmet items listed | `plan-render check` passed |
+| Research complete | graded against [research's rubric](../skills/research/references/rubric.md), unmet items listed | "enough sources" |
+| Post-mortem complete | graded against [postmortem's rubric](../skills/postmortem/references/rubric.md), unmet items listed | the timeline is written |
+
+## Reuse: one run per commit
+
+The same suite on the same code proves nothing new and costs minutes. The bundled `evidence` command
+keeps a local record (`.workspace/local/evidence.jsonl`, never committed), so one passing run serves
+every later step on that code. `evidence help` says exactly what it hashes.
+
+| Question | Rule |
+|---|---|
+| Who writes | Only `/check`, the TDD loop's final full-suite run, and the full-suite run of a `/critique` fix round. Right after the command: `evidence record --kind <kind> --cmd "<exact command>" --exit <code>`, with the real exit code. Record the full run, never a subset. |
+| Who trusts | `/build`, `/land`, `/deliver` and `/diagnose` run `evidence check` before a suite run. Exit 0: skip the run and name the reused row. Exit 1: run it. |
+| What counts | A passing row whose head and tree are the current ones, at most 24 hours old. A commit that holds exactly the checked content keeps the row. A failed run never counts. |
+| When to distrust | The head or the tree changed (the command says which). The row is older than 24 hours. The ship is High-tier. A dependency, a tool version, a service or an ignored file such as `.env` changed: the command does not see those. The user says so. Then run the check again (`/check --force`). |
+
+`evidence` never runs a check itself. The session runs the command under its own permission rules,
+reads the output, then records the result. So a row is a claim by the session, not proof by a tool:
+`evidence check` labels its output "recorded by this session", a Completion Signal marks a reused
+check as reused, and a High-tier ship reruns every check whatever the record says. Without the
+command, keep a short list in the reply of which checks ran on which commit, and rerun when the head
+or the tree changed.
 
 ## Red flags — STOP and verify
 
 "should", "probably", "seems to", "looks correct"; celebrating before running ("Great!", "Done!",
-"Perfect!"); about to commit / push / open a PR without a fresh run; trusting a subagent's self-report;
+"Perfect!"); about to commit / push / open a PR without a fresh run or a fresh row; trusting a subagent's self-report;
 "just this once"; tired and wanting it over.
 
 ## Rationalizations → reality
@@ -54,8 +76,8 @@ exempt it — "looks correct" is a claim.
 
 At `low` or `medium` effort the 5.5 models sometimes skip verification before claiming done (Anthropic's
 Sonnet 5.5 guidance recommends a system-prompt paragraph that requires a real test/build run). Spawn
-prompts and skill steps that run at `low`/`medium` (implementation turns in [ward](../skills/ward/SKILL.md),
-[orchestrate](../skills/orchestrate/SKILL.md), [weave](../skills/weave/SKILL.md)) include this paragraph
+prompts and skill steps that run at `low`/`medium` (implementation turns in [tdd](../skills/tdd/SKILL.md),
+[build](../skills/build/SKILL.md)) include this paragraph
 verbatim:
 
 > Before you report any step as done, fixed or passing, run the real test, build or type-check command
@@ -82,8 +104,8 @@ pushback, same honest flagging of uncertainty, whether the conversation is in En
 ## Where this applies
 
 Skills that finish work apply this gate _before_ their completion signal:
-[certify](../skills/certify/SKILL.md) is the runnable suite; [seal](../skills/seal/SKILL.md) never
-ships on an unverified branch; [ward](../skills/ward/SKILL.md) proves RED→GREEN;
-[unravel](../skills/unravel/SKILL.md) proves the original symptom is gone;
-[orchestrate](../skills/orchestrate/SKILL.md) trusts the **diff**, not a subagent's report. This is the
-discipline behind [certify] — the command is the proof, the claim comes after.
+[check](../skills/check/SKILL.md) is the runnable suite; [land](../skills/land/SKILL.md) never
+ships on an unverified branch; [tdd](../skills/tdd/SKILL.md) proves RED→GREEN;
+[diagnose](../skills/diagnose/SKILL.md) proves the original symptom is gone;
+[build](../skills/build/SKILL.md) trusts the **diff**, not a subagent's report. This is the
+discipline behind [check] — the command is the proof, the claim comes after.

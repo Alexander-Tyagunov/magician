@@ -1,0 +1,395 @@
+#!/usr/bin/env node
+"use strict";
+
+// wait-event: the one reader of a companion state folder (Node >= 18, no dependencies).
+//
+//   wait-event <state-dir> --gate <id> [--type decision|approve|feedback|any] [--timeout <s>] [--follow]
+//       Waits for a browser event of one gate. Prints ONE JSON line per event
+//       {"gate","type","choice","text","source","id"} and exits
+//         0  an event was printed (with --follow: after the event that closed the gate)
+//         3  timeout (a {"type":"timeout"} line is printed); --timeout is at most 4800 s (80 minutes)
+//         4  the gate was already answered elsewhere and nothing is left to deliver
+//         2  usage error
+//   wait-event resolve <state-dir> --gate <id> --choice <c> [--then plan] [--text <t>] [--source chat]
+//       Records an answer typed in the terminal. First wins: exit 0 when this call closed the gate,
+//       exit 4 (and the winning answer on stdout) when the page was first. --choice by gate kind:
+//         approve gate (a mockup):  approve | reject | change
+//         plan gate (--gate plan):  approve | approve-stay | approve-build | reject
+//         decision gate:            the key of the chosen option (its data-choice value)
+//       The open page shows "Answered in the terminal" by itself, within about a second.
+//   wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>] [--then plan]
+//       --then plan adds the second button ("Approve and plan the tasks" / "Send choice and plan
+//       the tasks"); its event, and a typed `resolve --then plan`, carry "then":"plan".
+//   wait-event pause <state-dir> --gate <id>      wait-event done <state-dir>
+//   wait-event status <state-dir> [--gate <id>]
+//
+// Files in <state-dir>: events.jsonl (written by the server), gate.json (written here by `open`),
+// resolved-<gate> (created exclusively by the server on a click or by `resolve`; whoever creates it
+// first wins), cursor + cursor.lock (the ids of the events already printed, one per line, changed
+// only under the lock, so two readers never print the same event; the plugin monitor
+// scripts/gate-watch.sh shares both files).
+//
+// Every string that came from the page is untrusted data. This program caps it, removes control,
+// bidirectional and zero-width characters, prints it as JSON and never interprets it.
+
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+
+const MAX_TIMEOUT = 4800;
+const DEFAULT_TIMEOUT = 1800;
+const POLL_MS = 250;
+const MAX_TEXT = 2000;
+const MAX_CHOICE = 200;
+const MAX_LINE = 16 * 1024;
+const LOCK_STALE_MS = 5000;
+const GATE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const GATE_TYPES = new Set(["decision", "approve", "feedback"]);
+const CLOSING = new Set(["decision", "approve", "plan.approved", "plan.rejected"]);
+// What a typed answer may say at a gate that is not a pick among options (PROTOCOL.md).
+const RESOLVE_CHOICES = {
+  approve: ["approve", "reject", "change"],
+  plan: ["approve", "approve-stay", "approve-build", "reject"],
+};
+const STRIP = /[\u{0}-\u{8}\u{B}-\u{1F}\u{7F}-\u{9F}\u{AD}\u{61C}\u{180E}\u{200B}-\u{200F}\u{2028}-\u{202E}\u{2060}-\u{2069}\u{FEFF}\u{FFF9}-\u{FFFB}\u{E0000}-\u{E007F}]/gu;
+
+function fail(msg) { process.stderr.write(`wait-event: ${msg}\n`); process.exit(2); }
+function sleep(ms) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); }
+function out(line) { fs.writeSync(1, line + "\n"); }
+
+// ─── untrusted text ──────────────────────────────────────────────────────────
+
+function clean(value, cap, oneLine) {
+  if (typeof value !== "string") return null;
+  let s = value.replace(STRIP, "");
+  if (oneLine) s = s.replace(/[\t\n]+/g, " ");
+  s = Array.from(s).slice(0, cap).join("");
+  return s;
+}
+
+function cleanDeep(value, depth) {
+  if (typeof value === "string") return clean(value, MAX_TEXT, false);
+  if (typeof value === "number" || typeof value === "boolean" || value === null) return value;
+  if (depth > 3 || typeof value !== "object") return null;
+  if (Array.isArray(value)) return value.slice(0, 50).map(v => cleanDeep(v, depth + 1));
+  const o = {};
+  for (const k of Object.keys(value).slice(0, 50)) {
+    const key = clean(k, 64, true);
+    if (key && key !== "__proto__") o[key] = cleanDeep(value[k], depth + 1);
+  }
+  return o;
+}
+
+// The line a reader prints: five fixed keys first, then the event id; plan events keep their own fields.
+function publicEvent(ev, gate) {
+  const rec = {
+    gate,
+    type: clean(ev.type, 40, true),
+    choice: clean(ev.choice, MAX_CHOICE, true),
+    text: clean(ev.text, MAX_TEXT, false),
+    source: "page",
+    id: clean(String(ev.id || ""), 64, true),
+  };
+  if (ev.then === "plan") rec.then = "plan";
+  if (/^(step|plan)\./.test(rec.type || "")) {
+    for (const k of ["v", "step", "status", "note", "reason", "fields", "steps"]) {
+      if (k in ev) rec[k] = cleanDeep(ev[k], 0);
+    }
+  }
+  return rec;
+}
+
+// ─── files ───────────────────────────────────────────────────────────────────
+
+function readJson(file) { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } }
+
+function writeAtomic(file, text) {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+// Exclusive creation with the content already in place: true when this call created the file.
+function createExclusive(file, text) {
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
+  fs.writeFileSync(tmp, text, { mode: 0o600 });
+  try {
+    fs.linkSync(tmp, file);
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    try { fs.writeFileSync(file, text, { flag: "wx", mode: 0o600 }); return true; }   // no hard links here
+    catch (e2) { if (e2.code === "EEXIST") return false; throw e2; }
+  } finally {
+    try { fs.unlinkSync(tmp); } catch {}
+  }
+}
+
+function withLock(stateDir, fn) {
+  const lock = path.join(stateDir, "cursor.lock");
+  const until = Date.now() + 10000;
+  for (;;) {
+    try {
+      fs.writeFileSync(lock, String(process.pid), { flag: "wx", mode: 0o600 });
+      break;
+    } catch (e) {
+      if (e.code !== "EEXIST") throw e;
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) { fs.unlinkSync(lock); continue; } } catch {}
+      if (Date.now() > until) fail("could not take the cursor lock");
+      sleep(20);
+    }
+  }
+  try { return fn(); } finally { try { fs.unlinkSync(lock); } catch {} }
+}
+
+// The cursor: the ids of the events already printed, one per line. scripts/gate-watch.sh (plain
+// bash) reads and appends the same file under the same lock.
+function readCursor(stateDir) {
+  let text = "";
+  try { text = fs.readFileSync(path.join(stateDir, "cursor"), "utf8"); } catch {}
+  return new Set(text.split("\n").filter(Boolean));
+}
+
+function addToCursor(stateDir, ids) {
+  if (ids.length) fs.appendFileSync(path.join(stateDir, "cursor"), ids.map(i => i + "\n").join(""), { mode: 0o600 });
+}
+
+// Complete lines only: a line still being written has no newline yet and waits for the next pass.
+function readEvents(stateDir) {
+  let text;
+  try { text = fs.readFileSync(path.join(stateDir, "events.jsonl"), "utf8"); } catch { return []; }
+  const end = text.lastIndexOf("\n");
+  if (end < 0) return [];
+  const events = [];
+  for (const line of text.slice(0, end).split("\n")) {
+    if (!line.trim() || line.length > MAX_LINE) continue;
+    let ev;
+    try { ev = JSON.parse(line); } catch { continue; }
+    if (!ev || typeof ev !== "object" || Array.isArray(ev) || typeof ev.type !== "string") continue;
+    if (typeof ev.id !== "string" || !/^[A-Za-z0-9._-]{1,64}$/.test(ev.id)) ev.id = "h" + crypto.createHash("sha1").update(line).digest("hex").slice(0, 20);
+    events.push(ev);
+  }
+  return events;
+}
+
+function gateOf(ev) {
+  if (typeof ev.gate === "string") return ev.gate;
+  if (/^(step|plan)\./.test(ev.type)) return "plan";
+  return null;
+}
+
+function deliverable(ev) { return GATE_TYPES.has(ev.type) || /^(step|plan)\.[a-z_]+$/.test(ev.type); }
+
+function resolvedFile(stateDir, gate) { return path.join(stateDir, `resolved-${gate}`); }
+
+// ─── one pass ────────────────────────────────────────────────────────────────
+
+// Prints the undelivered events of one gate (one event, or all with `all`). Returns
+// { printed, closed, answered } where `answered` says the gate is closed and nothing is left.
+function pass(stateDir, gate, types, all, emit) {
+  return withLock(stateDir, () => {
+    const delivered = readCursor(stateDir);
+    const events = readEvents(stateDir);
+    let printed = 0, closed = false;
+    const fresh = [];
+    for (const ev of events) {
+      if (gateOf(ev) !== gate || !deliverable(ev) || delivered.has(ev.id)) continue;
+      if (types && !types.has(ev.type)) continue;
+      emit(JSON.stringify(publicEvent(ev, gate)));
+      delivered.add(ev.id);
+      fresh.push(ev.id);
+      printed++;
+      if (CLOSING.has(ev.type)) { closed = true; break; }
+      if (!all) break;
+    }
+    addToCursor(stateDir, fresh);
+    let answered = null;
+    if (!closed && !printed) {
+      const res = readJson(resolvedFile(stateDir, gate));
+      if (res || fs.existsSync(resolvedFile(stateDir, gate))) {
+        const r = res || {};
+        // A click creates the marker just before its event line: give that line a moment to land.
+        const inLog = typeof r.event_id === "string" && events.some(e => e.id === r.event_id);
+        const waiting = r.source === "page" && typeof r.event_id === "string" && !inLog && Date.now() - (Date.parse(r.ts) || 0) < 3000;
+        if (!waiting) answered = { source: clean(r.source, 16, true) || "unknown", choice: clean(r.choice, MAX_CHOICE, true) };
+      }
+    }
+    return { printed, closed, answered };
+  });
+}
+
+// ─── commands ────────────────────────────────────────────────────────────────
+
+function parseArgs(args, flags, booleans) {
+  const opt = {}, rest = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (booleans.includes(a)) opt[a.slice(2)] = true;
+    else if (flags.includes(a)) {
+      if (i + 1 >= args.length) fail(`${a} needs a value`);
+      opt[a.slice(2)] = args[++i];
+    } else if (a.startsWith("--")) fail(`unknown option ${a}`);
+    else rest.push(a);
+  }
+  return { opt, rest };
+}
+
+function needState(dir) {
+  if (!dir) fail("missing <state-dir>");
+  let st;
+  try { st = fs.statSync(dir); } catch { fail(`no such state folder: ${dir}`); }
+  if (!st.isDirectory()) fail(`not a folder: ${dir}`);
+  return dir;
+}
+
+function needGate(id) {
+  if (typeof id !== "string" || !GATE_ID.test(id)) fail("--gate must be 1 to 64 characters of letters, digits, . _ -");
+  return id;
+}
+
+function typeSet(spec) {
+  if (!spec || spec === "any") return null;
+  const set = new Set();
+  for (const t of spec.split(",")) {
+    if (GATE_TYPES.has(t) || /^(step|plan)\.[a-z_]+$/.test(t)) set.add(t);
+    else fail("--type is decision, approve, feedback, any, or a plan event type such as plan.approved");
+  }
+  return set;
+}
+
+function cmdWait(args) {
+  const { opt, rest } = parseArgs(args, ["--gate", "--type", "--timeout"], ["--follow"]);
+  const stateDir = needState(rest[0]);
+  const gate = needGate(opt.gate);
+  const types = typeSet(opt.type);
+  let timeout = DEFAULT_TIMEOUT;
+  if (opt.timeout !== undefined) {
+    if (!/^\d+$/.test(opt.timeout)) fail("--timeout is a whole number of seconds");
+    timeout = Math.max(1, Math.min(MAX_TIMEOUT, parseInt(opt.timeout, 10)));
+  }
+  const deadline = Date.now() + timeout * 1000;
+  let any = false;
+  for (;;) {
+    const r = pass(stateDir, gate, types, !!opt.follow, out);
+    if (r.printed) any = true;
+    if (r.closed || (r.printed && !opt.follow)) process.exit(0);
+    if (r.answered) {
+      if (any) process.exit(0);
+      process.stderr.write(`wait-event: gate ${gate} was already answered (${r.answered.source})\n`);
+      process.exit(4);
+    }
+    if (Date.now() >= deadline) {
+      out(JSON.stringify({ gate, type: "timeout", choice: null, text: null, source: null }));
+      process.exit(3);
+    }
+    sleep(POLL_MS);
+  }
+}
+
+function cmdResolve(args) {
+  const { opt, rest } = parseArgs(args, ["--gate", "--choice", "--source", "--text", "--then"], []);
+  const stateDir = needState(rest[0]);
+  const gate = needGate(opt.gate);
+  const choice = clean(opt.choice === undefined ? null : opt.choice, MAX_CHOICE, true);
+  if (!choice) fail("--choice is required: approve, reject or change at an approve gate; approve, approve-stay, approve-build or reject at the plan gate; the option key at a decision gate");
+  const source = opt.source === undefined ? "chat" : opt.source;
+  if (source !== "chat") fail("--source is chat (a click is recorded by the server)");
+  // The gate record says what kind of answer fits. A gate this folder does not describe takes any choice.
+  const g = readJson(path.join(stateDir, "gate.json"));
+  const kind = (g && g.id === gate) ? g.kind : (gate === "plan" ? "plan" : null);
+  let allowed = RESOLVE_CHOICES[kind];
+  // A plan page shows only the approve buttons it was started with (--options, kept in the gate
+  // record by the server): a typed answer is held to them, as a click is. reject is always there.
+  if (kind === "plan" && g && g.id === gate && Array.isArray(g.options)) {
+    allowed = g.options.filter((o) => typeof o === "string" && RESOLVE_CHOICES.plan.includes(o) && o !== "reject").concat("reject");
+  }
+  if (allowed && !allowed.includes(choice)) fail(`--choice at ${kind === "plan" ? "the plan gate" : "an approve gate"} is one of: ${allowed.join(", ")}`);
+  if (opt.then !== undefined && (opt.then !== "plan" || kind === "plan")) fail("--then takes the one value plan, at a decision or approve gate");
+  const rec = { gate, type: "resolved", choice, text: clean(opt.text === undefined ? null : opt.text, MAX_TEXT, false), source, ts: new Date().toISOString() };
+  if (opt.then === "plan") rec.then = "plan";
+  // The plan gate belongs to one plan version (the server keeps it in gate.json): the answer is for that version only.
+  if (g && g.id === gate && Number.isInteger(g.v)) rec.v = g.v;
+  const shown = (r) => { const o = { gate, type: clean(r.type, 40, true) || "resolved", choice: clean(r.choice, MAX_CHOICE, true), text: clean(r.text, MAX_TEXT, false), source: clean(r.source, 16, true) || "unknown" }; if (r.then === "plan") o.then = "plan"; return o; };
+  if (createExclusive(resolvedFile(stateDir, gate), JSON.stringify(rec) + "\n")) {
+    out(JSON.stringify(shown(rec)));
+    process.exit(0);
+  }
+  out(JSON.stringify(shown(readJson(resolvedFile(stateDir, gate)) || {})));
+  process.exit(4);
+}
+
+function cmdOpen(args) {
+  const { opt, rest } = parseArgs(args, ["--gate", "--kind", "--title", "--then"], []);
+  const stateDir = needState(rest[0]);
+  const gate = needGate(opt.gate);
+  const kind = opt.kind || "approve";
+  if (!["decision", "approve", "plan"].includes(kind)) fail("--kind is decision or approve");
+  if (opt.then !== undefined && (opt.then !== "plan" || kind === "plan")) fail("--then takes the one value plan, with --kind decision or approve");
+  if (fs.existsSync(resolvedFile(stateDir, gate))) fail(`gate ${gate} was already answered; open the next gate under a new id (for example ${gate}-2)`);
+  const rec = { id: gate, kind, title: clean(opt.title === undefined ? "" : opt.title, 120, true) || "", status: "open", opened: new Date().toISOString() };
+  if (opt.then === "plan") rec.then = "plan";
+  writeAtomic(path.join(stateDir, "gate.json"), JSON.stringify(rec) + "\n");
+  out(JSON.stringify(rec));
+}
+
+function cmdPause(args) {
+  const { opt, rest } = parseArgs(args, ["--gate"], []);
+  const stateDir = needState(rest[0]);
+  const gate = needGate(opt.gate);
+  const file = path.join(stateDir, "gate.json");
+  const cur = readJson(file);
+  const rec = (cur && cur.id === gate) ? cur : { id: gate, kind: "approve", title: "" };
+  rec.status = "paused";
+  writeAtomic(file, JSON.stringify(rec) + "\n");
+  out(JSON.stringify(rec));
+}
+
+function cmdDone(args) {
+  const { rest } = parseArgs(args, [], []);
+  const stateDir = needState(rest[0]);
+  const rec = { id: null, status: "done", closed: new Date().toISOString() };
+  writeAtomic(path.join(stateDir, "gate.json"), JSON.stringify(rec) + "\n");
+  out(JSON.stringify(rec));
+}
+
+function gateState(stateDir, wanted) {
+  const g = readJson(path.join(stateDir, "gate.json"));
+  const id = wanted || (g && typeof g.id === "string" && GATE_ID.test(g.id) ? g.id : null);
+  if (!id) return { gate: null, state: g && g.status === "done" ? "done" : "none", source: null, choice: null };
+  const resolvedPath = resolvedFile(stateDir, id);
+  if (fs.existsSync(resolvedPath)) {
+    const r = readJson(resolvedPath) || {};
+    return { gate: id, state: "resolved", source: clean(r.source, 16, true), choice: clean(r.choice, MAX_CHOICE, true) };
+  }
+  const status = g && g.id === id && g.status === "paused" ? "paused" : (g && g.id === id ? "open" : "none");
+  return { gate: id, state: status, source: null, choice: null };
+}
+
+function cmdStatus(args) {
+  const { opt, rest } = parseArgs(args, ["--gate"], []);
+  const stateDir = needState(rest[0]);
+  out(JSON.stringify(gateState(stateDir, opt.gate ? needGate(opt.gate) : null)));
+}
+
+const argv = process.argv.slice(2);
+const commands = { resolve: cmdResolve, open: cmdOpen, pause: cmdPause, done: cmdDone, status: cmdStatus };
+const USAGE = "usage: wait-event <state-dir> --gate <id> [--type decision|approve|feedback|any] [--timeout <s, max 4800>] [--follow]\n" +
+  "       wait-event resolve <state-dir> --gate <id> --choice <c> [--then plan] [--text <t>] [--source chat]\n" +
+  "           --choice at an approve gate (a mockup): approve | reject | change\n" +
+  "           --choice at the plan gate (--gate plan): approve | approve-stay | approve-build | reject\n" +
+  "           --choice at a decision gate: the key of the chosen option\n" +
+  "           the open page then shows \"Answered in the terminal\" by itself\n" +
+  "       wait-event open <state-dir> --gate <id> --kind decision|approve [--title <text>] [--then plan]\n" +
+  "           --then plan: the page offers a second button, \"... and plan the tasks\"; its event carries \"then\":\"plan\"\n" +
+  "       wait-event pause <state-dir> --gate <id> | done <state-dir> | status <state-dir> [--gate <id>]\n";
+if (argv[0] === "--help" || argv[0] === "-h") { process.stdout.write(USAGE); process.exit(0); }
+if (!argv.length) {
+  process.stderr.write(USAGE);
+  process.exit(2);
+}
+try {
+  if (Object.prototype.hasOwnProperty.call(commands, argv[0])) commands[argv[0]](argv.slice(1));
+  else cmdWait(argv);
+} catch (e) {
+  fail(e && e.message ? e.message : String(e));
+}

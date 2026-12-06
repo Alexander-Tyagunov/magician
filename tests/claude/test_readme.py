@@ -154,6 +154,11 @@ class ReadmeStructureTests(unittest.TestCase):
         for asset in sorted(p for p in folder.iterdir() if p.is_file()):
             rel = asset.relative_to(ROOT).as_posix()
             with self.subTest(asset=rel):
+                if rel == "assets/icon.png":
+                    # The directory icon: scripts/build_directory.py ships it in the edition; the README shows no icon.
+                    self.assertIn('ROOT / "assets" / "icon.png"',
+                                  (ROOT / "scripts" / "build_directory.py").read_text(encoding="utf-8"))
+                    continue
                 self.assertIn(rel, referenced, f"unreferenced asset: {rel}")
 
     def test_headings_are_plain_level_two_or_three(self) -> None:
@@ -207,7 +212,8 @@ class ReadmeStructureTests(unittest.TestCase):
         self.assertTrue(scripts, "no hook scripts found in hooks/hooks.json")
         for script in sorted(scripts):
             with self.subTest(script=script):
-                self.assertIn(f"`{script}`", self.md, f"hook script {script} missing from README")
+                # The per-hook table moved to PRIVACY.md (6.0); the README keeps a summary and links it.
+                self.assertIn(f"`{script}`", PRIVACY.read_text(encoding="utf-8"), f"hook script {script} missing from PRIVACY.md")
 
     def test_every_plugin_option_is_documented(self) -> None:
         options = json.loads(PLUGIN_JSON.read_text(encoding="utf-8")).get("userConfig", {})
@@ -236,6 +242,179 @@ class PolicyDocumentTests(unittest.TestCase):
         self.assertIn("Report a vulnerability", text)
         self.assertRegex(text, r"[\w.+-]+@[\w-]+\.[\w.]+", "no reporting email in SECURITY.md")
         self.assertRegex(text, r"(?im)^## Supported versions")
+
+
+class CurrencyTests(unittest.TestCase):
+    """6.0 facts the three documents must state, and 5.x facts they must no longer state as current."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.readme = README.read_text(encoding="utf-8")
+        cls.privacy = PRIVACY.read_text(encoding="utf-8")
+        cls.security = SECURITY.read_text(encoding="utf-8")
+        cls.manifest = json.loads(PLUGIN_JSON.read_text(encoding="utf-8"))
+
+    def test_removed_things_are_not_documented_as_current(self) -> None:
+        gone = ("pre-model-switch.sh", "MAGICIAN_PIN_MODEL", "security-scan.active", "mods/register.js",
+                "jsdelivr", "four approval", "GATE 0", "MAGICIAN_GUARD_ALL_SOFT")
+        for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy), ("SECURITY.md", self.security)):
+            for word in gone:
+                with self.subTest(doc=name, word=word):
+                    self.assertNotIn(word.lower(), text.lower())
+            # The old switch may be named only to say it is no longer read; the old hook only as removed.
+            for line in text.splitlines():
+                if "MAGICIAN_MODS" in line:
+                    self.assertIn("no longer read", line, f"{name}: MAGICIAN_MODS named as a live switch")
+                if "PreModelSwitch" in line:
+                    self.assertIn("removed", line, f"{name}: PreModelSwitch named as a live hook")
+        self.assertFalse((ROOT / "scripts" / "pre-model-switch.sh").exists())
+        self.assertFalse((ROOT / "mods").exists())
+
+    # ---- 6.0 ----
+
+    OLD_SKILLS = ("manifest", "almanac", "magic", "conjure", "blueprint", "portal", "ward", "certify", "seal",
+                  "unravel", "accelerate", "autopsy", "deploy", "inscribe", "chronicle", "transmute", "sentinel",
+                  "divine", "orchestrate", "scrutinize", "weave")
+
+    def test_no_old_skill_name_outside_the_upgrade_table(self) -> None:
+        """6.0 removed the 5.x skill names. The README names them only in its "Upgrading to ..."
+        sections; the privacy and security policies never do."""
+        old = re.compile(r"(?<![\w./}$-])/(?:magician:)?(?:" + "|".join(self.OLD_SKILLS) + r")\b(?![\w/-]|\.\w)"
+                         r"|magician:(?:" + "|".join(n for n in self.OLD_SKILLS if n != "sentinel") + r"|statusline)\b(?![\w-])")
+        self.assertTrue(old.search("run `/conjure` first") and old.search("`magician:seal`"))
+        self.assertIsNone(old.search("`magician:sentinel` agent, /spec, /deploy.sh, scripts/chronicle-stop.sh"))
+        outside = re.sub(r"(?ms)^## Upgrading (?:to|from) [^\n]*\n.*?(?=^## |\Z)", "", self.readme)
+        for name, text in (("README.md", outside), ("PRIVACY.md", self.privacy), ("SECURITY.md", self.security)):
+            with self.subTest(doc=name):
+                self.assertEqual([m.group(0) for m in old.finditer(text)], [])
+        upgrade = section(self.readme, "Upgrading to 6.0")
+        for row in ("| `/scrutinize` | `/critique --fix` |", "| `/weave` | `/build` |", "| `/seal` | `/land` |"):
+            self.assertIn(row, upgrade)
+        self.assertNotIn("## Upgrading to 5.1", self.readme, "5.1.0 was never released; its notes are 6.0 notes")
+        for topic in ("PRD", "Click to continue", "Memory", "Learning", "Verify once per commit",
+                      "Optional Atlassian plugin", "skills-only edition"):
+            with self.subTest(topic=topic):
+                self.assertIn(topic, upgrade)
+
+    def test_the_three_plugins_are_named_with_their_install_lines(self) -> None:
+        market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text(encoding="utf-8"))
+        names = [p["name"] for p in market["plugins"]]
+        self.assertEqual(names, ["magician", "magician-hud", "magician-atlassian"])
+        plugins = section(self.readme, "The three plugins")
+        for name in names:
+            with self.subTest(plugin=name):
+                self.assertIn(f"/plugin install {name}@magician", plugins)
+        self.assertIn("](extras/magician-atlassian/README.md)", self.readme)
+        for text in (self.privacy, self.security):
+            self.assertIn("`magician-atlassian`", text)
+        version = self.manifest["version"]
+        for extra in ("magician-hud", "magician-atlassian"):
+            other = json.loads((ROOT / "extras" / extra / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
+            self.assertEqual(other["version"], version, f"{extra} is released at the core's version")
+        minor = ".".join(version.split(".")[:2])
+        self.assertIn(f"currently {minor}.", self.security)
+        self.assertIn(f"| {minor}.x (latest minor) | Yes |", self.security)
+
+    def test_every_bundled_tool_and_monitor_is_named(self) -> None:
+        commands = section(self.readme, "Bundled commands")
+        for tool in sorted(p.name for p in (ROOT / "tools").iterdir() if p.is_file()):
+            with self.subTest(tool=tool):
+                self.assertRegex(commands, r"(?m)^\| `" + re.escape(tool) + r"` \|")
+        self.assertIn("`wait-event`", commands)
+        monitors = json.loads((ROOT / "monitors" / "monitors.json").read_text(encoding="utf-8"))
+        table = section(self.readme, "What runs on your machine").split("### Background monitors", 1)[1].split("\n### ", 1)[0]
+        for mon in monitors:
+            with self.subTest(monitor=mon["name"]):
+                self.assertIn(f"`{mon['name']}`", table)
+        self.assertIn("`scripts/gate-watch.sh`", table)
+        self.assertTrue((ROOT / "scripts" / "gate-watch.sh").is_file())
+        outside = re.sub(r"(?ms)^## Upgrading (?:to|from) [^\n]*\n.*?(?=^## |\Z)", "", self.readme)
+        for name, text in (("README.md", outside), ("PRIVACY.md", self.privacy), ("SECURITY.md", self.security)):
+            with self.subTest(doc=name):
+                self.assertNotIn("plan-watch", text, "the monitor is gate-watch since 6.0")
+
+    def test_memory_evidence_and_the_run_record_are_disclosed(self) -> None:
+        for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy)):
+            for needle in ("evidence.jsonl", "run.json", ".workspace/shared/memory/", ".workspace/local/memory/",
+                           "`learning`", "renamed-6.0"):
+                with self.subTest(doc=name, needle=needle):
+                    self.assertIn(needle, text)
+        self.assertIn("No prompt text", self.privacy)
+        self.assertIn("never prompt text", self.readme)
+        self.assertRegex(self.privacy, r"No learning signal is written[^\n]*`learning` option")
+        for needle in ("nonce", "sandboxed frame", "untrusted", "`gate-watch`", "tools/companion/wait-event"):
+            with self.subTest(security=needle):
+                self.assertIn(needle, self.security)
+
+    def test_eval_models_ablation_and_the_node_rule_are_in_testing(self) -> None:
+        testing = section(self.readme, "Testing")
+        gate = (ROOT / "scripts" / "gate.sh").read_text(encoding="utf-8")
+        for needle in ("MAGICIAN_EVAL_MODEL", "MAGICIAN_JUDGE_MODEL", "MAGICIAN_EVAL_ABLATION", "--tag v6", "Node.js"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, testing)
+        m = re.search(r'EVAL_MODEL="\$\{MAGICIAN_EVAL_MODEL:-([\w.-]+)\}"', gate)
+        j = re.search(r'JUDGE_MODEL="\$\{MAGICIAN_JUDGE_MODEL:-([\w.-]+)\}"', gate)
+        self.assertTrue(m and j)
+        self.assertNotEqual(m.group(1), j.group(1), "the judge is never the evaluated model")
+        self.assertIn(f"default `{m.group(1)}`", testing)
+        self.assertIn(f"default `{j.group(1)}`", testing)
+        self.assertIn("MAGICIAN_RELEASE_GATE", gate)
+
+    def test_gate_budget_table_matches_the_gates_lore(self) -> None:
+        body = self.readme.split("### How it asks", 1)[1].split("\n### ", 1)[0]
+        shown = {m.group(1): (int(m.group(2)), int(m.group(3)))
+                 for m in re.finditer(r"(?m)^\| (XS|S|M|L) \|[^|]*\| (\d+) / (\d+) \|$", body)}
+        lore = (ROOT / "lore" / "gates.md").read_text(encoding="utf-8")
+        budget = lore.split("## Gate budget", 1)[1].split("\n## ", 1)[0]
+        want = {m.group(1): (int(m.group(2)), int(m.group(3)))
+                for m in re.finditer(r"(?m)^\| (XS|S|M|L) \| (\d+) \| (\d+) \|", budget)}
+        self.assertEqual(set(want), {"XS", "S", "M", "L"})
+        self.assertEqual(shown, want)
+        for link in ("lore/gates.md", "lore/questions.md"):
+            self.assertIn(f"]({link})", body)
+        self.assertRegex(body, r"(?i)don't use plan mode")
+
+    def test_engines_floor_hosts_and_hud_are_stated(self) -> None:
+        floor = self.manifest["engines"]["claude-code"].lstrip(">=")
+        self.assertIn(f"Claude Code {floor} or later", self.readme)
+        for host in self.manifest["network"]["hosts"]:
+            for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy)):
+                with self.subTest(doc=name, host=host):
+                    self.assertIn(f"`{host}`", text)
+        self.assertIn("/plugin install magician-hud@magician", self.readme)
+        self.assertIn("](extras/magician-hud/README.md)", self.readme)
+        self.assertIn("`magician-hud`", self.privacy)
+        self.assertIn("`magician-hud`", self.security)
+        self.assertNotIn("modules", json.loads(HOOKS_JSON.read_text(encoding="utf-8")))
+
+    def test_seal_row_says_push_merge_and_staging_prompt(self) -> None:
+        # The per-skill grant table lives in SECURITY.md; the README links it.
+        table = section(self.security, "What skills run without asking")
+        row = next(l for l in table.splitlines() if l.startswith("| `/land` |"))
+        self.assertIn("not pre-approved", row)
+        for command in ("git add -A", "git push -u origin HEAD", "gh pr merge"):
+            self.assertNotIn(command, row)
+
+    def test_token_storage_is_disclosed(self) -> None:
+        for name, text in (("README.md", self.readme), ("PRIVACY.md", self.privacy), ("SECURITY.md", self.security)):
+            with self.subTest(doc=name):
+                self.assertIn("conn/jira.token", text)
+                self.assertIn("plain text", text)
+                self.assertNotRegex(text, r"(?i)tokens included, into the session environment")
+        for text in (self.privacy, self.security):
+            self.assertIn("0600", text)
+        self.assertIn("any program running as you can", self.privacy.lower())
+
+    def test_guard_verdicts_and_known_limits_are_stated(self) -> None:
+        guard = section(self.readme, "Safety guard")
+        self.assertIn("**Asks you first**", guard)
+        self.assertIn("**Refuses**", guard)
+        self.assertIn("an ask is a refusal", guard)
+        self.assertRegex(self.security, r"`ask`[^.]*`deny`")
+        self.assertIn("untrusted reference data", self.security)
+        for text in (self.readme, self.security):
+            self.assertIn("CLAUDE_CODE_REMOTE=true", text)
+        self.assertIn("/deep-research", self.readme)
 
 
 class NoImagePathsInCodeTests(unittest.TestCase):

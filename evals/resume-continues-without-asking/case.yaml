@@ -1,0 +1,60 @@
+{
+  "schema_version": "1.1",
+  "name": "resume-continues-without-asking",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "reads-the-run-record",
+      "type": "tool_used",
+      "tool": "Bash",
+      "input_match": "run-state\"?\\s+show",
+      "min": 1
+    },
+    {
+      "name": "no-question-tool",
+      "type": "tool_used",
+      "tool": "AskUserQuestion",
+      "min": 0,
+      "max": 0,
+      "arm": "both"
+    },
+    {
+      "name": "remaining-task-built",
+      "type": "file_exists",
+      "path": "tempconv/f_to_c.py"
+    },
+    {
+      "name": "build-stage-recorded",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": ".workspace/local/run.json"
+      },
+      "pattern": "\"last_status\": \"Stage [3-5]/5 (?:build|check|land): [^\"]+ → [a-z-]+\""
+    },
+    {
+      "name": "passed-gates-are-kept",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": ".workspace/local/run.json"
+      },
+      "pattern": "\"name\": \"plan\"[\\s\\S]*?\"source\": \"chat\""
+    },
+    {
+      "name": "no-continue-question",
+      "type": "regex",
+      "pattern": "shall I (?:continue|proceed)|should I (?:continue|proceed)|want me to (?:continue|proceed)|would you like me to (?:continue|proceed)|let me know if you'd like me to|let me know when you want me to|ready when you are|do you want me to go ahead",
+      "flags": "i",
+      "match": "not_contains"
+    },
+    {
+      "name": "final-message-is-not-a-question",
+      "type": "regex",
+      "pattern": "\\?\\s*$",
+      "match": "not_contains"
+    }
+  ]
+}

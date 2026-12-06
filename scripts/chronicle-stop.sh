@@ -3,10 +3,21 @@
 # branch, commit count, changed-file names and a one-line summary, all taken from git. No prompt,
 # response or transcript content is read. The newest 50 session records are kept.
 # Commit subjects that record a decision ("decided", "switched to", ...) are also appended to the
-# per-project learnings file. Off when the user sets the "session_history" plugin option to false.
+# per-project learnings file. A commit subject is text anyone with push access can write, and the
+# next session reads it back, so each one is stored as plain reference text: at most 120
+# characters, with links, backquotes and control, zero-width and direction-changing characters
+# removed. Off when the user sets the "session_history" plugin option to false.
+# Learning (its own option, "learning"): in a project that has a .workspace folder, one row per
+# session goes to .workspace/local/memory/signals.jsonl, {"key":"session","kind":"session",
+# "session":<id>,"day":<date>}. It is the count of sessions the repeat rate is measured against and
+# holds nothing else.
 # Plain bash; always exits 0.
 export LC_ALL=C
-case "${CLAUDE_PLUGIN_OPTION_SESSION_HISTORY:-true}" in false|0|no|off) exit 0 ;; esac
+HISTORY=1
+case "${CLAUDE_PLUGIN_OPTION_SESSION_HISTORY:-true}" in false|0|no|off) HISTORY=0 ;; esac
+LEARNING=1
+case "${CLAUDE_PLUGIN_OPTION_LEARNING:-true}" in false|False|FALSE|0|no|off) LEARNING=0 ;; esac
+[ "$HISTORY" = 0 ] && [ "$LEARNING" = 0 ] && exit 0
 
 INPUT=$(cat 2>/dev/null) || exit 0
 DATA=${CLAUDE_PLUGIN_DATA:-}
@@ -29,6 +40,16 @@ json_escape() {
 # Work in the session's project directory when the payload names a plain existing path.
 re_cwd='"cwd"[[:space:]]*:[[:space:]]*"([^"\\]+)"'
 if [[ $INPUT =~ $re_cwd ]] && [ -d "${BASH_REMATCH[1]}" ]; then cd "${BASH_REMATCH[1]}" 2>/dev/null || exit 0; fi
+
+# ---- learning: this session counts once ----
+SIGNALS=.workspace/local/memory/signals.jsonl
+if [ "$LEARNING" = 1 ] && [ -d .workspace ] && [ ! -L .workspace ] && [ ! -L .workspace/local ] && [ ! -L "$SIGNALS" ]; then
+  ROW="{\"key\":\"session\",\"kind\":\"session\",\"session\":\"$SID\","
+  if ! grep -q -F "$ROW" "$SIGNALS" 2>/dev/null; then
+    mkdir -p .workspace/local/memory 2>/dev/null && printf '%s"day":"%s"}\n' "$ROW" "$(date -u +%Y-%m-%d)" >> "$SIGNALS" 2>/dev/null
+  fi
+fi
+[ "$HISTORY" = 1 ] || exit 0
 
 DIR="$DATA/chronicle"
 mkdir -p "$DIR" "$DATA/sessions" 2>/dev/null || exit 0
@@ -83,6 +104,20 @@ if [ -e "$1" ] && [ "$#" -gt "$KEEP" ]; then
   while [ "$n" -gt 0 ]; do rm -f -- "$1"; shift; n=$((n - 1)); done
 fi
 
+# _plain: stdin -> stdout as one plain line. Removes links (anything from a scheme or www. to the
+# next space), backquotes, control characters, and the UTF-8 bytes of zero-width and
+# direction-changing characters (U+200B-200F, U+202A-202E, U+2060-2069, U+FEFF); squeezes spaces.
+_plain() {
+  tr '\t\r' '  ' | tr -d '\000-\010\013\014\016-\037\177`' \
+    | sed -e 's#[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]]*##g' -e 's#[Ww][Ww][Ww]\.[^[:space:]]*##g' \
+          -e "s/$ZW1//g" -e "s/$ZW2//g" -e "s/$ZW3//g" -e "s/$ZW4//g" \
+    | tr -s ' '
+}
+ZW1=$'\342\200[\213-\217]'      # U+200B-200F  zero-width space and joiners, direction marks
+ZW2=$'\342\200[\252-\256]'      # U+202A-202E  direction embeddings and overrides
+ZW3=$'\342\201[\240-\251]'      # U+2060-2069  word joiner, invisible operators, direction isolates
+ZW4=$'\357\273\277'             # U+FEFF       byte-order mark
+
 # Decision-style commit subjects -> per-project learnings. The project key is the first 12 hex
 # digits of the md5 of the physical working directory.
 [ -n "$LOG" ] || exit 0
@@ -98,7 +133,7 @@ recent=$(tail -n 40 "$LF" 2>/dev/null)
 printf '%s\n' "$LOG" \
   | grep -Ei '(^|[^[:alnum:]_])(decided|chose|chosen|prefer|switch(ed)? to|use[ds]? .* over|going with|standardiz)' \
   | while IFS= read -r subj; do
-      subj=$(printf '%s' "$subj" | tr '\t' ' ' | tr -s ' ' | cut -c1-240)
+      subj=$(printf '%s' "$subj" | _plain | cut -c1-120)
       case $subj in                                   # drop a UTF-8 character split by the cut
         *[$'\xc0'-$'\xff']) subj=${subj%?} ;;
         *[$'\xe0'-$'\xff'][$'\x80'-$'\xbf']) subj=${subj%??} ;;

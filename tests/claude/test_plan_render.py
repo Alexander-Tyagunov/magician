@@ -1,11 +1,11 @@
 """tools/plan-render — plan.json in, plan.md + plan.html out, deterministically and offline.
 
-`/blueprint` writes plan.json once; `plan-render` validates it and renders the two documents every
+`/breakdown` writes plan.json once; `plan-render` validates it and renders the two documents every
 consumer reads. These tests pin the contract:
   * `check` accepts the valid fixtures (and the skill's worked example) and refuses each invalid
     case in fixtures/plans/invalid-cases.json with exit 2 and one line naming the rule it broke;
   * `md` and `html` are byte-identical to the snapshots in fixtures/plans/ (same JSON ⇒ same bytes,
-    no timestamps), the Task blocks keep the legacy shape /orchestrate parses, and the trailer
+    no timestamps), the Task blocks keep the legacy shape /build parses, and the trailer
     carries the version and the sha256 of the canonical JSON;
   * the page inlines the plan with `</` escaped, carries the CSP, references nothing remote, and
     pre-renders the plan document (Markdown subset + wave-graph SVG) without a runtime library;
@@ -19,7 +19,10 @@ consumer reads. These tests pin the contract:
     omitted, no Date.now()/Math.random()/new Date()/import() outside strings, `node --check` clean;
   * `all` writes plan.md, plan.html, plan.workflow.js and history/plan.v<n>.json next to the json,
     refuses an invalid plan without writing, and refuses a version older than the newest history
-    snapshot.
+    snapshot;
+  * schema `magician.plan/2` (6.0.0) is accepted next to `/1`: the `/2` fixture renders to its own
+    snapshot with `Covers:` lines, the coverage table and a `/2` trailer, while every `/1` snapshot
+    above stays byte-identical. The coverage rules themselves are pinned in test_prd_coverage.py.
 """
 from __future__ import annotations
 
@@ -41,7 +44,10 @@ TOOL = ROOT / "tools" / "plan-render"
 FIX = ROOT / "tests" / "claude" / "fixtures" / "plans"
 VALID = FIX / "valid.json"
 ONE_WAVE = FIX / "one-wave.json"
-EXAMPLE = ROOT / "skills" / "blueprint" / "references" / "plan-example.json"
+EXAMPLE = ROOT / "skills" / "breakdown" / "references" / "plan-example.json"
+V2 = FIX / "v2.json"                 # schema magician.plan/2; its spec is v2-spec.md, next to it
+V2_MD = FIX / "v2.md"
+SPEC_FORMAT = ROOT / "skills" / "spec" / "references" / "spec-format.md"
 
 # One file holds every invalid case: {"<name>": {"expect": "<substring every violation line for it must
 # contain>", and exactly one of "patch": [{"path": [key|index, …], "set": value} | {"path": …, "delete":
@@ -50,7 +56,24 @@ EXAMPLE = ROOT / "skills" / "blueprint" / "references" / "plan-example.json"
 # to a temp plan.json and checked as is. Patches keep the file small (29 whole plans would be ~790 KB,
 # over the gate's 256 KiB per-file limit) and make each case's single mutation readable.
 INVALID_CASES = FIX / "invalid-cases.json"
-CASES = json.loads(INVALID_CASES.read_text(encoding="utf-8"))
+# The tracked fixture holds no secret-shaped literal (secret scanners block the release on them).
+# The two cases that need one carry a placeholder; the value is assembled here, at test time, from
+# parts that are not key-shaped on their own.
+SECRET_SHAPED = {
+    "@@AWS_ACCESS_KEY@@": "AK" + "IA" + "ABCDEFGH" + "IJKLMNOP",
+    "@@GITHUB_TOKEN@@": "gh" + "p_" + "A1b2C3d4" * 5 + "x",
+}
+
+
+def load_cases() -> dict:
+    text = INVALID_CASES.read_text(encoding="utf-8")
+    for placeholder, value in SECRET_SHAPED.items():
+        assert text.count(placeholder) == 1, placeholder
+        text = text.replace(placeholder, value)
+    return json.loads(text)
+
+
+CASES = load_cases()
 INVALID = {name: case["expect"] for name, case in CASES.items()}
 CASE_FORMS = ("patch", "plan", "raw")
 BAD_TYPES_LINES = ("research: must be a list of strings", "context.stack: must be a list of strings",
@@ -110,12 +133,41 @@ def page_without_plan_content(html: str) -> str:
 
 class CheckTests(unittest.TestCase):
     def test_valid_fixtures_and_the_skills_example_pass(self) -> None:
-        for path in (VALID, ONE_WAVE, EXAMPLE):
+        for path in (VALID, ONE_WAVE, V2):
             with self.subTest(plan=path.name):
                 p = run("check", str(path))
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
                 self.assertTrue(p.stdout.startswith("ok: "), p.stdout)
                 self.assertEqual(p.stderr, "", "a consistent plan must not warn")
+        # The skill's example is a /2 plan: it is checked against the spec it cites, which is the
+        # worked Design brief in the spec format. Without that spec it still passes, with one warning.
+        brief = SPEC_FORMAT.read_text(encoding="utf-8").split("### Example", 1)[1] \
+            .split("```markdown\n", 1)[1].split("\n```", 1)[0] + "\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            spec = Path(tmp) / load(EXAMPLE)["spec"]
+            spec.parent.mkdir(parents=True)
+            spec.write_text(brief, encoding="utf-8")
+            plan = Path(tmp) / "plan.json"
+            shutil.copy(EXAMPLE, plan)
+            p = run("check", str(plan), cwd=Path(tmp))
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertTrue(p.stdout.startswith("ok: "), p.stdout)
+            self.assertEqual(p.stderr, "", "a consistent plan must not warn")
+        p = run("check", str(EXAMPLE))
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertEqual(len(p.stderr.splitlines()), 1, p.stderr)
+        self.assertIn("warning: spec: ", p.stderr)
+        self.assertIn("was not found", p.stderr)
+
+    def test_both_schemas_are_accepted_and_named(self) -> None:
+        self.assertIn("is a valid magician.plan/1 plan", run("check", str(VALID)).stdout)
+        self.assertIn("is a valid magician.plan/2 plan", run("check", str(V2)).stdout)
+        self.assertEqual(load(EXAMPLE)["schema"], "magician.plan/2", "the skill teaches the current schema")
+        plan = load(VALID)
+        plan["schema"] = "magician.plan/2"       # a /1 plan relabelled: its change steps cover nothing
+        p = check_json(plan)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("step T1: a change step must cover at least one requirement", p.stdout)
 
     def test_every_invalid_fixture_fails_with_the_rule_it_broke(self) -> None:
         self.assertGreaterEqual(len(INVALID), 25)
@@ -340,6 +392,65 @@ class MdTests(unittest.TestCase):
         self.assertRegex(md, r"<!-- magician\.plan/1 v1 sha256:[0-9a-f]{64} -->\n$")
 
 
+class SchemaTwoTests(unittest.TestCase):
+    """magician.plan/2: the trace fields show in every rendering; nothing else about the output moves."""
+
+    def test_md_snapshot_is_byte_identical_with_covers_table_and_trailer(self) -> None:
+        p = run("md", str(V2))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(p.stdout, V2_MD.read_text(encoding="utf-8"),
+                         "v2.md is stale: regenerate with `plan-render md v2.json -o v2.md` and review the diff")
+        self.assertEqual(run("md", str(V2)).stdout, p.stdout, "same JSON, same bytes")
+        plan = load(V2)
+        for s in plan["steps"]:
+            with self.subTest(step=s["id"]):
+                self.assertIn(f"\nCovers: {', '.join(s['covers']) or '—'}\n", p.stdout)
+        self.assertIn("\n## Requirement coverage\n", p.stdout)
+        canonical = json.dumps(plan, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        import hashlib
+        self.assertTrue(p.stdout.endswith(f"<!-- magician.plan/2 v1 sha256:{hashlib.sha256(canonical).hexdigest()} -->\n"))
+
+    def test_md_does_not_depend_on_the_spec_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "plan.json"
+            shutil.copy(V2, plan)
+            p = run("md", str(plan), cwd=Path(tmp))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertIn("warning: spec: 'v2-spec.md' was not found", p.stderr)
+            self.assertEqual(p.stdout, V2_MD.read_text(encoding="utf-8"))
+
+    def test_task_blocks_keep_the_legacy_shape_with_one_more_line(self) -> None:
+        md = V2_MD.read_text(encoding="utf-8")
+        blocks = re.split(r"(?m)^### Task ", md.split("\n## Tasks\n", 1)[1].split("\n## Requirement coverage", 1)[0])[1:]
+        self.assertEqual(len(blocks), 4)
+        for n, block in enumerate(blocks, 1):
+            with self.subTest(task=n):
+                self.assertRegex(block, rf"^{n}: .+ \(T{n}\)\nParallel: (YES|NO)[^\n]*\nCovers: [^\n]+\n\nWave: ")
+                self.assertRegex(block, r"(?m)^\*\*Files:\*\*\n- Create: .+\n- Modify: .+\n- Test: .+$")
+                self.assertRegex(block, r"(?m)^- \[ \] Write failing test: .+$")
+
+    def test_html_is_deterministic_and_carries_the_coverage_table(self) -> None:
+        a = run("html", str(V2), "--transport", "static")
+        self.assertEqual(a.returncode, 0, a.stderr)
+        self.assertEqual(run("html", str(V2), "--transport", "static").stdout, a.stdout)
+        self.assertNotRegex(a.stdout, r"@@[A-Z_]+@@")
+        self.assertIn('data-chart="requirement_coverage"', a.stdout)
+        self.assertIn("h+=block('',chart('requirement_coverage'));", a.stdout)
+        inlined = json.loads(re.search(r'<script type="application/json" id="plan">(.*?)</script>', a.stdout, re.S)
+                             .group(1).replace("<\\/", "</"))
+        self.assertEqual(inlined, load(V2))
+
+    def test_all_renders_a_v2_plan_next_to_its_spec(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("v2.json", "v2-spec.md"):
+                shutil.copy(FIX / name, Path(tmp) / name)
+            p = run("all", str(Path(tmp) / "v2.json"), cwd=Path(tmp))
+            self.assertEqual((p.returncode, p.stderr), (0, ""), p.stdout)
+            self.assertEqual((Path(tmp) / "plan.md").read_text(encoding="utf-8"), V2_MD.read_text(encoding="utf-8"))
+            self.assertEqual((Path(tmp) / "v2.json").read_bytes(), V2.read_bytes(), "a stamped plan is not rewritten")
+            self.assertTrue((Path(tmp) / "plan.workflow.js").is_file() and (Path(tmp) / "history" / "plan.v1.json").is_file())
+
+
 class HtmlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
@@ -400,13 +511,13 @@ class HtmlTests(unittest.TestCase):
         self.assertIn("window.__MAGICIAN_LIVE", self.html)
         for route in ("liveUrl('events')", "liveUrl('state')", "liveUrl('events-stream')", "liveUrl('plan.json')"):
             self.assertIn(route, self.html, f"companion route {route} (tools/companion/PROTOCOL.md)")
-        self.assertIn("Static — this page cannot reach the session; reply in chat", self.html)
+        self.assertIn("Static: this page cannot reach the session. Reply in chat", self.html)
         self.assertNotIn("Math.random", self.html, "no simulated Claude replies")
         self.assertIn("This page is static: the reason is copied as a chat line `plan: rejected — <reason>` for you to paste; nothing is archived from here.", self.html)
-        self.assertIn('<span class="chip" id="tally" aria-live="polite">', self.html)
+        self.assertIn('<span id="tally" aria-live="polite">', self.html, "the tally is plain text in the header sentence")
         self.assertIn("function nextPlayable", self.html, "Play skips deferred steps")
         self.assertIn('<dt><span class="kbd">?</span></dt><dd>This help</dd>', self.html)
-        self.assertIn('<h2 aria-live="polite">', self.html)
+        self.assertIn("'<h2'+(live?' aria-live=\"polite\"':'')+'>'", self.html, "the step title is announced on the live card only")
         self.assertIn("function trap(e)", self.html, "dialogs trap focus")
 
     def test_transport_flag(self) -> None:
@@ -443,7 +554,7 @@ class HtmlTests(unittest.TestCase):
         self.assertIn("function stepDiff(a,b)", self.html)
         self.assertIn("Object.keys(Object.assign({},fa,fb)).sort()", self.html, "same flattening + sorted order as `plan-render diff`")
         self.assertIn('data-badge="version"', self.html)
-        self.assertIn("What changed (v", self.html)
+        self.assertIn("What changed from v", self.html)
         self.assertIn("s.review.status='changed'", self.html)
         # stale events dropped with a notice; state.hint/notice/messages land in the transcript
         self.assertIn("Ignored a stale ", self.html)
@@ -475,7 +586,11 @@ class HtmlTests(unittest.TestCase):
                          "no secrets go to the database")
 
     def test_theme_option(self) -> None:
-        self.assertIn('<html lang="en" data-theme="light" data-theme-mode="auto"', self.html)
+        # auto: data-theme matches neither override, so the tokens follow prefers-color-scheme without script
+        self.assertIn('<html lang="en" data-theme="auto" data-theme-mode="auto"', self.html)
+        self.assertIn('@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){', self.html)
+        self.assertIn(':root[data-theme="dark"]{', self.html)
+        self.assertIn('<option value="auto">Follow the system</option>', self.html, "the override lives in the help panel")
         self.assertIn('data-theme="dark" data-theme-mode="dark"', run("html", str(VALID), "--theme", "dark").stdout)
         self.assertIn('data-theme="light" data-theme-mode="light"', run("html", str(VALID), "--theme", "light").stdout)
         p = run("html", str(VALID), "--theme", "sepia")
@@ -488,8 +603,11 @@ class HtmlTests(unittest.TestCase):
                 layers.append(c["layer"])
         self.assertEqual(layers, ["skills", "tools", "docs", "lore", "tests"])
         self.assertNotIn("layer-skills", self.html, "no hard-coded layer names in the template")
-        for i in range(1, 7):
-            self.assertIn(f"--l-{i}:", self.html)
+        # lanes carry no fill: a hairline and a text label per layer, no per-layer colour tokens
+        self.assertNotRegex(self.html, r"--l-\d")
+        self.assertIn("'<line class=\"band\"", self.html)
+        self.assertIn("'<text class=\"bandlabel\"", self.html)
+        self.assertNotIn('<rect class="band"', self.html)
 
     def test_charts_render_only_where_data_exists(self) -> None:
         def charts(html: str) -> list[str]:
@@ -511,11 +629,29 @@ class HtmlTests(unittest.TestCase):
         block = re.search(r'<div id="charts" aria-hidden="true">(.*?)</div>\n<template', self.html, re.S).group(1)
         charts = re.findall(r'<div class="chart" data-chart="[^"]+">(.*?)</table></div>', block, re.S)
         self.assertEqual(len(charts), block.count('<div class="chart"'))
+        drawn = 0
         for c in charts:
+            if c.startswith('<table class="facts">'):
+                # fewer than four values: a visible table with a caption, never a chart
+                self.assertNotIn("<svg", c)
+                self.assertIn('<caption class="label">', c)
+                self.assertLess(c.count("<tr>"), 4)
+                continue
+            drawn += 1
             self.assertEqual(c.count("<svg"), 1)
             self.assertIn("<title id=", c)
             self.assertIn("<desc id=", c)
             self.assertIn('</svg><table class="sr"><caption>', c)
+        self.assertGreaterEqual(drawn, 2)
+
+    def test_small_series_are_tables_not_charts(self) -> None:
+        block = re.search(r'<div id="charts" aria-hidden="true">(.*?)</div>\n<template', self.html, re.S).group(1)
+        two = re.search(r'<div class="chart" data-chart="parallel_vs_sequential">(.*?)</div>', block, re.S).group(1)
+        self.assertTrue(two.startswith('<table class="facts"><caption class="label">Parallel vs sequential</caption>'))
+        self.assertEqual(two.count('<th scope="row">'), 2)
+        for svg in re.findall(r"<svg\b.*?</svg>", block, re.S):
+            marks = len(re.findall(r'<rect class="bar|<circle class="dot"|<rect class="task|<path d="M', svg))
+            self.assertGreaterEqual(marks, 4, "a drawn chart has at least four data points")
 
     def test_mermaid_flag_falls_back_without_mmdc(self) -> None:
         env = dict(os.environ, PATH="/nonexistent")
@@ -756,7 +892,7 @@ class CliTests(unittest.TestCase):
     def test_help_and_usage(self) -> None:
         p = run("--help")
         self.assertEqual(p.returncode, 0)
-        for cmd in ("check", "md", "html", "workflow", "diff", "all"):
+        for cmd in ("check", "stamp", "md", "html", "workflow", "diff", "all"):
             self.assertIn(f"plan-render {cmd} ", p.stdout)
         self.assertIn("--theme light|dark|auto", p.stdout)
         self.assertIn("--transport auto|local|artifact|static", p.stdout)

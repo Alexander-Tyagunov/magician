@@ -25,7 +25,7 @@ A good story is clear, concise, and testable:
 - **Acceptance Criteria** — Gherkin scenarios, each independently testable.
 - **Definition of Done** — measurable exit criteria (tests passing, coverage, edge cases, docs).
 - **Dependencies** — `Depends on: <KEY>`.
-- **INVEST** — Independent, Negotiable, Valuable, Estimable, Small, Testable. If you can't write the AC, the story isn't ready — clarify first (and use `/magic` if it needs research).
+- **INVEST** — Independent, Negotiable, Valuable, Estimable, Small, Testable. If you can't write the AC, the story isn't ready — clarify first (and use `/research` if it needs research).
 
 ## Acceptance criteria — Gherkin
 

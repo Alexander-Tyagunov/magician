@@ -1,0 +1,297 @@
+{
+ "schema": "magician.plan/2",
+ "feature": "csv-stream",
+ "title": "CSV stream for report rows",
+ "version": 1,
+ "status": "in_review",
+ "spec": "v2-spec.md",
+ "spec_sha256": "798076f4dd4969e089b49cf24a776d7242a81466353b4fe17a68bdf0b61ab6c3",
+ "spec_lines": {"R1": "09548f65ec52", "R1.1": "59407ce83491", "R1.2": "2bdf1bec9e8f", "R2": "a48aed1091e3", "R2.1": "f37ac56cc624", "R3": "bb8de9e7b397", "R3.1": "a153b6299ecf", "R4": "998958215474", "R5": "8e1e41bb98df", "R5.1": "b39eee7e1cea"},
+ "constraints": [
+  "Node 20+",
+  "No new runtime dependencies",
+  "Exports must not hold more than 1,000 rows in memory at once"
+ ],
+ "deferred_requirements": [
+  {
+   "id": "R5",
+   "reason": "no user asked for Excel yet; revisit after the export ships"
+  }
+ ],
+ "context": {
+  "summary": "The reports service reads rows through one query. This plan adds a CSV formatter, a paged query and the stream that joins them.",
+  "stack": [
+   "node",
+   "postgres"
+  ],
+  "archetype": "api",
+  "components": [
+   {
+    "id": "report-query",
+    "label": "Report query",
+    "layer": "logic",
+    "exists": true
+   },
+   {
+    "id": "csv-stream",
+    "label": "CSV streamer",
+    "layer": "logic",
+    "exists": false
+   },
+   {
+    "id": "reports-table",
+    "label": "reports table",
+    "layer": "data",
+    "exists": true
+   },
+   {
+    "id": "reports-tests",
+    "label": "Reports tests",
+    "layer": "tests",
+    "exists": true
+   }
+  ],
+  "edges": [
+   {
+    "from": "csv-stream",
+    "to": "report-query"
+   },
+   {
+    "from": "report-query",
+    "to": "reports-table"
+   }
+  ]
+ },
+ "waves": [
+  {
+   "id": "W1",
+   "title": "Foundations",
+   "steps": [
+    "T1",
+    "T2"
+   ]
+  },
+  {
+   "id": "W2",
+   "title": "Stream and verify",
+   "steps": [
+    "T3",
+    "T4"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "id": "T1",
+   "wave": "W1",
+   "kind": "change",
+   "layer": "logic",
+   "title": "CSV row formatter",
+   "intent": "A pure function that turns one report row into one RFC 4180 CSV line: quotes fields containing commas, quotes or newlines, doubles inner quotes, and renders null as an empty field. Everything downstream streams through it, so it is proven first and alone.",
+   "parallel": true,
+   "depends_on": [],
+   "covers": [
+    "R1.1",
+    "R1.2"
+   ],
+   "files": {
+    "create": [
+     "src/reports/csv/format.ts"
+    ],
+    "modify": [],
+    "test": [
+     "tests/reports/csv/format.test.ts"
+    ]
+   },
+   "touches": [
+    "csv-stream"
+   ],
+   "red": {
+    "test": "tests/reports/csv/format.test.ts::quotes_fields_with_commas_and_quotes",
+    "code": "import { formatRow } from '../../../src/reports/csv/format';\n\ntest('quotes_fields_with_commas_and_quotes', () => {\n  expect(formatRow(['a,b', 'say \"hi\"', null, 3])).toBe('\"a,b\",\"say \"\"hi\"\"\",,3');\n});",
+    "run": "npm test -- format"
+   },
+   "green": {
+    "sketch": "export function formatRow(fields: unknown[]): string {\n  return fields.map(f => f == null ? '' : /[\",\\n]/.test(String(f)) ? '\"' + String(f).replace(/\"/g, '\"\"') + '\"' : String(f)).join(',');\n}",
+    "run": "npm test -- format"
+   },
+   "verify": [
+    "npm test -- format",
+    "npm run lint"
+   ],
+   "risk": {
+    "level": "low",
+    "note": ""
+   },
+   "effort": {
+    "minutes": 20
+   },
+   "review": {
+    "status": "pending",
+    "note": "",
+    "edited_text": ""
+   }
+  },
+  {
+   "id": "T2",
+   "wave": "W1",
+   "kind": "change",
+   "layer": "data",
+   "title": "Cursor-paged report query",
+   "intent": "Add a query that yields report rows for a filter in pages of at most 1,000, ordered by id, so the exporter can stream without loading the whole result. Reuses the existing filter-to-SQL builder.",
+   "parallel": true,
+   "depends_on": [],
+   "covers": [
+    "R2"
+   ],
+   "files": {
+    "create": [],
+    "modify": [
+     "src/reports/query.ts"
+    ],
+    "test": [
+     "tests/reports/query.pages.test.ts"
+    ]
+   },
+   "touches": [
+    "report-query",
+    "reports-table"
+   ],
+   "red": {
+    "test": "tests/reports/query.pages.test.ts::yields_pages_of_at_most_1000_rows",
+    "code": "import { pagedReportRows } from '../../src/reports/query';\n\ntest('yields_pages_of_at_most_1000_rows', async () => {\n  await seedReports(2500);\n  const sizes: number[] = [];\n  for await (const page of pagedReportRows({ status: 'open' })) sizes.push(page.length);\n  expect(sizes).toEqual([1000, 1000, 500]);\n});",
+    "run": "npm test -- query.pages"
+   },
+   "green": {
+    "sketch": "export async function* pagedReportRows(filter: ReportFilter) {\n  let after = 0;\n  for (;;) {\n    const rows = await db.query(buildSql(filter, { afterId: after, limit: 1000 }));\n    if (rows.length === 0) return;\n    yield rows;\n    after = rows[rows.length - 1].id;\n  }\n}",
+    "run": "npm test -- query.pages"
+   },
+   "verify": [
+    "npm test -- query.pages",
+    "npm run typecheck"
+   ],
+   "risk": {
+    "level": "medium",
+    "note": "ordering by id must match the index the page already uses or large exports slow down"
+   },
+   "effort": {
+    "minutes": 20
+   },
+   "diff_sketch": "--- src/reports/query.ts\n+++ src/reports/query.ts\n+export async function* pagedReportRows(filter: ReportFilter) {\n+  let after = 0;\n+  for (;;) {\n+    const rows = await db.query(buildSql(filter, { afterId: after, limit: 1000 }));\n+    if (rows.length === 0) return;\n+    yield rows;\n+    after = rows[rows.length - 1].id;\n+  }\n+}",
+   "review": {
+    "status": "pending",
+    "note": "",
+    "edited_text": ""
+   }
+  },
+  {
+   "id": "T3",
+   "wave": "W2",
+   "kind": "change",
+   "layer": "logic",
+   "title": "CSV stream",
+   "intent": "Compose the formatter and the paged query into a readable stream: header line first, then one formatted line per row, page by page. Memory stays bounded by one page, which is the constraint the spec sets.",
+   "parallel": false,
+   "depends_on": [
+    "T1",
+    "T2"
+   ],
+   "covers": [
+    "R1",
+    "R2.1",
+    "R3.1"
+   ],
+   "files": {
+    "create": [
+     "src/reports/csv/stream.ts"
+    ],
+    "modify": [],
+    "test": [
+     "tests/reports/csv/stream.test.ts"
+    ]
+   },
+   "touches": [
+    "csv-stream",
+    "report-query"
+   ],
+   "red": {
+    "test": "tests/reports/csv/stream.test.ts::streams_header_then_all_rows",
+    "code": "import { csvStream } from '../../../src/reports/csv/stream';\n\ntest('streams_header_then_all_rows', async () => {\n  await seedReports(2500);\n  const lines = (await collect(csvStream({ status: 'open' }))).split('\\n');\n  expect(lines[0]).toBe('id,title,status,created_at');\n  expect(lines.length).toBe(2501);\n});",
+    "run": "npm test -- stream"
+   },
+   "green": {
+    "sketch": "export function csvStream(filter: ReportFilter): Readable {\n  return Readable.from((async function* () {\n    yield formatRow(COLUMNS) + '\\n';\n    for await (const page of pagedReportRows(filter)) for (const row of page) yield formatRow(COLUMNS.map(c => row[c])) + '\\n';\n  })());\n}",
+    "run": "npm test -- stream"
+   },
+   "verify": [
+    "npm test -- stream",
+    "npm run lint"
+   ],
+   "risk": {
+    "level": "medium",
+    "note": "backpressure: Readable.from honours it, a hand-rolled push stream would not"
+   },
+   "effort": {
+    "minutes": 25
+   },
+   "diff_sketch": "- buffer all rows, then join\n+ Readable.from(async generator): header, then one line per row, one page in memory",
+   "review": {
+    "status": "pending",
+    "note": "",
+    "edited_text": ""
+   }
+  },
+  {
+   "id": "T4",
+   "wave": "W2",
+   "kind": "verify",
+   "layer": "tests",
+   "title": "Full verification",
+   "intent": "Run the whole suite, the type-check, lint and the build, and prove the memory constraint end to end with a 50,000-row export under the test harness's heap limit.",
+   "parallel": false,
+   "depends_on": [
+    "T3"
+   ],
+   "covers": [],
+   "files": {
+    "create": [
+     "tests/reports/csv/export.memory.test.ts"
+    ],
+    "modify": [],
+    "test": [
+     "tests/reports/csv/export.memory.test.ts"
+    ]
+   },
+   "touches": [
+    "reports-tests"
+   ],
+   "red": {
+    "test": "tests/reports/csv/export.memory.test.ts::fifty_thousand_rows_stay_under_64mb_heap",
+    "code": "test('fifty_thousand_rows_stay_under_64mb_heap', async () => {\n  await seedReports(50000);\n  const before = process.memoryUsage().heapUsed;\n  await drain(csvStream({}));\n  expect(process.memoryUsage().heapUsed - before).toBeLessThan(64 * 1024 * 1024);\n});",
+    "run": "npm test -- export.memory"
+   },
+   "green": {
+    "sketch": "No production change expected; if the test fails, the page size in T2 or the generator in T3 is the fix.",
+    "run": "npm test -- export.memory"
+   },
+   "verify": [
+    "npm test",
+    "npm run typecheck",
+    "npm run lint",
+    "npm run build"
+   ],
+   "risk": {
+    "level": "low",
+    "note": ""
+   },
+   "effort": {
+    "minutes": 20
+   },
+   "review": {
+    "status": "pending",
+    "note": "",
+    "edited_text": ""
+   }
+  }
+ ]
+}

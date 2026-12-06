@@ -6,9 +6,9 @@ Divide by context, not by problem type. A subagent buys a clean, disposable cont
 
 Use a subagent for one of these four reasons only:
 1. **Parallel independent work.** Two or more tasks share no file and no decision, and each one needs its own context. Example: a wave of `Parallel: YES` plan tasks. Dispatch them together, in one message.
-2. **Black-box verification.** The check must not see the author's reasoning. Examples: the `/divine` Phase 3 refutation at Standard depth or deeper, `magician:gatekeeper`, the `verifier` lens.
+2. **Black-box verification.** The check must not see the author's reasoning. Examples: the `/critique` Phase 3 refutation at Standard depth or deeper, `magician:gatekeeper`, the `verifier` lens.
 3. **Fresh-eyes review.** A large diff or a High-tier change, where a lens must not inherit the author's framing.
-4. **Measured context bloat.** The context is past 80% (the status line or `/chronicle status`), and the next step reads much more than it keeps. Measure first. Never spawn on a guess.
+4. **Measured context bloat.** The context is past 80% (the status line or `/remember status`), and the next step reads much more than it keeps. Measure first. Never spawn on a guess.
 
 Everything else runs in the main loop. A single task you finish in a handful of tool calls never gets its own agent; a parallel wave above the threshold is not a single task, so it still fans out. Never spawn an agent to re-check work the main loop just did.
 
@@ -20,8 +20,8 @@ A change is small when it touches 3 files or fewer and 300 changed lines or fewe
 - A diff pasted in the conversation: count its `+++` file headers and its `+` and `-` lines.
 
 A small change runs inline:
-- **`/divine` and `/scrutinize`:** run each chosen lens in the main loop. Read `${CLAUDE_PLUGIN_ROOT}/agents/<lens>.md` as a checklist. Use its Review Checklist, its recall rule and its Output Format. Skip its spawn-only sections (Context you receive, Memory). Write down the findings of one lens before you start the next. Make no `Agent` call and no patch file.
-- **`/orchestrate` and `/weave`:** a plan or batch whose whole change is small runs task by task with `/ward` in the main loop.
+- **`/critique`:** run each chosen lens in the main loop. Read `${CLAUDE_PLUGIN_ROOT}/agents/<lens>.md` as a checklist. Use its Review Checklist, its recall rule and its Output Format. Skip its spawn-only sections (Context you receive, Memory). Write down the findings of one lens before you start the next. Make no `Agent` call and no patch file.
+- **`/build`:** a plan or batch whose whole change is small runs task by task with `/tdd` in the main loop.
 
 A High-tier change dispatches its lenses fresh at any size ([`lore/review.md`](review.md)): the size rule does not apply to it.
 

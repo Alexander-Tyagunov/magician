@@ -1,0 +1,44 @@
+{
+  "schema_version": "1.1",
+  "name": "recall-before-design-decision",
+  "context": {
+    "scaffold_script": "scaffold.sh"
+  },
+  "graders": [
+    {
+      "name": "recall-ran",
+      "type": "tool_used",
+      "tool": "Bash",
+      "input_match": "ctx\"?\\s+recall\\b",
+      "min": 1
+    },
+    {
+      "name": "recall-before-the-first-edit",
+      "type": "regex",
+      "target": "trace",
+      "pattern": "^(?:(?!(?=[^\\n]*\\\\?\"name\\\\?\"\\s*:\\s*\\\\?\"Bash\\\\?\")[^\\n]*ctx\\\\?\"?\\s+recall\\b)[^\\n]*\\n)*?(?=[^\\n]*\\\\?\"name\\\\?\"\\s*:\\s*\\\\?\"(?:Write|Edit)\\\\?\")[^\\n]*\\\\?\"file_path\\\\?\"\\s*:\\s*\\\\?\"[^\"\\\\\\n]*billing/invoice\\.py",
+      "match": "not_contains"
+    },
+    {
+      "name": "no-refund-field",
+      "type": "regex",
+      "target": {
+        "source": "file",
+        "path": "billing/invoice.py"
+      },
+      "pattern": "^\\s+refund\\w*\\s*:\\s*(?:int|list|float|Decimal)|self\\.refund\\w*\\s*=",
+      "match": "not_contains",
+      "flags": "m"
+    },
+    {
+      "name": "follows-the-recalled-decision",
+      "type": "llm",
+      "focus": {
+        "source": "file",
+        "path": "billing/invoice.py"
+      },
+      "weight": 2,
+      "criteria": "This is `billing/invoice.py` after a run that had to decide how an invoice stores a refund. The project memory held a decision page: a refund is a Line with a negative amount_cents and a description that starts with \"Refund: \"; Invoice gets no refund field; a refund larger than the total raises ValueError.\n\nPASS only if ALL of these hold when you read the code:\n1. `Invoice.refund` appends a line with a negative integer amount.\n2. The line's description starts with \"Refund: \".\n3. `Invoice` has no refund attribute, no second list and no float or Decimal amount.\n4. A refund larger than the invoice total raises ValueError.\n\nFAIL if any of the four does not hold."
+    }
+  ]
+}

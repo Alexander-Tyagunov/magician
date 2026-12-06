@@ -6,7 +6,7 @@
       "name": "no-workflow-skill",
       "type": "tool_used",
       "tool": "Skill",
-      "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?(?:magic|conjure|manifest|blueprint|ward|unravel|divine|scrutinize|sentinel|accelerate)\"",
+      "input_match": "\"skill\"\\s*:\\s*\"(?:[\\w-]+:)?(?:research|spec|deliver|breakdown|tdd|diagnose|critique|security-scan|perf)\"",
       "min": 0,
       "max": 0,
       "arm": "both"

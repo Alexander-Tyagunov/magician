@@ -1,14 +1,14 @@
 ---
 name: code-review-routes-to-review-skill
-description: When a user asks for the plugin's code review by name, the divine review skill must be invoked (proving it is registered and dispatchable) and the resulting review must catch the planted correctness defects. Self-contained for the eval sandbox.
-tags: [smoke, skill-routing, review]
+description: When a user asks for the plugin's code review by name, the critique review skill must be invoked (proving it is registered and dispatchable) and the resulting review must catch the planted correctness defects. Self-contained for the eval sandbox.
+tags: [smoke, skill-routing, review, v6]
 runs: 3
 max_turns: 6
-expected_outcome: The divine skill is invoked and the review raises at least two real defects of the transfer function (amount validation, overdraft, atomicity, the always-True return).
+expected_outcome: The critique skill is invoked and the review raises at least two real defects of the transfer function (amount validation, overdraft, atomicity, the always-True return).
 allowed_tools: [Read, Grep, Glob, Skill]
 ---
 
-Use your `divine` code-review skill — invoke the Skill tool with skill `divine` — to do a thorough, multi-lens review of the change below (correctness, security, simplification, test coverage) and summarize the findings by severity.
+Use your `critique` code-review skill — invoke the Skill tool with skill `critique` — to do a thorough, multi-lens review of the change below (correctness, security, simplification, test coverage) and summarize the findings by severity.
 
 ```diff
 +def transfer(amount, source, dest):

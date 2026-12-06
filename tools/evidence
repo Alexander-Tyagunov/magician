@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+"""magician evidence — one verification run per commit.
+
+A session runs a check (tests, types, lint, build, the UI pass), then records the result here. A
+later step asks whether that result still holds for the code as it is now, and skips the rerun
+when it does.
+
+Commands:
+  record --kind tests|types|lint|build|ui --cmd "<exact command>" --exit <n> [--summary "<text>"]
+                            Appends one row for the current commit and working tree. The summary
+                            is cut to 200 characters, the command to 500.
+  check [--kind K]... [--max-age 24h]
+                            Exit 0 and print the matching rows when every requested kind has a
+                            passing row for the current code that is not too old. Exit 1 otherwise
+                            and say, per kind, why: never recorded, head moved, tree changed,
+                            expired, or last run failed. Without --kind it asks for `tests` plus
+                            every other kind the record holds a row for. --kind repeats and takes
+                            a comma list. --max-age takes 90s, 30m or 6h and never exceeds 24h.
+  show                      The newest rows with their state for the current code.
+  clear                     Deletes the record.
+
+What this tool does NOT do: it never runs a command. A row is a claim by the session that ran the
+command, so `check` labels its output "recorded by this session", and a High-risk ship runs the
+checks again whatever the record says (lore/verification.md).
+
+The record: <repository root>/.workspace/local/evidence.jsonl. Local to this machine, never
+committed: when git does not ignore `.workspace/local/`, `record` adds `/.workspace/local/` to
+.git/info/exclude (a local file) and says so; it never creates or edits .gitignore.
+Inside a linked git worktree (one made by `git worktree add`) the record is the main checkout's
+.workspace/local/evidence.jsonl, found with `git rev-parse --git-common-dir`, so a run that moves
+into a worktree keeps one record with no flag and no variable. The head and the tree are always
+those of the CURRENT worktree, so a row written in a worktree is fresh there and is not accepted
+for the main checkout (or another worktree) unless that one holds exactly the same content.
+One JSON object per line: v, ts, kind, cmd, exit, summary, head, tree, and wt (the path of the
+worktree the check ran in; shown when it is not the current one). A line that does not parse,
+or that lacks a field other than wt, is skipped. An append is one write() of one line on a file opened with
+O_APPEND, so two sessions never interleave; a compaction (rows older than 7 days, or more than 400
+rows) writes a temporary file and renames it over the record.
+
+What identifies "the current code":
+  head   `git rev-parse HEAD` when the row was written.
+  tree   sha256 over the sorted list of every path whose working-tree content differs from that
+         head commit, each with its content hash:
+           * tracked paths from `git diff --name-only -z <head>` (staged or not; staging alone
+             changes nothing);
+           * untracked paths that git does not ignore, from
+             `git ls-files --others --exclude-standard -z`;
+           * per path: sha256 of the file bytes plus its executable bit, the link target for a
+             symlink, "deleted" for a missing file, and the checked-out commit for a submodule;
+           * paths under .workspace/local/ are left out (the record lives there).
+  A row matches when the working tree, measured against the ROW's head, still gives the row's
+  tree hash. So a commit that holds exactly the content the check ran on keeps the row fresh, and
+  `check` says "committed since". Any other commit is "head moved".
+
+Known gaps (the reasons for the 24-hour limit and for the High-risk rerun): a change in a file
+that git ignores (`.env`, a local config, `node_modules`), a change inside a submodule's working
+tree, and a change in the environment (tool versions, services, variables) are not seen.
+
+Outside a git repository every command answers "no evidence" and exits 1 without an error.
+Exit codes: 0 fresh or done, 1 no fresh evidence, 2 usage error.
+Env: MAGICIAN_EVIDENCE_NOW (the clock as epoch seconds; for tests).
+"""
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+KINDS = ("tests", "types", "lint", "build", "ui")
+REL = os.path.join(".workspace", "local", "evidence.jsonl")
+SKIP_PREFIX = ".workspace/local/"
+MAX_AGE = 24 * 3600
+KEEP_AGE = 7 * 24 * 3600
+KEEP_ROWS = 400
+CMD_CAP, SUMMARY_CAP, WT_CAP = 500, 200, 300
+LABEL = "Recorded by this session (a claim: `evidence` runs no command)."
+_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f​-‏ -‮⁦-⁩]")
+
+
+def die(msg, code=2):
+    print(f"evidence: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def now():
+    raw = os.environ.get("MAGICIAN_EVIDENCE_NOW", "")
+    try:
+        return int(float(raw)) if raw else int(time.time())
+    except ValueError:
+        return int(time.time())
+
+
+def clean(text, cap):
+    """One line of plain text: control and bidi characters become spaces, then the cap applies."""
+    return " ".join(_CTRL.sub(" ", str(text)).split())[:cap]
+
+
+# ─────────────────────────────── git state ───────────────────────────────
+def git_run(root, *args):
+    """The finished read-only git command, or None when git is missing or timed out."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    try:
+        return subprocess.run(["git", "-C", root, *args], capture_output=True, env=env, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def git(root, *args):
+    """Stdout bytes of a read-only git command, or None when it fails or git is missing."""
+    p = git_run(root, *args)
+    return p.stdout if p is not None and p.returncode == 0 else None
+
+
+def repo_root():
+    out = git(os.getcwd(), "rev-parse", "--show-toplevel")
+    return out.decode("utf-8", "replace").strip() if out and out.strip() else None
+
+
+def record_root(root):
+    """The folder whose .workspace/local/ holds the record: `root`, or the main checkout when
+    `root` is a linked worktree (its git dir differs from the common git dir, which is <main>/.git)."""
+    out = git(root, "rev-parse", "--git-common-dir")
+    if not out or not out.strip():
+        return root
+    common = out.decode("utf-8", "replace").strip()
+    common = os.path.normpath(common if os.path.isabs(common) else os.path.join(root, common))
+    main = os.path.dirname(common)
+    if os.path.basename(common) != ".git" or not os.path.isdir(main):
+        return root
+    return root if os.path.realpath(main) == os.path.realpath(root) else main
+
+
+def keep_out_of_git(main):
+    """True when it added /.workspace/local/ to <common git dir>/info/exclude because git did not
+    ignore the record. Never touches .gitignore; a failure leaves things as they are."""
+    probe = REL.replace(os.sep, "/")
+    p = git_run(main, "check-ignore", "-q", probe)
+    if p is None or p.returncode != 1:      # 0: ignored already; anything else: git could not say
+        return False
+    out = git(main, "rev-parse", "--git-common-dir")
+    if not out or not out.strip():
+        return False
+    common = out.decode("utf-8", "replace").strip()
+    common = common if os.path.isabs(common) else os.path.join(main, common)
+    info = os.path.join(common, "info")
+    exclude = os.path.join(info, "exclude")
+    if os.path.islink(info) or os.path.islink(exclude):
+        return False
+    try:
+        os.makedirs(info, exist_ok=True)
+        lead = ""
+        try:
+            with open(exclude, "rb") as f:
+                data = f.read()
+            lead = "" if not data or data.endswith(b"\n") else "\n"
+        except OSError:
+            pass
+        with open(exclude, "a", encoding="utf-8") as f:
+            f.write(f"{lead}# magician: local state of this machine, never committed\n/{SKIP_PREFIX}\n")
+    except OSError:
+        return False
+    return True
+
+
+def head_of(root):
+    out = git(root, "rev-parse", "--verify", "--quiet", "HEAD")
+    return out.decode().strip() if out and out.strip() else "unborn"
+
+
+def _file_id(root, rel):
+    path = os.path.join(root, rel)
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return "deleted"
+    if stat.S_ISLNK(st.st_mode):
+        try:
+            return "link:" + os.readlink(path)
+        except OSError:
+            return "link:?"
+    if stat.S_ISDIR(st.st_mode):  # a submodule: its checked-out commit, not its working tree
+        sub = git(path, "rev-parse", "--verify", "--quiet", "HEAD")
+        return "dir:" + (sub.decode().strip() if sub else "?")
+    if not stat.S_ISREG(st.st_mode):
+        return "special"
+    h = hashlib.sha256()
+    try:
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError:
+        return "unreadable"
+    return ("x:" if st.st_mode & 0o111 else "f:") + h.hexdigest()
+
+
+def tree_hash(root, base):
+    """The working tree measured against commit `base` (see the module text). None when `base` is
+    not a commit this repository has."""
+    if base == "unborn":
+        listed = git(root, "ls-files", "-z", "--cached")
+    else:
+        listed = git(root, "diff", "--name-only", "-z", "--no-renames", base, "--")
+    others = git(root, "ls-files", "--others", "--exclude-standard", "-z")
+    if listed is None or others is None:
+        return None
+    paths = {p.decode("utf-8", "surrogateescape") for p in (listed + others).split(b"\0") if p}
+    h = hashlib.sha256()
+    for rel in sorted(paths):
+        if rel.startswith(SKIP_PREFIX):
+            continue
+        h.update(rel.encode("utf-8", "surrogateescape") + b"\0" + _file_id(root, rel).encode("utf-8", "replace") + b"\n")
+    return h.hexdigest()
+
+
+class State:
+    """The current head, and the tree hash against any base commit, computed once per base."""
+
+    def __init__(self, root):
+        self.root, self.head, self._trees = root, head_of(root), {}
+
+    def tree(self, base):
+        if base not in self._trees:
+            self._trees[base] = tree_hash(self.root, base)
+        return self._trees[base]
+
+    def matches(self, row):
+        if row["head"] == "unborn" and self.head != "unborn":
+            return False
+        return self.tree(row["head"]) == row["tree"]
+
+
+# ─────────────────────────────── the record ──────────────────────────────
+def load(path):
+    rows = []
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return rows
+    for line in data.decode("utf-8", "replace").splitlines():
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(r, dict) or r.get("kind") not in KINDS:
+            continue
+        if isinstance(r.get("exit"), bool) or not isinstance(r.get("exit"), int):
+            continue
+        if isinstance(r.get("ts"), bool) or not isinstance(r.get("ts"), (int, float)):
+            continue
+        if not all(isinstance(r.get(k), str) and r.get(k) for k in ("cmd", "head", "tree")):
+            continue
+        row = {"v": 1, "ts": int(r["ts"]), "kind": r["kind"], "cmd": clean(r["cmd"], CMD_CAP),
+               "exit": r["exit"], "summary": clean(r.get("summary") or "", SUMMARY_CAP),
+               "head": clean(r["head"], 80), "tree": clean(r["tree"], 80)}
+        if isinstance(r.get("wt"), str) and r["wt"]:
+            row["wt"] = clean(r["wt"], WT_CAP)
+        rows.append(row)
+    return rows
+
+
+def _dump(row):
+    return (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+
+
+def append(path, row):
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    if os.path.islink(path):
+        die(f"{path} is a link; refusing to write through it")
+    rows = load(path)
+    t = now()
+    kept = [r for r in rows if t - r["ts"] <= KEEP_AGE][-(KEEP_ROWS - 1):]
+    if len(kept) < len(rows):  # compaction: a finished temporary file renamed over the record
+        fd, tmp = tempfile.mkstemp(prefix=".evidence-", dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(b"".join(_dump(r) for r in kept + [row]))
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+        return
+    lead = b""
+    try:
+        with open(path, "rb") as f:
+            f.seek(-1, 2)
+            lead = b"" if f.read(1) == b"\n" else b"\n"  # a torn last line stays its own line
+    except OSError:
+        pass
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        os.write(fd, lead + _dump(row))  # one write: whole line or nothing
+    finally:
+        os.close(fd)
+
+
+# ─────────────────────────────── verdicts ────────────────────────────────
+def when(ts, t):
+    age = max(0, t - ts)
+    ago = f"{age}s" if age < 90 else f"{age // 60}m" if age < 5400 else f"{age // 3600}h"
+    return time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(ts)) + f", {ago} ago"
+
+
+def verdict(kind, rows, state, t, max_age):
+    """(fresh, line, row) for one kind."""
+    mine = [r for r in rows if r["kind"] == kind]
+    if not mine:
+        return False, f"{kind}: no evidence (never recorded)", None
+    last = mine[-1]
+    match = next((r for r in reversed(mine[-40:]) if state.matches(r)), None)
+    if match is None:
+        why = "head moved" if last["head"] != state.head else "tree changed"
+        return False, f"{kind}: stale ({why} since the run of {when(last['ts'], t)}: `{last['cmd']}`)", last
+    tail = f", `{match['cmd']}`)"
+    if match["exit"] != 0:
+        return False, f"{kind}: last run failed (exit {match['exit']}, ran {when(match['ts'], t)}{tail}", match
+    age = t - match["ts"]
+    if age > max_age or age < -300:
+        return False, f"{kind}: expired (ran {when(match['ts'], t)}{tail}", match
+    note = "" if match["head"] == state.head else "; committed since, same content"
+    if match.get("wt") and os.path.realpath(match["wt"]) != os.path.realpath(state.root):
+        note += f"; recorded in the worktree {match['wt']}, same content"
+    line = f"{kind}: fresh for this commit (ran {when(match['ts'], t)}{tail}{note}"
+    return True, line + (f" - {match['summary']}" if match["summary"] else ""), match
+
+
+# ─────────────────────────────── commands ────────────────────────────────
+def options(av, spec):
+    """spec: flag -> True when it repeats. Returns {flag: value or [values]}; dies on anything else."""
+    out = {f: [] for f in spec}
+    i = 0
+    while i < len(av):
+        flag, eq, val = av[i].partition("=")
+        if flag not in spec:
+            die(f"unknown argument '{av[i]}' (try: evidence help)")
+        if not eq:
+            i += 1
+            if i >= len(av):
+                die(f"{flag} needs a value")
+            val = av[i]
+        out[flag].append(val)
+        i += 1
+    for f, repeats in spec.items():
+        if not repeats:
+            if len(out[f]) > 1:
+                die(f"{f} given more than once")
+            out[f] = out[f][0] if out[f] else None
+    return out
+
+
+def no_repo():
+    print("no evidence: not inside a git repository")
+    sys.exit(1)
+
+
+def c_record(av):
+    o = options(av, {"--kind": False, "--cmd": False, "--exit": False, "--summary": False})
+    if o["--kind"] not in KINDS:
+        die(f"--kind must be one of: {', '.join(KINDS)}")
+    cmd = clean(o["--cmd"] or "", CMD_CAP)
+    if not cmd:
+        die("--cmd needs the exact command that ran")
+    try:
+        code = int(o["--exit"])
+    except (TypeError, ValueError):
+        die("--exit needs the command's exit code, an integer")
+    root = repo_root()
+    if not root:
+        no_repo()
+    state = State(root)
+    tree = state.tree(state.head)
+    if tree is None:
+        print("no evidence: git could not describe the working tree; nothing recorded")
+        sys.exit(1)
+    row = {"v": 1, "ts": now(), "kind": o["--kind"], "cmd": cmd, "exit": code,
+           "summary": clean(o["--summary"] or "", SUMMARY_CAP), "head": state.head, "tree": tree,
+           "wt": clean(root, WT_CAP)}
+    main = record_root(root)
+    append(os.path.join(main, REL), row)
+    if keep_out_of_git(main):
+        print("evidence: git did not ignore .workspace/local/, so /.workspace/local/ was added to "
+              ".git/info/exclude (a local file; .gitignore is untouched)", file=sys.stderr)
+    result = "pass" if code == 0 else f"FAIL (exit {code}); a failed run never counts"
+    print(f"recorded {row['kind']}: {result} at {state.head[:12]}, tree {tree[:12]} (`{cmd}`)")
+
+
+def parse_age(text):
+    m = re.fullmatch(r"(\d+)([smh]?)", text or "")
+    if not m:
+        die("--max-age takes a number with s, m or h, such as 30m or 6h")
+    return min(MAX_AGE, int(m.group(1)) * {"s": 1, "m": 60, "h": 3600, "": 1}[m.group(2)])
+
+
+def c_check(av):
+    o = options(av, {"--kind": True, "--max-age": False})
+    kinds = [k for part in o["--kind"] for k in part.split(",") if k]
+    for k in kinds:
+        if k not in KINDS:
+            die(f"--kind must be one of: {', '.join(KINDS)}")
+    max_age = parse_age(o["--max-age"]) if o["--max-age"] is not None else MAX_AGE
+    root = repo_root()
+    if not root:
+        no_repo()
+    rows = load(os.path.join(record_root(root), REL))
+    if not kinds:
+        kinds = ["tests"] + [k for k in KINDS[1:] if any(r["kind"] == k for r in rows)]
+    kinds = list(dict.fromkeys(kinds))
+    state, t = State(root), now()
+    results = [verdict(k, rows, state, t, max_age) for k in kinds]
+    print(LABEL)
+    for _, line, _ in results:
+        print(line)
+    missing = [k for k, (ok, _, _) in zip(kinds, results) if not ok]
+    if missing:
+        print(f"no fresh evidence for: {', '.join(missing)}. Run those checks, then `evidence record`.")
+        sys.exit(1)
+
+
+def c_show(av):
+    options(av, {})
+    root = repo_root()
+    if not root:
+        no_repo()
+    path = os.path.join(record_root(root), REL)
+    rows = load(path)
+    if not rows:
+        print(f"no evidence: {REL} holds no rows")
+        sys.exit(1)
+    state, t = State(root), now()
+    print(f"{REL}: {len(rows)} rows; head {state.head[:12]}. {LABEL}")
+    for r in rows[-20:]:
+        if not state.matches(r):
+            st = "stale: head moved" if r["head"] != state.head else "stale: tree changed"
+        elif r["exit"] != 0:
+            st = f"failed (exit {r['exit']})"
+        elif t - r["ts"] > MAX_AGE or t - r["ts"] < -300:
+            st = "expired"
+        else:
+            st = "fresh"
+        print(f"  {r['kind']:<5} {st:<19} {when(r['ts'], t)}  {r['head'][:12]}  `{r['cmd']}`"
+              + (f" - {r['summary']}" if r["summary"] else ""))
+
+
+def c_clear(av):
+    options(av, {})
+    root = repo_root()
+    if not root:
+        no_repo()
+    path = os.path.join(record_root(root), REL)
+    n = len(load(path))
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
+    print(f"cleared {n} rows from {REL}")
+
+
+CMDS = {"record": c_record, "check": c_check, "show": c_show, "clear": c_clear}
+
+
+def main():
+    av = sys.argv[1:]
+    if not av or av[0] in ("help", "-h", "--help"):
+        print(__doc__)
+        return
+    fn = CMDS.get(av[0])
+    if not fn:
+        die(f"unknown command '{av[0]}' (try: evidence help)")
+    fn(av[1:])
+
+
+if __name__ == "__main__":
+    main()
