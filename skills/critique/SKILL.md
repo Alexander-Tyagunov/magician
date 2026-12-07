@@ -8,11 +8,11 @@ argument-hint: "[PR/MR URL · branch · base ref · \"working tree\"] [--fix] [-
 
 # /critique — Code review
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
 
-> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`.
+> **Bundled command:** if `evidence` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`.
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path, or search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path, or search the code directly.
 
 Review a change for bugs, security defects and broken project rules. Report by default; `--fix` also fixes the `Important` findings. Not for a security-only scan: `/security-scan`. `/migrate` invokes `/critique` as its G7 gateway, checked against `.workspace/shared/research/<feature>-parity.md`.
 

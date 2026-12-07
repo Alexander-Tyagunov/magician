@@ -7,7 +7,7 @@ argument-hint: "[status · init · refresh · reset · query \"<text>\" · blast
 
 # /knowledge-graph — code graph + cache via the bundled `kg` CLI (no MCP)
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), say the knowledge graph needs Claude Code or Cowork.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), say the knowledge graph needs Claude Code or Cowork.
 
 A per-repo **knowledge graph** of symbols and their relationships, plus a content-addressed cache. Agents retrieve a ranked set of `file:line` ranges instead of grepping and reading whole files: fewer tokens, faster search, and a shared map that survives hand-offs between agents. Driven by the plugin's **`kg` helper** (on PATH when magician is enabled); it is pure-stdlib by default. **Always use the `kg` CLI; never hand-write graph queries.** Run one clean command per call: this skill's `allowed-tools` pre-approve the read and refresh commands (`check`, `status`, `query`, `neighbors`, `blast`, `stale`, `refresh`, `cache stats`), while `init`, `reset`, `cache clear` and `daemon` go through the normal permission prompt, because they build or delete a store or start a process.
 

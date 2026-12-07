@@ -788,7 +788,7 @@ LAUNCHERS = re.compile(r"\bn" + r"px\b|\bu" + r"vx\b|\bbun" + r"x\b|\bpip" + r"x
 
 README_TEXT = '''# Magician (skills edition)
 
-This is the skills-only edition of magician for the Claude plugin directory: 17 skills and 5 read-only review agents for the software lifecycle in Claude Code. It has no hooks, no guard hook and no bundled command-line tools, and it runs nothing on its own. Tools such as Bash and Edit prompt as usual, because this edition pre-approves only Read, Grep and Glob.
+This is the skills-only edition of magician for the Claude plugin directory: 17 skills and 5 review agents for the software lifecycle in Claude Code. It is made of Markdown instructions only; the hooks, the command guard and the bundled command-line tools of the full plugin are not part of it. When a skill runs, Claude reads and edits files in your project, runs commands such as tests and git, and may use the network, all through Claude Code's own tools and permission prompts.
 
 ## What it does
 
@@ -851,17 +851,22 @@ PRIVACY_TEXT = '''# Privacy policy — Magician (skills edition)
 
 This policy covers the skills edition of magician, the copy listed in the Claude plugin directory.
 
-## Summary
+## What this edition is
 
-This edition is a set of Markdown instructions for Claude Code. It runs nothing on its own and sends nothing anywhere. It has no hooks, no programs, no telemetry, no analytics and no account. The author runs no servers and receives no data from you.
+A set of Markdown instructions (skills and review agents) for Claude Code. It contains no programs of its own. The author operates no service for it and receives no data from your use of it.
 
-## What it reads and writes
+## What Claude does when you run a skill
 
-The edition itself reads and writes nothing. When you invoke a skill, Claude follows its instructions with Claude Code's own tools, under Claude Code's permission prompts: it reads files in your project, and it may write notes, specs and plans under `.workspace/` in that project. Those files stay on your computer unless you commit and push them.
+The skills direct Claude to work in your project with Claude Code's own tools, under Claude Code's permission settings:
 
-## What leaves your computer
+- read files in the project;
+- create and edit files, including source code, tests, and notes, specs and plans under `.workspace/`;
+- run commands, such as your test suite, linters, `git`, and `gh` or `glab`;
+- use the network: web search and documentation lookups, pushes and pull requests to your code host under your own account, and dependency audit tools that send package names and versions to their registry.
 
-Nothing is sent by this edition. Your conversation with Claude, including file contents Claude reads, goes to Anthropic under Anthropic's own terms and privacy policy, as in any Claude Code session. A skill may propose a command that uses the network (for example `gh`, `glab` or a dependency audit tool); Claude Code asks before it runs, and the command talks to that service under your own account.
+## Where data goes
+
+Your conversation with Claude, including the file contents Claude reads, goes to Anthropic under Anthropic's terms and privacy policy, as in any Claude Code session. Data sent by a command or a search goes to the service that command or search talks to, under that service's terms. Files the skills write stay in your project until you commit and push them.
 
 ## Removing it
 
@@ -1163,9 +1168,9 @@ def edition_manifest() -> dict:
     manifest = {
         "name": src["name"],
         "version": src["version"],
-        "description": ("Skills and read-only review agents for the software lifecycle in Claude Code: research, design, "
-                        "planning, test-first building, code review, security checks and release. Skills-only edition: "
-                        "no hooks and no bundled command-line tools."),
+        "description": ("Skills and review agents for the software lifecycle in Claude Code: research, design, planning, "
+                        "test-first building, code review, security checks and release. Skills-only edition of the "
+                        "magician plugin."),
         "author": src["author"],
         "homepage": src["homepage"],
         "repository": repo,
@@ -1319,7 +1324,8 @@ def lint(out: Path) -> list[str]:
     if len(re.findall(r"[A-Za-z][A-Za-z'-]*", prose)) < 40:
         problems.append("README.md: fewer than 40 words outside code fences")
     first = prose.split("\n\n")[1] if prose.count("\n\n") else ""
-    for needle in ("skills-only edition", "no hooks", "no guard hook", "no bundled", "prompt as usual"):
+    for needle in ("skills-only edition", "the hooks", "command guard", "bundled command-line tools", "not part of it",
+                   "permission prompts"):
         if needle not in first:
             problems.append(f"README.md: the first paragraph must say {needle!r}")
     if "## Example prompts" not in readme or len(re.findall(r"(?m)^- \"", readme.split("## Example prompts")[-1].split("\n## ")[0])) < 3:

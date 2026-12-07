@@ -8,11 +8,11 @@ argument-hint: "[one-sentence feature description] | resume"
 
 # /deliver — size the work, then deliver it
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`; if that is missing too, skip the `ctx` step.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`; if that is missing too, skip the `ctx` step.
 
-> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, run `/check`.
+> **Bundled command:** if `evidence` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, run `/check`.
 
-> **Bundled command:** if `run-state` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/run-state`; if that is missing too, skip the run record and print the status lines yourself.
+> **Bundled command:** if `run-state` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/run-state`; if that is missing too, skip the run record and print the status lines yourself.
 
 The entry for new work. Measure the size of the request, take the smallest path that fits, and stop only at the gates that size allows. Size classes, paths and the gate budget: [lore/gates.md](../../lore/gates.md).
 

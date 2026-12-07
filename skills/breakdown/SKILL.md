@@ -7,11 +7,11 @@ argument-hint: "[spec-file-path] | review <plan-dir> | --page | --static | --art
 
 # /breakdown — Task Planning
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`, or skip `kg blast` and leave `context.blast` out.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`, or skip `kg blast` and leave `context.blast` out.
 
-> **Bundled command:** if `plan-render` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/plan-render`, or write `plan.md` only ([references/plan-format-legacy.md](references/plan-format-legacy.md)), skip steps 4–5 and use the chat gate.
+> **Bundled command:** if `plan-render` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/plan-render`, or write `plan.md` only ([references/plan-format-legacy.md](references/plan-format-legacy.md)), skip steps 4–5 and use the chat gate.
 
 Turn an approved spec into one plan source, `plan.json`, and render from it: `plan.md` (what `/build` and `/tdd` execute; also the compaction-proof `- [ ]` checklist), `plan.html` (the walkthrough a reviewer sees) and `plan.workflow.js` (a runnable Workflow, deferred steps omitted).
 

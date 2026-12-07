@@ -8,9 +8,9 @@ argument-hint: "[behavior to implement | task <N>]"
 
 # /tdd — TDD Engine
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
 
-> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`, or skip the record.
+> **Bundled command:** if `evidence` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`, or skip the record.
 
 Enforce strict red → green → refactor discipline for all implementation work. General TDD and per-task plan execution are one engine.
 

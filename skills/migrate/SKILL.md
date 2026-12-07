@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 # /migrate — Comprehend → Port or Integrate
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
 `/migrate` first **comprehends** an existing feature (live usage, codebase, docs or black-box observation). Then it **ports** it into another app, with an optional vendor upgrade, or **integrates** a change in place (redesign, vendor swap with the same UX, or a new capability). A **parity contract** and a **gateway checklist** hold every change before it is called done. Three modes (PORT, INTEGRATE, AUDIT) share one comprehension engine.
 

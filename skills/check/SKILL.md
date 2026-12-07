@@ -8,9 +8,9 @@ argument-hint: "[--force]"
 
 # /check — Verification Loop
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip it.
 
-> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`, or run every check.
+> **Bundled command:** if `evidence` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`, or run every check.
 
 **This is tool evidence, not self-review.** Each check is a command whose exit code and output are the proof. Do not add a "double-check" step or a subagent that re-reads the work: it costs tokens and changes nothing ([lore/model-behavior.md](../../lore/model-behavior.md)).
 

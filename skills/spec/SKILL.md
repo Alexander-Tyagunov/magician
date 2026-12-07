@@ -7,9 +7,9 @@ argument-hint: "[feature to design] [--design-only] [--text] [--contract <path>]
 
 # /spec — Design Dialogue
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip the recall.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`, or skip the recall.
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`, or search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg`, or search the code directly.
 
 Design a medium or large feature before any code is written. The result is one approved spec, plus an approved mockup when the feature has UI.
 

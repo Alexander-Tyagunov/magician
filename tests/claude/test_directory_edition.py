@@ -230,8 +230,8 @@ class DirectoryRules(unittest.TestCase):
         prose = FENCE.sub("", readme)
         self.assertGreaterEqual(len(re.findall(r"[A-Za-z][A-Za-z'-]*", prose)), 40, "40 words outside code fences")
         first = [b for b in prose.split("\n\n") if b.strip() and not b.startswith("#")][0]
-        for needle in ("skills-only edition", "no hooks", "no guard hook", "no bundled command-line tools",
-                       "Bash and Edit prompt as usual"):
+        for needle in ("skills-only edition", "the hooks", "command guard", "bundled command-line tools",
+                       "not part of it", "permission prompts"):
             with self.subTest(first_paragraph=needle):
                 self.assertIn(needle, first)
         prompts = readme.split("## Example prompts", 1)[1].split("\n## ", 1)[0]
@@ -249,7 +249,15 @@ class DirectoryRules(unittest.TestCase):
         self.assertIn("`LICENSE.md`", readme, "the README names the licence file that ships")
         self.assertNotRegex(readme, r"`LICENSE`")
         privacy = (OUT / "PRIVACY.md").read_text(encoding="utf-8")
-        self.assertIn("runs nothing on its own and sends nothing", privacy)
+        # The portal refused builds for "a safety or privacy claim that the tools contradict". The edition
+        # text states what Claude does when a skill runs and makes no absolute claim about itself.
+        self.assertIn("use the network", privacy)
+        self.assertIn("create and edit files", privacy)
+        manifest_text = (OUT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")
+        for claim in ("read-only", "Read-only", "sends nothing", "reads and writes nothing", "runs nothing",
+                      "no telemetry", "pre-approves only"):
+            for name, text in (("PRIVACY.md", privacy), ("README.md", readme), ("plugin.json", manifest_text)):
+                self.assertNotIn(claim, text, f"{claim!r} in {name}")
         self.assertLess(len(privacy), 3000, "the edition's privacy text is short and its own")
         manifest = json.loads((OUT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
         source = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))

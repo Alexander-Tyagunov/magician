@@ -7,7 +7,7 @@ argument-hint: "[what is slow] [target, e.g. p99<500ms]"
 
 # /perf — Performance Profiling
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
 Profile and optimize performance systematically. No optimization without measurement.
 
