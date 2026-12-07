@@ -9,6 +9,7 @@ Mirror the structure of a strong human review. First the count line, then a clea
 
 N Important, N Nit, N Pre-existing; N fixed, N closed with reason.
 
+<Depth> review: <N> files, +<added>/−<removed>, <tier> tier (say `deep` to go further).
 Reviewed the <areas> against <grounding: PRD/spec/stories/docs, or "the diff + repo conventions">.
 Findings were cross-checked before reporting; dropped candidates are listed at the end.
 
@@ -55,6 +56,7 @@ N. **[Important]** <title> — `file:line`
 ```
 
 Rules:
+- The **depth line** follows the count line in every report, at every depth, with the words "say `deep` to go further" (at Deep depth: "this is the deepest tier"). It is the only place the user learns that a deeper review exists.
 - The **count line** is the first line of the report, directly under the heading and before the verdict. The Completion Signal at the end repeats it; it never replaces it. The verdict and the findings follow it. Before remediation the second half reads `0 fixed, 0 closed with reason`. Fill it in last: after deduplication and verification, count the findings you actually list under each tag, and make every number match that list. A candidate the verification stage dropped is not counted.
 - Every listed finding, each Nit and Low one-liner included, carries exactly one **tag** (Important / Nit / Pre-existing), written first on its line as `**[Important]**`, `**[Nit]**` or `**[Pre-existing]**` per [`lore/review.md`](../../../lore/review.md). A finding without `file:line` is dropped. A coverage gap cites the lines of the untested code (`client/fetch.py:17-24`), never a whole file or nothing. A concern about a whole file (an import path, a missing file-level setting) cites line 1 or the nearest relevant line. This holds for Nits and Pre-existing lines too.
 - **Number** Critical/High/Medium findings continuously so they are easy to reference in discussion and PR comments.

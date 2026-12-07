@@ -2,17 +2,22 @@
 
 This policy covers the skills edition of magician, the copy listed in the Claude plugin directory.
 
-## Summary
+## What this edition is
 
-This edition is a set of Markdown instructions for Claude Code. It runs nothing on its own and sends nothing anywhere. It has no hooks, no programs, no telemetry, no analytics and no account. The author runs no servers and receives no data from you.
+A set of Markdown instructions (skills and review agents) for Claude Code. It contains no programs of its own. The author operates no service for it and receives no data from your use of it.
 
-## What it reads and writes
+## What Claude does when you run a skill
 
-The edition itself reads and writes nothing. When you invoke a skill, Claude follows its instructions with Claude Code's own tools, under Claude Code's permission prompts: it reads files in your project, and it may write notes, specs and plans under `.workspace/` in that project. Those files stay on your computer unless you commit and push them.
+The skills direct Claude to work in your project with Claude Code's own tools, under Claude Code's permission settings:
 
-## What leaves your computer
+- read files in the project;
+- create and edit files, including source code, tests, and notes, specs and plans under `.workspace/`;
+- run commands, such as your test suite, linters, `git`, and `gh` or `glab`;
+- use the network: web search and documentation lookups, pushes and pull requests to your code host under your own account, and dependency audit tools that send package names and versions to their registry.
 
-Nothing is sent by this edition. Your conversation with Claude, including file contents Claude reads, goes to Anthropic under Anthropic's own terms and privacy policy, as in any Claude Code session. A skill may propose a command that uses the network (for example `gh`, `glab` or a dependency audit tool); Claude Code asks before it runs, and the command talks to that service under your own account.
+## Where data goes
+
+Your conversation with Claude, including the file contents Claude reads, goes to Anthropic under Anthropic's terms and privacy policy, as in any Claude Code session. Data sent by a command or a search goes to the service that command or search talks to, under that service's terms. Files the skills write stay in your project until you commit and push them.
 
 ## Removing it
 

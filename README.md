@@ -1,6 +1,6 @@
 # Magician (skills edition)
 
-This is the skills-only edition of magician for the Claude plugin directory: 17 skills and 5 read-only review agents for the software lifecycle in Claude Code. It has no hooks, no guard hook and no bundled command-line tools, and it runs nothing on its own. Tools such as Bash and Edit prompt as usual, because this edition pre-approves only Read, Grep and Glob.
+This is the skills-only edition of magician for the Claude plugin directory: 17 skills and 5 review agents for the software lifecycle in Claude Code. It is made of Markdown instructions only; the hooks, the command guard and the bundled command-line tools of the full plugin are not part of it. When a skill runs, Claude reads and edits files in your project, runs commands such as tests and git, and may use the network, all through Claude Code's own tools and permission prompts.
 
 ## What it does
 

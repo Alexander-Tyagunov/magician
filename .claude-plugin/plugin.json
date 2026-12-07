@@ -1,7 +1,7 @@
 {
   "name": "magician",
-  "version": "6.0.0",
-  "description": "Skills and read-only review agents for the software lifecycle in Claude Code: research, design, planning, test-first building, code review, security checks and release. Skills-only edition: no hooks and no bundled command-line tools.",
+  "version": "6.0.1",
+  "description": "Skills and review agents for the software lifecycle in Claude Code: research, design, planning, test-first building, code review, security checks and release. Skills-only edition of the magician plugin.",
   "author": {
     "name": "Alexander Tyagunov",
     "email": "tyagunov.alex@gmail.com",

@@ -42,7 +42,7 @@ Derive the depth from the size and the risk tier. Do not ask:
 - **Deep:** a High-tier change at any size.
 - **Exhaustive:** only when the request names it.
 
-A depth the request names wins. The report opens with it: "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)." Matrix: [depth-and-research.md](references/depth-and-research.md). Depth alone never calls for `/research`: invoke it first only when the change is on unfamiliar ground or names a library decision.
+A depth the request names wins. State it in one clause: "Standard review: 9 files, +412/−38, Medium tier (say `deep` to go further)." Matrix: [depth-and-research.md](references/depth-and-research.md). Depth alone never calls for `/research`: invoke it first only when the change is on unfamiliar ground or names a library decision.
 
 ## Phase 2 — Multi-lens review
 
@@ -63,7 +63,8 @@ Try to refute every Critical and High finding against the code and the intent, i
 ## Phase 4 — Report
 
 Deduplicate and rank, then follow [report-format.md](references/report-format.md). The contract:
-- The first line under the heading is the count line, plain, in this order: `N Important, N Nit, N Pre-existing; N fixed, N closed with reason.` Count it from the list you write.
+- The first line under the heading is the count line, plain, in this order: `N Important, N Nit, N Pre-existing; N fixed, N closed with reason.`
+- Line two is the depth clause above.
 - Every finding line starts with its tag (`**[Important]**`, `**[Nit]**`, `**[Pre-existing]**`) and cites `file:line`, never a bare file, with impact and fix.
 - A refuted candidate goes only under Dropped. The closing signal repeats the count line; it never replaces it.
 

@@ -1,6 +1,6 @@
 ---
 name: security-scan
-description: Read-only security scan; OWASP Top 10, secrets, injection, dependencies, git history, auth. Use to audit a codebase for vulnerabilities.
+description: Security scan that reports and changes no code; OWASP Top 10, secrets, injection, dependencies, git history, auth. Use to audit a codebase for vulnerabilities.
 allowed-tools: Read, Grep, Glob
 argument-hint: "[path]"
 ---
