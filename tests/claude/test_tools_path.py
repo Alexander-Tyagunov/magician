@@ -314,7 +314,7 @@ class SkillFallbackTests(unittest.TestCase):
     (the hook didn't run, or Claude chat, which ships no plugin tools). The Codex build strips these
     lines by their fixed prefix."""
 
-    PREFIX = "> **Bundled command:** if `{cli}` is not found, run it as `${{CLAUDE_PLUGIN_ROOT}}/tools/{cli}`"
+    PREFIX = "> **Bundled command:** if `{cli}` cannot run, run it as `${{CLAUDE_PLUGIN_ROOT}}/tools/{cli}`"
 
     def test_every_granted_bundled_command_has_one_fallback_line(self) -> None:
         granting = 0

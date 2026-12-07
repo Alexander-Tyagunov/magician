@@ -8,11 +8,11 @@ argument-hint: "<bug or error description>"
 
 # /diagnose — Systematic Debugging
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`; if that is missing too, skip the recall.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`; if that is missing too, skip the recall.
 
-> **Bundled command:** if `evidence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, run the suite.
+> **Bundled command:** if `evidence` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/evidence`; if that is missing too, run the suite.
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
 Debug systematically. No random changes in the hope something helps.
 

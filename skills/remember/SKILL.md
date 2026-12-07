@@ -7,7 +7,7 @@ argument-hint: "[status | page <fact> | recall <topic> | pages | verify <page> |
 
 # /remember — project memory, lessons, history and context
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`. If that is missing too (Claude chat ships no plugin tools), say /remember needs Claude Code or Cowork.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`. If that is missing too (Claude chat ships no plugin tools), say /remember needs Claude Code or Cowork.
 
 Who owns which fact is in [`lore/memory.md`](../../lore/memory.md). In short:
 

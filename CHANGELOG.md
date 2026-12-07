@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [6.0.1] — 2026-12-07
+
+A patch release for the plugin directory and for what 6.0.0 shipped as unproven.
+
+### Changed
+- **Directory edition text states what the skills do and claims nothing about itself.** The portal's
+  automatic check refused two 6.0.0 builds for "a safety or privacy claim that the tools contradict".
+  The edition's manifest description, README opening and privacy policy no longer say "read-only",
+  "runs nothing", "sends nothing" or "pre-approves only"; they say that Claude reads and edits the
+  project, runs commands and uses the network through Claude Code's own tools and prompts.
+  `/security-scan`'s description says it "reports and changes no code" in place of "read-only".
+- **A recalled decision binds the design.** `ctx recall` now labels a fresh decision or convention page
+  as a choice the project made, to keep to unless the user says otherwise. A page still never
+  authorises a command. In the 6.0.0 evals, runs that read the decision designed their own way.
+- **Bundled commands: the fallback covers a launcher that cannot run.** Each skill's note reads "if
+  `<tool>` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/<tool>`" (was "is not found"). A
+  sandbox can refuse to execute the launcher while the tool itself runs.
+- **Size class S counts source files.** `lore/gates.md` says a test file beside a source file does not
+  count toward the 3-file threshold. The eval `medium-feature-within-gate-budget` names four source
+  modules, so its task is M by the rule (every 6.0.0 run had sized it S).
+- **CI runs the offline gates on macOS** (`/bin/bash` 3.2) as well as Ubuntu.
+
+### Not verified here
+- The directory portal's verdict on this edition, until it is submitted.
+- The two eval cases this release targets (`recall-before-design-decision`,
+  `repeated-correction-yields-one-proposal`) and the rewritten `medium-feature-within-gate-budget`
+  have not been re-run.
+- Unchanged from 6.0.0: a click-only browser run in a real session, the Atlassian plugin against a
+  live site, Git Bash on Windows.
+
+### Known and left
+- `gh repo delete --help` is refused with the real command; `evidence record` trusts the recorded
+  command; the review monitor's state file is still named `divine-monitor.json`.
+
 ## [6.0.0] — 2026-12-05
 
 A major release: the skills have plain names, the spec is a PRD that the plan traces to, a click on a

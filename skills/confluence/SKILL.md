@@ -7,7 +7,7 @@ argument-hint: "[page URL/id · 'search …' · space · 'create …' · setup]"
 
 # /confluence — Confluence via the bundled `confluence` CLI
 
-> **Bundled command:** if `confluence` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/confluence` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), or magician's connection settings can't be entered (Cowork doesn't ask for them), suggest a Confluence connector instead if the user has one.
+> **Bundled command:** if `confluence` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/confluence` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), or magician's connection settings can't be entered (Cowork doesn't ask for them), suggest a Confluence connector instead if the user has one.
 
 Work with Confluence through the plugin's **`confluence` helper** (on PATH when magician is enabled). It calls the Confluence REST API over HTTPS with the connection settings from magician's plugin configuration, one short command per call, and handles auth, retries, pacing and caching. This skill pre-approves the read commands (`whoami`, `get`, `search`/`cql`, `children`, `comments`, `raw GET`); writes (`raw POST|PUT`) prompt.
 

@@ -7,7 +7,7 @@ argument-hint: "[topic or research question]"
 
 # /research — Research, Analysis & Consulting
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
 Research over the repository, library documentation, local documents and the web. The request sets the scope: infer the sources and the depth, say what you chose in one line, and start. This file is the router. The procedure for each phase is in [`references/phases.md`](references/phases.md).
 

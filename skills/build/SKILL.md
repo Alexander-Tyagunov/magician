@@ -7,9 +7,9 @@ argument-hint: "[plan file or folder · \"implement these N tickets\" · \"migra
 
 # /build — Implement a plan or a batch
 
-> **Bundled command:** if `ctx` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`. If that is missing too (Claude chat ships no plugin tools), skip the `ctx` step.
+> **Bundled command:** if `ctx` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/ctx`. If that is missing too (Claude chat ships no plugin tools), skip the `ctx` step.
 
-> **Bundled command:** if `kg` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
+> **Bundled command:** if `kg` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/kg` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), skip the `kg` steps and search the code directly.
 
 Execute an approved plan, or deliver a batch of similar items (N tickets, a set of endpoints, a codebase-wide migration, a sweep). One skill, three engines. The size of the work picks the engine. Not for one task (`/tdd`).
 

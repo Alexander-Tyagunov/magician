@@ -27,6 +27,20 @@ jobs:
       - name: Run offline gates
         run: bash scripts/gate.sh
 
+  # The same gates under macOS /bin/bash 3.2. A guard fault in 6.0.0 passed on Linux (bash 5) and let
+  # quoted repository-deletion commands through on macOS; this job is what would have caught it.
+  offline-gates-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Show the shell under test
+        run: /bin/bash --version | head -1
+      - name: Run offline gates
+        run: /bin/bash scripts/gate.sh
+
   # Builds the Codex / ChatGPT package from this tree and validates it (frontmatter keys, description
   # length, links, plugin variables, JSON; `codex plugin validate` when the CLI is present). Nothing
   # is published.

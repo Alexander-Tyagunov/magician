@@ -7,7 +7,7 @@ A gate is any stop that needs the user: an approval, a question, a choice on a p
 Classify from the request plus `kg blast` or a grep, before any design step.
 
 - **XS:** one source file plus its test file, 30 changed lines or fewer in total, no open behaviour question.
-- **S:** 3 files or fewer and 300 changed lines or fewer (the [fold-first.md](fold-first.md) threshold).
+- **S:** 3 files or fewer and 300 changed lines or fewer (the [fold-first.md](fold-first.md) threshold). Count source files; a test file beside one does not count.
 - **M:** one coherent feature above the S threshold.
 - **L:** several items or several subsystems.
 

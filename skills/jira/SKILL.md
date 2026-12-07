@@ -7,7 +7,7 @@ argument-hint: "[ticket key · JQL · 'my board' · 'create …' · setup]"
 
 # /jira — Jira via the bundled `jira` CLI
 
-> **Bundled command:** if `jira` is not found, run it as `${CLAUDE_PLUGIN_ROOT}/tools/jira` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), or magician's connection settings can't be entered (Cowork doesn't ask for them), suggest a Jira connector instead if the user has one.
+> **Bundled command:** if `jira` cannot run, run it as `${CLAUDE_PLUGIN_ROOT}/tools/jira` and give subagents that full path. If that is missing too (Claude chat ships no plugin tools), or magician's connection settings can't be entered (Cowork doesn't ask for them), suggest a Jira connector instead if the user has one.
 
 Work with Jira through the plugin's **`jira` helper** (on PATH when magician is enabled). It calls the Jira REST API over HTTPS with the connection settings from magician's plugin configuration, one short command per call, and handles auth, retries, pacing and caching. This skill pre-approves the read commands (`myself`, `mine`, `sprint`, `get`, `comments`, `board`, `search`/`jql`, `transitions`, `url`, `raw GET`); writes (`create`, `link`, `raw POST|PUT`) prompt.
 
